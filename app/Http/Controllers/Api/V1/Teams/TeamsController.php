@@ -2,112 +2,98 @@
 
 namespace App\Http\Controllers\Api\V1\Teams;
 
-use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 use App\Models\Team;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Validator;
+use Illuminate\Support\Facades\Validator;
 
 class TeamsController extends Controller
 {
-    public function createTeam(Request $request)
+    private const NOT_FOUND_MESSAGE = 'No se encontró el equipo.';
+
+    private const NOT_CAPTAIN_MESSAGE = 'Acceso denegado. No eres el capitán del equipo o un administrador.';
+
+    public function createTeam(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
             'team_name' => 'required',
-            'foundation_date' => 'required',
+            'foundation_date' => 'required|date',
         ]);
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
-
-        $user = Auth::user();
-
-        $data = [
-            'captain_user_id' => $user->id,
-        ];
-
-        $data = array_merge($data, $request->all());
 
         // Workflow for uploading pictures
 
-        $team = Team::create($data);
+        Team::create([
+            ...$request->only(['team_name', 'team_logo', 'foundation_date', 'brochure']),
+            'captain_user_id' => Auth::id(),
+        ]);
 
-        if (null !== $team) {
-            return response()->json(['success' => true, 'message' => 'Equipo creado correctamente.'], $this->successStatus);
-        } else {
-            return response()->json(['success' => false, 'message' => 'Error al crear el equipo.'], $this->internalServerErrorStatus);
-        }
+        return response()->json(['success' => true, 'message' => 'Equipo creado correctamente.'], $this->successStatus);
     }
 
-    public function getTeamsByUser()
+    public function getTeamsByUser(): JsonResponse
     {
-        $user = Auth::user();
-        $teams = Team::where(['captain_user_id' => $user->id])->get();
+        $teams = Team::where('captain_user_id', Auth::id())->get();
+
         return response()->json(['success' => true, 'data' => $teams], $this->successStatus);
     }
 
-    public function getTeamById($id)
+    public function getTeamById(int $id): JsonResponse
     {
-        $team = Team::where(['id' => $id])->get();
+        $team = Team::find($id);
 
-        if (null !== $team) {
-            return response()->json(['success' => true, 'data' => $team], $this->successStatus);
-        } else {
-            return response()->json(['success' => false, 'message' => 'No se encontró el equipo.'], $this->notFoundStatus);
+        if (null === $team) {
+            return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
         }
+
+        return response()->json(['success' => true, 'data' => $team], $this->successStatus);
     }
 
-    public function updateTeam($id, Request $request)
+    public function updateTeam(int $id, Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
             'team_name' => 'required',
-            'foundation_date' => 'required',
+            'foundation_date' => 'required|date',
         ]);
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        $user = Auth::user();
-        $team = Team::where(['id' => $id])->first();
+        $team = Team::find($id);
 
-        if (null !== $team) {
-            if ($team->captain_user_id !== $user->id) {
-                return response()->json(['success' => false, 'message' => 'Acceso denegado. No eres el capitán del equipo o un administrador.'], 401);
-            }
-
-            $team->team_name = $request->post('team_name');
-            $team->foundation_date = $request->post('foundation_date');
-            $team->brochure = $request->post('brochure');
-
-            if ($team->save()) {
-                return response()->json(['success' => true, 'message' => 'Equipo actualizado correctamente.'], $this->successStatus);
-            } else {
-                return response()->json(['success' => false, 'message' => 'Error al actualizar el equipo'], $this->internalServerErrorStatus);
-            }
-        } else {
-            return response()->json(['success' => false, 'message' => 'No se encontró el equipo.'], $this->notFoundStatus);
+        if (null === $team) {
+            return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
         }
+
+        if (! $team->isCaptainedBy(Auth::user())) {
+            return response()->json(['success' => false, 'message' => self::NOT_CAPTAIN_MESSAGE], $this->forbiddenStatus);
+        }
+
+        $team->update($request->only(['team_name', 'foundation_date', 'brochure']));
+
+        return response()->json(['success' => true, 'message' => 'Equipo actualizado correctamente.'], $this->successStatus);
     }
 
-    public function deleteTeam($id)
+    public function deleteTeam(int $id): JsonResponse
     {
-        $user = Auth::user();
-        $team = Team::where(['id' => $id])->first();
+        $team = Team::find($id);
 
-        if (null !== $team) {
-            if ($team->captain_user_id !== $user->id) {
-                return response()->json(['success' => false, 'message' => 'Acceso denegado. No eres el capitán del equipo o un administrador.'], 401);
-            }
-
-            if ($team->delete()) {
-                return response()->json(['success' => true, 'message' => 'Equipo eliminado correctamente.'], $this->successStatus);
-            } else {
-                return response()->json(['success' => false, 'message' => 'Error al actualizar el equipo'], $this->internalServerErrorStatus);
-            }
-        } else {
-            return response()->json(['success' => false, 'message' => 'No se encontró el equipo.'], $this->notFoundStatus);
+        if (null === $team) {
+            return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
         }
+
+        if (! $team->isCaptainedBy(Auth::user())) {
+            return response()->json(['success' => false, 'message' => self::NOT_CAPTAIN_MESSAGE], $this->forbiddenStatus);
+        }
+
+        $team->delete();
+
+        return response()->json(['success' => true, 'message' => 'Equipo eliminado correctamente.'], $this->successStatus);
     }
 }

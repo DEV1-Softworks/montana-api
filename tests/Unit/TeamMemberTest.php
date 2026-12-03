@@ -21,7 +21,7 @@ class TeamMemberTest extends TestCase
 
         $this->name = $this->faker->name();
         $this->password = 'password';
-        $this->email = $this->faker->email();
+        $this->email = 'member@example.com';
 
         Artisan::call('migrate:fresh', ['-vvv' => true]);
     }
@@ -67,7 +67,8 @@ class TeamMemberTest extends TestCase
             'name' => $this->name,
             'email' => $this->email,
             'password' => $this->password,
-            'c_password' => $this->password
+            'c_password' => $this->password,
+            'device_id' => 'test-device',
         ];
 
         $this->json('POST', '/api/v1/register', $body);
@@ -103,7 +104,8 @@ class TeamMemberTest extends TestCase
             'name' => $this->name,
             'email' => $this->email,
             'password' => $this->password,
-            'c_password' => $this->password
+            'c_password' => $this->password,
+            'device_id' => 'test-device',
         ];
 
         $this->json('POST', '/api/v1/register', $body);

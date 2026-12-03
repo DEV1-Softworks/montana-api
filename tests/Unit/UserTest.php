@@ -48,7 +48,7 @@ class UserTest extends TestCase
         Artisan::call('db:seed', ['-vvv' => true]);
 
         $body = [
-            'email' => 'valid@test.com',
+            'email' => 'dev@example.com',
             'password' => 'password',
             'device_id' => $this->deviceId
         ];

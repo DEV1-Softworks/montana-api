@@ -4,80 +4,69 @@ namespace App\Http\Controllers\Api\V1\Leagues;
 
 use App\Http\Controllers\Controller;
 use App\Models\League;
-use Validator;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
 
 class LeaguesController extends Controller
 {
-    public function createLeague(Request $request)
+    private const NOT_FOUND_MESSAGE = 'Liga no encontrada.';
+
+    private const RULES = [
+        'responsible_user_id' => 'required|integer|exists:users,id',
+        'league_name' => 'required|string|max:255',
+        'address' => 'required|string|max:255',
+        'latitude' => 'required|numeric|between:-90,90',
+        'longitude' => 'required|numeric|between:-180,180',
+    ];
+
+    public function createLeague(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), [
-            'responsible_user_id' => 'required|numeric',
-            'league_name' => 'required',
-            'location' => 'required',
-            'field' => 'required',
-            'field_latitude' => 'required',
-            'field_latitude' => 'required',
-        ]);
+        $validator = Validator::make($request->all(), self::RULES);
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        $data = $request->all();
+        League::create($validator->validated());
 
-        $league = League::create($data);
-
-        if (null !== $league) {
-            return response()->json(['success' => true, 'message' => 'Liga creada correctamente'], $this->successStatus);
-        } else {
-            return response()->json(['success' => false, 'message' => 'Error al crear la liga.'], $this->internalServerErrorStatus);
-        }
+        return response()->json(['success' => true, 'message' => 'Liga creada correctamente'], $this->successStatus);
     }
 
-    public function getAllLeagues()
+    public function getAllLeagues(): JsonResponse
     {
-        $leagues = League::all();
-
-        return response()->json(['success' => true, 'data' => $leagues], $this->successStatus);
+        return response()->json(['success' => true, 'data' => League::all()], $this->successStatus);
     }
 
-    public function deleteLeague($id)
+    public function updateLeague(int $id, Request $request): JsonResponse
     {
-        $league = League::where(['id' => $id])->first();
-
-        if ($league->delete()) {
-            return response()->json(['success' => true, 'message' => 'Liga eliminada correctamente'], $this->successStatus);
-        } else {
-            return response()->json(['success' => false, 'message' => 'Error al eliminar la liga'], $this->internalServerErrorStatus);
-        }
-    }
-
-    public function updateLeague($id, Request $request)
-    {
-        $league = League::where(['id' => $id])->first();
+        $league = League::find($id);
 
         if (null === $league) {
-            return response()->json(['success' => true, 'message' => 'Liga no encontrada']);
+            return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
         }
 
-        $validator = Validator::make($request->all(), [
-            'responsible_user_id' => 'required|numeric',
-            'league_name' => 'required',
-            'location' => 'required',
-            'field' => 'required',
-            'field_latitude' => 'required',
-            'field_latitude' => 'required',
-        ]);
+        $validator = Validator::make($request->all(), self::RULES);
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        $data = $request->all();
-        if ($league->update($data)) {
-            return response()->json(['success' => true, 'message' => 'Liga actualizada correctamente'], $this->successStatus);
-        } else {
-            return response()->json(['success' => false, 'message' => 'Error al actualizar la liga'], $this->internalServerErrorStatus);
+        $league->update($validator->validated());
+
+        return response()->json(['success' => true, 'message' => 'Liga actualizada correctamente'], $this->successStatus);
+    }
+
+    public function deleteLeague(int $id): JsonResponse
+    {
+        $league = League::find($id);
+
+        if (null === $league) {
+            return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
         }
+
+        $league->delete();
+
+        return response()->json(['success' => true, 'message' => 'Liga eliminada correctamente'], $this->successStatus);
     }
 }
