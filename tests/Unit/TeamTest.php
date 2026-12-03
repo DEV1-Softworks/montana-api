@@ -27,7 +27,7 @@ class TeamTest extends TestCase
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/teams', $body);
+        ])->post('/api/v1/teams', $body);
 
         $response->assertStatus(200);
     }
@@ -39,7 +39,7 @@ class TeamTest extends TestCase
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->get('/api/teams');
+        ])->get('/api/v1/teams');
 
         $response->assertStatus(200);
     }
@@ -57,11 +57,11 @@ class TeamTest extends TestCase
 
         $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/teams', $body);
+        ])->post('/api/v1/teams', $body);
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->get('/api/teams/1');
+        ])->get('/api/v1/teams/1');
 
         $response->assertStatus(200);
     }
@@ -79,7 +79,7 @@ class TeamTest extends TestCase
 
         $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/teams', $body);
+        ])->post('/api/v1/teams', $body);
 
         $body = [
             'team_name' => 'Team Rex 2',
@@ -89,7 +89,7 @@ class TeamTest extends TestCase
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->put('/api/teams/1', $body);
+        ])->put('/api/v1/teams/1', $body);
 
         $response->assertStatus(200);
     }
@@ -107,11 +107,11 @@ class TeamTest extends TestCase
 
         $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/teams', $body);
+        ])->post('/api/v1/teams', $body);
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->delete('/api/teams/1');
+        ])->delete('/api/v1/teams/1');
 
         $response->assertStatus(200);
     }

@@ -37,7 +37,7 @@ class UserTest extends TestCase
             'device_id' => $this->deviceId
         ];
 
-        $this->json('POST', '/api/login', $body)
+        $this->json('POST', '/api/v1/login', $body)
             ->assertStatus(401)->assertJson([
                 "success" => false
             ]);
@@ -53,7 +53,7 @@ class UserTest extends TestCase
             'device_id' => $this->deviceId
         ];
 
-        $this->json('POST', '/api/login', $body, ['Accept' => 'application/json'])
+        $this->json('POST', '/api/v1/login', $body, ['Accept' => 'application/json'])
             ->assertStatus(200)->assertJson([
                 "success" => true
             ]);
@@ -69,7 +69,7 @@ class UserTest extends TestCase
             'device_id' => $this->deviceId
         ];
 
-        $this->json('POST', '/api/register', $body)
+        $this->json('POST', '/api/v1/register', $body)
             ->assertStatus(200)->assertJson([
                 "success" => true
             ]);
@@ -93,7 +93,7 @@ class UserTest extends TestCase
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/user/profile', $body);
+        ])->post('/api/v1/user/profile', $body);
 
         $response->assertStatus(200);
     }
@@ -105,7 +105,7 @@ class UserTest extends TestCase
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/user/profile', []);
+        ])->post('/api/v1/user/profile', []);
 
         $response->assertStatus(400);
     }
@@ -117,7 +117,7 @@ class UserTest extends TestCase
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->get('/api/user/profile');
+        ])->get('/api/v1/user/profile');
 
         $response->assertStatus(404);
     }
@@ -140,11 +140,11 @@ class UserTest extends TestCase
 
         $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/user/profile', $body);
+        ])->post('/api/v1/user/profile', $body);
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->get('/api/user/profile');
+        ])->get('/api/v1/user/profile');
 
         $response->assertStatus(200);
     }

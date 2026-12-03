@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\Teams;
+namespace App\Http\Controllers\Api\V1\Teams;
 
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;

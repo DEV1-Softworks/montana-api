@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\Users;
+namespace App\Http\Controllers\Api\V1\Users;
 
 use App\Models\User;
 use Illuminate\Support\Facades\Validator;

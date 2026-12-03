@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\Tournaments;
+namespace App\Http\Controllers\Api\V1\Tournaments;
 
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;

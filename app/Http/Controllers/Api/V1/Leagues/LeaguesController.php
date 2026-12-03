@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Api\Leagues;
+namespace App\Http\Controllers\Api\V1\Leagues;
 
 use App\Http\Controllers\Controller;
 use App\Models\League;

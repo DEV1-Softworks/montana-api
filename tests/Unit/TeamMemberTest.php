@@ -39,11 +39,11 @@ class TeamMemberTest extends TestCase
 
         $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/teams', $body);
+        ])->post('/api/v1/teams', $body);
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->get('/api/teams/1/members');
+        ])->get('/api/v1/teams/1/members');
 
         $response->assertStatus(200);
     }
@@ -61,7 +61,7 @@ class TeamMemberTest extends TestCase
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/teams', $body);
+        ])->post('/api/v1/teams', $body);
 
         $body = [
             'name' => $this->name,
@@ -70,7 +70,7 @@ class TeamMemberTest extends TestCase
             'c_password' => $this->password
         ];
 
-        $this->json('POST', '/api/register', $body);
+        $this->json('POST', '/api/v1/register', $body);
 
         $body = [
             'user_id' => 2,
@@ -79,7 +79,7 @@ class TeamMemberTest extends TestCase
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/teams/members/add', $body);
+        ])->post('/api/v1/teams/members/add', $body);
 
         $response->assertStatus(200);
     }
@@ -97,7 +97,7 @@ class TeamMemberTest extends TestCase
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/teams', $body);
+        ])->post('/api/v1/teams', $body);
 
         $body = [
             'name' => $this->name,
@@ -106,7 +106,7 @@ class TeamMemberTest extends TestCase
             'c_password' => $this->password
         ];
 
-        $this->json('POST', '/api/register', $body);
+        $this->json('POST', '/api/v1/register', $body);
 
         $body = [
             'user_id' => 2,
@@ -115,11 +115,11 @@ class TeamMemberTest extends TestCase
 
         $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/teams/members/add', $body);
+        ])->post('/api/v1/teams/members/add', $body);
 
         $this->withHeaders([
             'Authorization' => 'Bearer ' . $token,
-        ])->post('/api/teams/members/drop', $body);
+        ])->post('/api/v1/teams/members/drop', $body);
 
         $response->assertStatus(200);
     }
