@@ -1,29 +1,32 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\Leagues\LeaguesController;
+use App\Http\Controllers\Api\Teams\TeamMemberController;
+use App\Http\Controllers\Api\Teams\TeamsController;
 use App\Http\Controllers\Api\Users\UserController;
+use Illuminate\Support\Facades\Route;
 
-Route::post('login',  [UserController::class, 'login']);
-Route::post('register', 'App\Http\Controllers\Api\Users\UserController@register');
-Route::get('/unauthorized', 'App\Http\Controllers\Api\Users\UserController@unauthorized');
+Route::post('login', [UserController::class, 'login']);
+Route::post('register', [UserController::class, 'register']);
+Route::get('/unauthorized', [UserController::class, 'unauthorized']);
 
-Route::group(['middleware' => ['auth:api']], function () {
-    Route::post('logout', 'App\Http\Controllers\Api\Users\UserController@logout');
-    Route::get('/user/profile', 'App\Http\Controllers\Api\Users\UserController@profile');
-    Route::post('/user/profile', 'App\Http\Controllers\Api\Users\UserController@createProfile');
+Route::middleware('auth:sanctum')->group(function () {
+    Route::post('logout', [UserController::class, 'logout']);
+    Route::get('/user/profile', [UserController::class, 'profile']);
+    Route::post('/user/profile', [UserController::class, 'createProfile']);
 
-    Route::post('/teams', 'App\Http\Controllers\Api\Teams\TeamsController@createTeam');
-    Route::get('/teams', 'App\Http\Controllers\Api\Teams\TeamsController@getTeamsByUser');
-    Route::get('/teams/{id}', 'App\Http\Controllers\Api\Teams\TeamsController@getTeamById');
-    Route::put('/teams/{id}', 'App\Http\Controllers\Api\Teams\TeamsController@updateTeam');
-    Route::delete('/teams/{id}', 'App\Http\Controllers\Api\Teams\TeamsController@deleteTeam');
+    Route::post('/teams', [TeamsController::class, 'createTeam']);
+    Route::get('/teams', [TeamsController::class, 'getTeamsByUser']);
+    Route::get('/teams/{id}', [TeamsController::class, 'getTeamById']);
+    Route::put('/teams/{id}', [TeamsController::class, 'updateTeam']);
+    Route::delete('/teams/{id}', [TeamsController::class, 'deleteTeam']);
 
-    Route::get('/teams/{id}/members', 'App\Http\Controllers\Api\Teams\TeamMemberController@getTeamMembers');
-    Route::post('/teams/members/add', 'App\Http\Controllers\Api\Teams\TeamMemberController@addUserToTeam');
-    Route::post('/teams/members/drop', 'App\Http\Controllers\Api\Teams\TeamMemberController@dropUserFromTeam');
+    Route::get('/teams/{id}/members', [TeamMemberController::class, 'getTeamMembers']);
+    Route::post('/teams/members/add', [TeamMemberController::class, 'addUserToTeam']);
+    Route::post('/teams/members/drop', [TeamMemberController::class, 'dropUserFromTeam']);
 
-    Route::get('/leagues', 'App\Http\Controllers\Api\Leagues\LeaguesController@getAllLeagues');
-    Route::post('/leagues', 'App\Http\Controllers\Api\Leagues\LeaguesController@createLeague');
-    Route::put('/leagues', 'App\Http\Controllers\Api\Leagues\LeaguesController@updateLeague');
-    Route::delete('/leagues', 'App\Http\Controllers\Api\Leagues\LeaguesController@deleteLeague');
+    Route::get('/leagues', [LeaguesController::class, 'getAllLeagues']);
+    Route::post('/leagues', [LeaguesController::class, 'createLeague']);
+    Route::put('/leagues', [LeaguesController::class, 'updateLeague']);
+    Route::delete('/leagues', [LeaguesController::class, 'deleteLeague']);
 });
