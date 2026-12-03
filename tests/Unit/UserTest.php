@@ -21,7 +21,7 @@ class UserTest extends TestCase
 
         $this->name = $this->faker->name();
         $this->password = 'password';
-        $this->email = 'valid@test.com';
+        $this->email = 'new.player@example.com';
         $this->deviceId = $this->faker->uuid();
 
         Artisan::call('migrate:fresh', ['-vvv' => true]);

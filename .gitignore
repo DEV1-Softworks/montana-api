@@ -26,3 +26,4 @@ info.php
 storage/api-docs/api-docs.json
 coverage.xml
 /coverage
+/storage/framework/disposable_domains.json

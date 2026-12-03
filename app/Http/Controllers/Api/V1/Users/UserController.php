@@ -37,10 +37,12 @@ class UserController extends Controller
     public function register(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            'email' => 'required|email|unique:users',
+            'email' => 'required|email|indisposable|unique:users',
             'password' => 'required',
             'c_password' => 'required|same:password',
             'device_id' => 'required',
+        ], [
+            'email.indisposable' => 'No se permiten correos electrónicos temporales o desechables.',
         ]);
 
         if ($validator->fails()) {
