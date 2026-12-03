@@ -82,9 +82,11 @@ composer test:coverage   # run it with coverage; fails below 80% (needs pcov or 
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every push and pull request to `master` and `develop`:
+`.github/workflows/ci.yml` runs once for every commit pushed to a pull request targeting `master` or `develop`. It can also be started by hand from the Actions tab. It does not run again on the push that a merge makes, because the pull request already ran the same checks.
 
-- **Unit tests** on PHP 8.3, 8.4 and 8.5
+These three checks are required to merge into `master` and `develop`:
+
+- **Unit tests**, which passes only if the suite passes on PHP 8.3, 8.4 and 8.5 (each version also reports its own `Unit tests (PHP x.y)` check)
 - **Coverage (minimum 80%)**, which fails the build if line coverage drops below 80%
 - **Migrations (MySQL)**, which runs migrations and seeders on MySQL 8
 

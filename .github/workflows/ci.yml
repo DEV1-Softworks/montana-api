@@ -1,14 +1,16 @@
 name: Montana CI
 
+# CI runs once per pull request commit. There is deliberately no `push`
+# trigger: develop and master only change through pull requests, which
+# must pass these checks, so a push run after merging would just repeat
+# them (and a develop -> master PR would run everything twice).
 on:
-  push:
-    branches: [master, develop]
   pull_request:
     branches: [master, develop]
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -56,6 +58,23 @@ jobs:
 
       - name: Run tests
         run: php artisan test
+
+  # Single required check for the PHP matrix above: branch protection
+  # requires "Unit tests" instead of one check per PHP version.
+  unit-tests:
+    name: Unit tests
+    needs: tests
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Require every PHP version to pass
+        run: |
+          if [ "${{ needs.tests.result }}" != "success" ]; then
+            echo "Unit tests did not pass on every PHP version (result: ${{ needs.tests.result }})."
+            exit 1
+          fi
+          echo "Unit tests passed on PHP 8.3, 8.4 and 8.5."
 
   coverage:
     name: Coverage (minimum 80%)
