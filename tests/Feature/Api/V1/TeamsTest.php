@@ -1,0 +1,167 @@
+<?php
+
+namespace Tests\Feature\Api\V1;
+
+use App\Models\Team;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class TeamsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function teamPayload(array $overrides = []): array
+    {
+        return array_merge([
+            'team_name' => 'Team Rex',
+            'foundation_date' => '2023-08-19',
+            'brochure' => 'Lorem ipsum dolor sit amet',
+        ], $overrides);
+    }
+
+    public function test_user_can_create_a_team_and_becomes_its_captain(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/v1/teams', $this->teamPayload())
+            ->assertOk()
+            ->assertJson(['success' => true]);
+
+        $this->assertDatabaseHas('teams', [
+            'team_name' => 'Team Rex',
+            'captain_user_id' => $user->id,
+        ]);
+    }
+
+    public function test_captain_cannot_be_spoofed_on_create(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+        $other = User::factory()->create();
+
+        $this->postJson('/api/v1/teams', $this->teamPayload(['captain_user_id' => $other->id]))
+            ->assertOk();
+
+        $this->assertDatabaseHas('teams', ['captain_user_id' => $user->id]);
+        $this->assertDatabaseMissing('teams', ['captain_user_id' => $other->id]);
+    }
+
+    public function test_create_team_validates_input(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/v1/teams', [])
+            ->assertStatus(400)
+            ->assertJsonValidationErrors(['team_name', 'foundation_date'], 'error');
+    }
+
+    public function test_user_only_lists_teams_they_captain(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+        Team::factory()->count(2)->for($user, 'captain')->create();
+        Team::factory()->create();
+
+        $this->getJson('/api/v1/teams')
+            ->assertOk()
+            ->assertJson(['success' => true])
+            ->assertJsonCount(2, 'data');
+    }
+
+    public function test_get_team_by_id(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->create(['team_name' => 'Los Pumas']);
+
+        $this->getJson("/api/v1/teams/{$team->id}")
+            ->assertOk()
+            ->assertJsonPath('data.id', $team->id)
+            ->assertJsonPath('data.team_name', 'Los Pumas');
+    }
+
+    public function test_get_unknown_team_returns_404(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->getJson('/api/v1/teams/999')
+            ->assertNotFound()
+            ->assertJson(['success' => false, 'message' => 'No se encontró el equipo.']);
+    }
+
+    public function test_non_numeric_team_id_does_not_match_a_route(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->getJson('/api/v1/teams/abc')->assertNotFound();
+    }
+
+    public function test_captain_can_update_their_team(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->for($user, 'captain')->create();
+
+        $this->putJson("/api/v1/teams/{$team->id}", $this->teamPayload(['team_name' => 'Team Rex 2']))
+            ->assertOk()
+            ->assertJson(['success' => true]);
+
+        $this->assertSame('Team Rex 2', $team->fresh()->team_name);
+    }
+
+    public function test_update_validates_input(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->for($user, 'captain')->create();
+
+        $this->putJson("/api/v1/teams/{$team->id}", [])
+            ->assertStatus(400)
+            ->assertJsonValidationErrors(['team_name', 'foundation_date'], 'error');
+    }
+
+    public function test_update_unknown_team_returns_404(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->putJson('/api/v1/teams/999', $this->teamPayload())->assertNotFound();
+    }
+
+    public function test_non_captain_cannot_update_a_team(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->create(['team_name' => 'Original']);
+
+        $this->putJson("/api/v1/teams/{$team->id}", $this->teamPayload(['team_name' => 'Hacked']))
+            ->assertForbidden()
+            ->assertJson(['success' => false]);
+
+        $this->assertSame('Original', $team->fresh()->team_name);
+    }
+
+    public function test_captain_can_delete_their_team(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->for($user, 'captain')->create();
+
+        $this->deleteJson("/api/v1/teams/{$team->id}")
+            ->assertOk()
+            ->assertJson(['success' => true]);
+
+        $this->assertSoftDeleted($team);
+    }
+
+    public function test_non_captain_cannot_delete_a_team(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->create();
+
+        $this->deleteJson("/api/v1/teams/{$team->id}")->assertForbidden();
+
+        $this->assertNotSoftDeleted($team);
+    }
+
+    public function test_delete_unknown_team_returns_404(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->deleteJson('/api/v1/teams/999')->assertNotFound();
+    }
+}

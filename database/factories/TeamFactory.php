@@ -2,30 +2,27 @@
 
 namespace Database\Factories;
 
+use App\Models\Team;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
-use Illuminate\Support\Str;
 
+/**
+ * @extends Factory<Team>
+ */
 class TeamFactory extends Factory
 {
     /**
-     * The name of the factory's corresponding model.
-     *
-     * @var string
-     */
-    protected $model = Team::class;
-
-    /**
      * Define the model's default state.
      *
-     * @return array
+     * @return array<string, mixed>
      */
-    public function definition()
+    public function definition(): array
     {
         return [
-            'team_name' => 'Team Rex',
-            'foundation_date' => '2023-08-19',
-            'brochure' => 'Lorem ipsum dolor sit amet',
+            'captain_user_id' => User::factory(),
+            'team_name' => 'Team '.fake()->unique()->lastName(),
+            'foundation_date' => fake()->date(),
+            'brochure' => fake()->sentence(),
         ];
     }
 }

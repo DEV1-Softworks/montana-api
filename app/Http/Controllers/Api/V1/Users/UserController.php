@@ -1,0 +1,133 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1\Users;
+
+use App\Http\Controllers\Controller;
+use App\Models\Profile;
+use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
+
+class UserController extends Controller
+{
+    public function login(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'email' => 'required|email',
+            'password' => 'required',
+            'device_id' => 'required',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
+        }
+
+        $result = $this->getToken($request->input('email'), $request->input('password'), $request->input('device_id'));
+
+        if ($result['success']) {
+            return response()->json($result, $this->successStatus);
+        }
+
+        return response()->json(['success' => false, 'error' => 'Unauthorized'], $this->unauthorizedStatus);
+    }
+
+    public function register(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'name' => 'required|string|max:255',
+            'email' => 'required|email|indisposable|unique:users',
+            'password' => 'required',
+            'c_password' => 'required|same:password',
+            'device_id' => 'required',
+        ], [
+            'email.indisposable' => 'No se permiten correos electrónicos temporales o desechables.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
+        }
+
+        $user = User::create($request->only(['name', 'email', 'password']));
+
+        return response()->json([
+            'success' => true,
+            'access_token' => $user->createToken($request->input('device_id'))->plainTextToken,
+        ], $this->successStatus);
+    }
+
+    public function profile(): JsonResponse
+    {
+        $user = Auth::user();
+
+        if (null === $user->profile) {
+            return response()->json(['success' => false, 'message' => 'Usuario no encontrado.'], $this->notFoundStatus);
+        }
+
+        return response()->json(['success' => true, 'data' => $user], $this->successStatus);
+    }
+
+    public function createProfile(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'first_name' => 'required',
+            'last_name' => 'required',
+            'birth_date' => 'required|date',
+            'bloodtype' => 'required|numeric',
+            'phone' => 'required',
+            'gender' => 'required|numeric',
+            'country' => 'required|numeric',
+            'state' => 'required|numeric',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
+        }
+
+        try {
+            Profile::updateOrCreate(
+                ['user_id' => Auth::id()],
+                $request->only(Profile::EDITABLE_FIELDS)
+            );
+
+            return response()->json(['success' => true, 'message' => 'Perfil actualizado correctamente.'], $this->successStatus);
+        } catch (QueryException $e) {
+            Log::error('Error al actualizar el perfil', ['exception' => $e]);
+
+            return response()->json(['success' => false, 'message' => 'Error al actualizar el perfil.'], $this->internalServerErrorStatus);
+        }
+    }
+
+    public function logout(Request $request): JsonResponse
+    {
+        $request->user()->currentAccessToken()->delete();
+
+        return response()->json(['success' => true, 'message' => 'Successfully logged out'], $this->successStatus);
+    }
+
+    public function unauthorized(): JsonResponse
+    {
+        return response()->json(['success' => false, 'message' => 'Unauthorized'], $this->unauthorizedStatus);
+    }
+
+    /**
+     * @return array{success: bool, access_token?: string, message?: string}
+     */
+    private function getToken(string $email, string $password, string $deviceId): array
+    {
+        $user = User::where('email', $email)->first();
+
+        if (! $user || ! Hash::check($password, $user->password)) {
+            return ['success' => false, 'message' => 'Correo electrónico o contraseña incorrectas'];
+        }
+
+        return [
+            'success' => true,
+            'access_token' => $user->createToken($deviceId)->plainTextToken,
+        ];
+    }
+}

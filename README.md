@@ -1,61 +1,102 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400"></a></p>
+# Montana API
 
-<p align="center">
-<a href="https://travis-ci.org/laravel/framework"><img src="https://travis-ci.org/laravel/framework.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+REST API for Montana, built with Laravel 13 and authenticated with Laravel Sanctum personal access tokens.
 
-## About Laravel
+## Requirements
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+- PHP 8.3 or newer, with the `fileinfo`, `mbstring`, `pdo_mysql` and `pdo_sqlite` extensions
+- Composer 2
+- MySQL 8 / MariaDB 10, or Docker with Laravel Sail (`docker-compose.yml`)
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Setup
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+```bash
+composer install
+cp .env.example .env
+php artisan key:generate
+php artisan migrate
+php artisan serve
+```
 
-## Learning Laravel
+The list of disposable email domains is refreshed by the scheduler (`disposable:update`, daily). In production, run the scheduler with a cron entry for `php artisan schedule:run`. Until the first update, the list bundled with `propaganistas/laravel-disposable-email` is used.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+## API versioning
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains over 1500 video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+All endpoints are versioned under `/api/{version}`. The current version is **v1**: `/api/v1/...`.
 
-## Laravel Sponsors
+| Piece       | Location                                         |
+|-------------|--------------------------------------------------|
+| Routes      | `routes/api/v1.php` (mounted in `routes/api.php`) |
+| Controllers | `app/Http/Controllers/Api/V1`                    |
+| Route names | `api.v1.*`                                       |
+| Tests       | `tests/Feature/Api/V1`                           |
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the Laravel [Patreon page](https://patreon.com/taylorotwell).
+To introduce **v2**, add `routes/api/v2.php`, mount it in `routes/api.php` with `Route::prefix('v2')->name('api.v2.')`, and put its controllers in `app/Http/Controllers/Api/V2`. Existing versions keep working unchanged until they are retired.
 
-### Premium Partners
+### Authentication
 
-- **[Vehikl](https://vehikl.com/)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Cubet Techno Labs](https://cubettech.com)**
-- **[Cyber-Duck](https://cyber-duck.co.uk)**
-- **[Many](https://www.many.co.uk)**
-- **[Webdock, Fast VPS Hosting](https://www.webdock.io/en)**
-- **[DevSquad](https://devsquad.com)**
-- **[OP.GG](https://op.gg)**
+`POST /api/v1/register` and `POST /api/v1/login` return an `access_token`. Send it on every other request:
 
-## Contributing
+```
+Authorization: Bearer <access_token>
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+`POST /api/v1/logout` revokes the token used for the request. Unauthenticated requests get a `401` JSON response.
 
-## Code of Conduct
+### v1 endpoints
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+| Method | Path                                  | Auth |
+|--------|---------------------------------------|------|
+| POST   | `/api/v1/register`                    | No   |
+| POST   | `/api/v1/login`                       | No   |
+| POST   | `/api/v1/logout`                      | Yes  |
+| GET    | `/api/v1/user/profile`                | Yes  |
+| POST   | `/api/v1/user/profile`                | Yes  |
+| GET    | `/api/v1/teams`                       | Yes  |
+| POST   | `/api/v1/teams`                       | Yes  |
+| GET    | `/api/v1/teams/{id}`                  | Yes  |
+| PUT    | `/api/v1/teams/{id}`                  | Yes  |
+| DELETE | `/api/v1/teams/{id}`                  | Yes  |
+| GET    | `/api/v1/teams/{id}/members`          | Yes  |
+| POST   | `/api/v1/teams/members/add`           | Yes  |
+| POST   | `/api/v1/teams/members/drop`          | Yes  |
+| GET    | `/api/v1/leagues`                     | Yes  |
+| POST   | `/api/v1/leagues`                     | Yes  |
+| PUT    | `/api/v1/leagues/{id}`                | Yes  |
+| DELETE | `/api/v1/leagues/{id}`                | Yes  |
+| GET    | `/api/v1/leagues/{leagueId}/tournaments` | Yes |
 
-## Security Vulnerabilities
+Run `php artisan route:list --path=api` for the full list.
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+## Tests
 
-## License
+The suite runs against an in-memory SQLite database (see `phpunit.xml`).
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+```bash
+composer test            # run the suite
+composer test:coverage   # run it with coverage; fails below 80% (needs pcov or Xdebug)
+```
+
+- `tests/Unit`: unit tests (models and other isolated classes)
+- `tests/Feature`: HTTP tests of the API
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs once for every commit pushed to a pull request targeting `master` or `develop`. It can also be started by hand from the Actions tab. It does not run again on the push that a merge makes, because the pull request already ran the same checks.
+
+These three checks are required to merge into `master` and `develop`:
+
+- **Unit tests**, which passes only if the suite passes on PHP 8.3, 8.4 and 8.5 (each version also reports its own `Unit tests (PHP x.y)` check)
+- **Coverage (minimum 80%)**, which fails the build if line coverage drops below 80%
+- **Migrations (MySQL)**, which runs migrations and seeders on MySQL 8
+
+## Branching model
+
+This project uses Git Flow:
+
+- `master`: production releases
+- `develop`: integration branch for the next release
+- `feature/*`: branched from `develop`, merged back through a pull request
+- `release/*` and `hotfix/*`: as defined by Git Flow
+
+Each pull request targets `develop` (or `master` for hotfixes) directly and stands on its own: pull requests are never stacked on one another or made dependent on another open pull request. A pull request may contain several commits.
