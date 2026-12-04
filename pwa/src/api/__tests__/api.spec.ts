@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { ligaNorte, ok, teamRex, torneoApertura } from '@/__tests__/api'
 import { jsonResponse, mockFetch, sentHeaders } from '@/__tests__/helpers'
 import { ApiError } from '@/lib/http'
 import { login, register } from '../auth'
+import { fetchLeagueTournaments, fetchLeagues } from '../leagues'
 import { fetchCurrentUser } from '../profile'
+import { fetchMyTeams } from '../teams'
 
 describe('auth API', () => {
   it('logs in with the device id and returns the token', async () => {
@@ -63,5 +66,35 @@ describe('profile API', () => {
     mockFetch(() => jsonResponse(500))
 
     await expect(fetchCurrentUser('1|abc')).rejects.toBeInstanceOf(ApiError)
+  })
+})
+
+describe('teams API', () => {
+  it('returns the teams the user captains', async () => {
+    const fetchMock = mockFetch(() => ok([teamRex]))
+
+    await expect(fetchMyTeams('1|abc')).resolves.toEqual([teamRex])
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/teams$/)
+    expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|abc')
+  })
+})
+
+describe('leagues API', () => {
+  it('returns the leagues', async () => {
+    const fetchMock = mockFetch(() => ok([ligaNorte]))
+
+    await expect(fetchLeagues('1|abc')).resolves.toEqual([ligaNorte])
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/leagues$/)
+    expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|abc')
+  })
+
+  it('returns the tournaments of one league', async () => {
+    const fetchMock = mockFetch(() => ok([torneoApertura]))
+
+    await expect(fetchLeagueTournaments('1|abc', 3)).resolves.toEqual([torneoApertura])
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/leagues\/3\/tournaments$/)
   })
 })

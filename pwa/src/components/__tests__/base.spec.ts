@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import AppAlert from '../AppAlert.vue'
 import AppButton from '../AppButton.vue'
 import AppTextField from '../AppTextField.vue'
@@ -27,6 +28,30 @@ describe('AppButton', () => {
     expect(button.attributes('disabled')).toBeDefined()
     expect(button.attributes('aria-busy')).toBe('true')
     expect(wrapper.find('.button__spinner').exists()).toBe(true)
+  })
+
+  it('renders a link that looks like a button when given a route', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { render: () => null } },
+        { path: '/registro', name: 'register', component: { render: () => null } },
+      ],
+    })
+    await router.push('/')
+    const wrapper = mount(AppButton, {
+      props: { to: { name: 'register' }, variant: 'secondary', block: true },
+      slots: { default: 'Crear cuenta' },
+      global: { plugins: [router] },
+    })
+
+    const link = wrapper.get('a')
+    expect(link.text()).toBe('Crear cuenta')
+    expect(link.attributes('href')).toBe('/registro')
+    expect(link.classes()).toEqual(
+      expect.arrayContaining(['button', 'button--secondary', 'button--block']),
+    )
+    expect(wrapper.find('button').exists()).toBe(false)
   })
 })
 

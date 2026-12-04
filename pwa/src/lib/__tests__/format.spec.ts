@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest'
+import { formatDate, formatDateTime, mapUrl, safeExternalUrl } from '../format'
+
+describe('formatDate', () => {
+  it.each(['2023-08-19', '2023-08-19 00:00:00', '2023-08-19T23:59:59Z'])(
+    'reads %s as the calendar day it names',
+    (value) => {
+      expect(formatDate(value)).toBe('19 de agosto de 2023')
+    },
+  )
+
+  it.each(['', 'ayer', '19/08/2023', '2023-02-30', '2023-13-01'])(
+    'gives nothing for %j',
+    (value) => {
+      expect(formatDate(value)).toBeNull()
+    },
+  )
+})
+
+describe('formatDateTime', () => {
+  it('names the day and the time', () => {
+    const text = formatDateTime(new Date(2026, 11, 4, 10, 32).getTime())
+
+    expect(text).toContain('2026')
+    expect(text).toContain('10:32')
+  })
+})
+
+describe('safeExternalUrl', () => {
+  it.each(['https://example.com/reglamento.pdf', 'http://example.com/'])('allows %s', (url) => {
+    expect(safeExternalUrl(url)).toBe(url)
+  })
+
+  it.each([
+    'javascript:alert(1)',
+    ' javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    '/reglamento.pdf',
+    '',
+  ])('refuses %j', (url) => {
+    expect(safeExternalUrl(url)).toBeNull()
+  })
+})
+
+describe('mapUrl', () => {
+  it('opens the coordinates in a maps search', () => {
+    expect(mapUrl('25.6866', ' -100.3161 ')).toBe(
+      'https://www.google.com/maps/search/?api=1&query=25.6866%2C-100.3161',
+    )
+    expect(mapUrl('0', '0')).toBe('https://www.google.com/maps/search/?api=1&query=0%2C0')
+  })
+
+  it.each([
+    ['', ''],
+    ['25.6866', ''],
+    ['norte', '-100.3161'],
+    ['91', '0'],
+    ['0', '-181'],
+    ['Infinity', '0'],
+  ])('gives nothing for %j, %j', (latitude, longitude) => {
+    expect(mapUrl(latitude, longitude)).toBeNull()
+  })
+})
