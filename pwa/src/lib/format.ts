@@ -1,0 +1,56 @@
+const dateFormat = new Intl.DateTimeFormat('es-MX', { dateStyle: 'long', timeZone: 'UTC' })
+const dateTimeFormat = new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short' })
+
+/**
+ * A calendar date from the API ("2023-08-19" or "2023-08-19 00:00:00") as
+ * "19 de agosto de 2023". Read as UTC so it never shifts a day with the
+ * phone's time zone. Null when unreadable.
+ */
+export function formatDate(value: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value)
+
+  if (!match) {
+    return null
+  }
+
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  const date = new Date(Date.UTC(year, month - 1, day))
+
+  // Date.UTC rolls "2023-02-30" over into March: refuse dates that don't exist.
+  if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    return null
+  }
+
+  return dateFormat.format(date)
+}
+
+/** A moment (ms since the epoch) in the phone's time zone, e.g. "4 dic 2026, 10:32". */
+export function formatDateTime(ms: number): string {
+  return dateTimeFormat.format(new Date(ms))
+}
+
+/**
+ * A link from the API that is safe to put in an href: only http(s). Data
+ * entered by users must never become a `javascript:` link.
+ */
+export function safeExternalUrl(value: string): string | null {
+  try {
+    const url = new URL(value)
+
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+/** A link that opens the phone's maps app at these coordinates, or null if they are not valid. */
+export function mapUrl(latitude: string, longitude: string): string | null {
+  const lat = latitude.trim() === '' ? NaN : Number(latitude)
+  const lng = longitude.trim() === '' ? NaN : Number(longitude)
+
+  if (!(Math.abs(lat) <= 90) || !(Math.abs(lng) <= 180)) {
+    return null
+  }
+
+  return `https://www.google.com/maps/search/?api=1&query=${lat}%2C${lng}`
+}

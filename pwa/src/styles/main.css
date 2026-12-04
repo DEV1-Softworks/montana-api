@@ -125,9 +125,59 @@ a {
   background: var(--color-surface);
 }
 
+.card__title {
+  font-size: var(--font-size-lg);
+  line-height: 1.3;
+}
+
 .muted {
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
+}
+
+/* Lists of items inside a card. */
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list > li + li {
+  border-top: 1px solid var(--color-border);
+}
+
+.list__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+}
+
+/* A whole row that opens another screen: easy to hit with a thumb. */
+.list__link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--touch-target);
+  padding: var(--space-3) 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.list__link::after {
+  content: '›';
+  font-size: var(--font-size-xl);
+  color: var(--color-primary-strong);
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: var(--touch-target);
 }
 
 .visually-hidden {

@@ -46,15 +46,16 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /**
-   * Changes left from an expired session belong to that account: they are
-   * only sent if the same account signs in again, never under someone
-   * else's token.
+   * Changes and saved data left from an expired session belong to that
+   * account: they are only kept if the same account signs in again. Another
+   * account never sends the changes or sees the data.
    */
   async function startSession(newToken: string, email: string): Promise<void> {
     const account = accountKey(email)
 
     if ((await kvGet<string>(ACCOUNT_KEY)) !== account) {
       await discardUserChanges()
+      await clearCache()
     }
 
     await kvSet(ACCOUNT_KEY, account)

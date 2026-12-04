@@ -1,11 +1,16 @@
 <script setup lang="ts">
-withDefaults(
+import { computed } from 'vue'
+import { RouterLink, type RouteLocationRaw } from 'vue-router'
+
+const props = withDefaults(
   defineProps<{
     type?: 'button' | 'submit'
     variant?: 'primary' | 'secondary'
     loading?: boolean
     disabled?: boolean
     block?: boolean
+    /** Render as a link to this route instead of a button. */
+    to?: RouteLocationRaw
   }>(),
   {
     type: 'button',
@@ -13,15 +18,22 @@ withDefaults(
     loading: false,
     disabled: false,
     block: false,
+    to: undefined,
   },
 )
+
+const classes = computed(() => [`button--${props.variant}`, { 'button--block': props.block }])
 </script>
 
 <template>
+  <RouterLink v-if="to !== undefined" :to="to" class="button" :class="classes">
+    <slot />
+  </RouterLink>
   <button
+    v-else
     :type="type"
     class="button"
-    :class="[`button--${variant}`, { 'button--block': block }]"
+    :class="classes"
     :disabled="disabled || loading"
     :aria-busy="loading ? 'true' : undefined"
   >
@@ -42,6 +54,7 @@ withDefaults(
   border-radius: var(--radius);
   font: inherit;
   font-weight: 700;
+  text-decoration: none;
   cursor: pointer;
   touch-action: manipulation;
 }

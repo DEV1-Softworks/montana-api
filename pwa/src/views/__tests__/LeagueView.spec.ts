@@ -1,0 +1,123 @@
+import { describe, expect, it, vi } from 'vitest'
+import { fakeApi, ligaNorte, ok, torneoApertura } from '@/__tests__/api'
+import { mountApp } from '@/__tests__/app'
+import { failingFetch } from '@/__tests__/helpers'
+import { writeCache } from '@/lib/cache'
+
+const ligaSur = { ...ligaNorte, id: 4, league_name: 'Liga Sur', address: 'Calle 5, Saltillo' }
+
+function link(wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper'], text: string) {
+  return wrapper.findAll('a').find((candidate) => candidate.text() === text)
+}
+
+describe('LeagueView', () => {
+  it('shows the league, where it plays and its tournaments', async () => {
+    const fetchMock = fakeApi({
+      '/leagues': () => ok([ligaSur, ligaNorte]),
+      '/leagues/3/tournaments': () => ok([torneoApertura]),
+    })
+    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Apertura 2027'))
+    expect(wrapper.get('h1').text()).toBe('Liga Norte')
+    expect(wrapper.text()).toContain('Av. Siempre Viva 742, Monterrey')
+    expect(wrapper.text()).toContain('Torneo de 8 jornadas.')
+
+    const map = link(wrapper, 'Ver en el mapa')
+    expect(map?.attributes()).toMatchObject({
+      href: 'https://www.google.com/maps/search/?api=1&query=25.6866%2C-100.3161',
+      target: '_blank',
+      rel: 'noopener noreferrer',
+    })
+    expect(link(wrapper, 'Ver reglamento')?.attributes()).toMatchObject({
+      href: 'https://example.com/reglamento.pdf',
+      target: '_blank',
+      rel: 'noopener noreferrer',
+    })
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(
+      expect.arrayContaining([expect.stringMatching(/\/leagues\/3\/tournaments$/)]),
+    )
+  })
+
+  it('never links to rules that are not a web address', async () => {
+    fakeApi({
+      '/leagues': () => ok([ligaNorte]),
+      '/leagues/3/tournaments': () =>
+        ok([
+          { ...torneoApertura, rules_url: 'javascript:alert(1)' },
+          { ...torneoApertura, id: 12, tournament_name: 'Clausura 2027', rules_url: '' },
+        ]),
+    })
+    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Clausura 2027'))
+    expect(link(wrapper, 'Ver reglamento')).toBeUndefined()
+    expect(wrapper.html()).not.toContain('javascript:')
+  })
+
+  it('leaves out the map when the coordinates are not valid', async () => {
+    fakeApi({ '/leagues': () => ok([{ ...ligaNorte, latitude: '', longitude: '' }]) })
+    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Liga Norte'))
+    expect(link(wrapper, 'Ver en el mapa')).toBeUndefined()
+  })
+
+  it('says when a league has no tournaments yet', async () => {
+    fakeApi({ '/leagues': () => ok([ligaNorte]) })
+    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Esta liga todavía no tiene torneos.'))
+  })
+
+  it.each([
+    ['there are no leagues', []],
+    ['it is not in the list', [ligaSur]],
+  ])('says the league was not found when %s', async (_case, leagues) => {
+    fakeApi({ '/leagues': () => ok(leagues) })
+    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('No encontramos esta liga.'))
+    expect(wrapper.find('h1').exists()).toBe(false)
+  })
+
+  it('keeps showing the saved league without signal', async () => {
+    await writeCache('leagues', [ligaNorte])
+    await writeCache('league-tournaments:3', [torneoApertura])
+    failingFetch()
+    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+
+    await vi.waitFor(() =>
+      expect(wrapper.get('.freshness').text()).toContain('Mostrando la información guardada del'),
+    )
+    await vi.waitFor(() => {
+      expect(wrapper.get('h1').text()).toBe('Liga Norte')
+      expect(wrapper.text()).toContain('Apertura 2027')
+    })
+  })
+
+  it('shows only the league in the address when moving between leagues', async () => {
+    fakeApi({
+      '/leagues': () => ok([ligaNorte, ligaSur]),
+      '/leagues/3/tournaments': () => ok([torneoApertura]),
+      '/leagues/4/tournaments': () => ok([]),
+    })
+    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Apertura 2027'))
+
+    await router.push('/ligas/4')
+
+    await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Liga Sur'))
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Esta liga todavía no tiene torneos.'))
+    expect(wrapper.text()).not.toContain('Apertura 2027')
+  })
+
+  it('goes back home', async () => {
+    fakeApi({ '/leagues': () => ok([ligaNorte]) })
+    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+
+    await link(wrapper, '‹ Inicio')?.trigger('click')
+
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'))
+  })
+})

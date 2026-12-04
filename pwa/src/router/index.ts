@@ -6,9 +6,10 @@ import {
   type RouterHistory,
 } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-// The login screen is what a new visitor sees first, so it ships in the main
-// bundle: on a slow connection a separate download would delay it.
+// What a new visitor sees first ships in the main bundle: on a slow
+// connection a separate download would delay it.
 import LoginView from '@/views/LoginView.vue'
+import WelcomeView from '@/views/WelcomeView.vue'
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -16,6 +17,18 @@ export const routes: RouteRecordRaw[] = [
     name: 'home',
     component: () => import('@/views/HomeView.vue'),
     meta: { requiresAuth: true },
+  },
+  {
+    path: '/ligas/:id(\\d+)',
+    name: 'league',
+    component: () => import('@/views/LeagueView.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
+    path: '/bienvenida',
+    name: 'welcome',
+    component: WelcomeView,
+    meta: { guestOnly: true },
   },
   {
     path: '/login',
@@ -41,8 +54,10 @@ export function createAppRouter(
     const auth = useAuthStore()
 
     if (to.meta.requiresAuth && !auth.isAuthenticated) {
+      // Visitors opening the app get the welcome page; a link to a
+      // specific screen asks them to sign in and then takes them there.
       return to.fullPath === '/'
-        ? { name: 'login' }
+        ? { name: 'welcome' }
         : { name: 'login', query: { redirect: to.fullPath } }
     }
 

@@ -1,45 +1,39 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { fetchCurrentUser, type CurrentUser } from '@/api/profile'
+import { RouterLink } from 'vue-router'
+import { fetchLeagues } from '@/api/leagues'
+import { fetchCurrentUser } from '@/api/profile'
+import { fetchMyTeams } from '@/api/teams'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
-import { useCachedResource } from '@/lib/cache'
-import { errorMessage } from '@/lib/errors'
-import { ApiError } from '@/lib/http'
+import DataFreshness from '@/components/DataFreshness.vue'
+import ResourceBlock from '@/components/ResourceBlock.vue'
+import { useAccountResource } from '@/composables/useAccountResource'
+import { formatDate } from '@/lib/format'
 import { pendingCount } from '@/lib/outbox'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 
-async function loadCurrentUser(): Promise<CurrentUser | null> {
-  try {
-    return await fetchCurrentUser(auth.token ?? '')
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401) {
-      await auth.expireSession()
-    }
+// Each shows its saved copy at once and refreshes in the background.
+const account = useAccountResource('current-user', fetchCurrentUser)
+const teams = useAccountResource('teams', fetchMyTeams)
+const leagues = useAccountResource('leagues', fetchLeagues)
 
-    throw error
-  }
-}
+onMounted(() => {
+  void account.load()
+  void teams.load()
+  void leagues.load()
+})
 
-const {
-  data: user,
-  storedAt,
-  refreshing,
-  error,
-  load,
-  refresh,
-} = useCachedResource('current-user', loadCurrentUser)
-
-onMounted(() => void load())
-
-const dateFormat = new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short' })
-
+const user = account.data
 const greeting = computed(() => (user.value ? `Hola, ${user.value.name}` : 'Hola'))
-const updatedAt = computed(() =>
-  storedAt.value === null ? null : dateFormat.format(new Date(storedAt.value)),
-)
+
+function foundedOn(date: string): string | null {
+  const formatted = formatDate(date)
+
+  return formatted ? `Fundado el ${formatted}` : null
+}
 
 const confirmingLogout = ref(false)
 const pendingText = computed(() =>
@@ -60,45 +54,63 @@ async function logout(): Promise<void> {
 
 <template>
   <section class="page">
-    <header>
-      <h1 class="page__title">
-        {{ greeting }}
-      </h1>
+    <header class="intro">
+      <h1 class="page__title">{{ greeting }}</h1>
+      <p v-if="user" class="muted">
+        {{ user.email }}
+        <template v-if="user.profile">
+          · {{ user.profile.first_name }} {{ user.profile.last_name }}
+        </template>
+      </p>
     </header>
 
-    <div class="card">
-      <p v-if="user === undefined && refreshing">Cargando tu información…</p>
+    <AppAlert v-if="user === null" tone="info">
+      Aún no completas tu perfil. Pronto podrás hacerlo desde aquí.
+    </AppAlert>
 
-      <AppAlert v-else-if="user === undefined && error" tone="error">
-        {{ errorMessage(error) }}
-      </AppAlert>
+    <DataFreshness :resources="[account, teams, leagues]" />
 
-      <template v-else-if="user === null">
-        <p>Aún no completas tu perfil.</p>
-        <p class="muted">Pronto podrás hacerlo desde aquí.</p>
-      </template>
+    <section class="card" aria-labelledby="teams-title">
+      <h2 id="teams-title" class="card__title">Equipos que capitaneas</h2>
+      <ResourceBlock
+        :resource="teams"
+        loading-text="Cargando tus equipos…"
+        empty-text="Todavía no capitaneas ningún equipo."
+      >
+        <template #default="{ data }">
+          <ul class="list">
+            <li v-for="team in data" :key="team.id" class="list__item">
+              <strong>{{ team.team_name }}</strong>
+              <span v-if="foundedOn(team.foundation_date)" class="muted">
+                {{ foundedOn(team.foundation_date) }}
+              </span>
+            </li>
+          </ul>
+        </template>
+      </ResourceBlock>
+    </section>
 
-      <template v-else-if="user">
-        <p>{{ user.email }}</p>
-        <p v-if="user.profile" class="muted">
-          {{ user.profile.first_name }} {{ user.profile.last_name }}
-        </p>
-      </template>
-
-      <p v-if="user !== undefined && error" class="muted" role="status">
-        Mostrando la información guardada del {{ updatedAt }}. No se pudo actualizar:
-        {{ errorMessage(error) }}
-      </p>
-      <p v-else-if="updatedAt" class="muted">Actualizado: {{ updatedAt }}</p>
-
-      <AppButton variant="secondary" :loading="refreshing" @click="refresh">
-        {{ refreshing ? 'Actualizando…' : 'Actualizar' }}
-      </AppButton>
-    </div>
-
-    <div class="card">
-      <p class="muted">Próximamente: tu perfil, equipos, ligas y torneos.</p>
-    </div>
+    <section class="card" aria-labelledby="leagues-title">
+      <h2 id="leagues-title" class="card__title">Ligas</h2>
+      <ResourceBlock
+        :resource="leagues"
+        loading-text="Cargando las ligas…"
+        empty-text="Todavía no hay ligas registradas."
+      >
+        <template #default="{ data }">
+          <ul class="list">
+            <li v-for="league in data" :key="league.id">
+              <RouterLink :to="{ name: 'league', params: { id: league.id } }" class="list__link">
+                <span class="intro">
+                  <strong>{{ league.league_name }}</strong>
+                  <span v-if="league.address" class="muted">{{ league.address }}</span>
+                </span>
+              </RouterLink>
+            </li>
+          </ul>
+        </template>
+      </ResourceBlock>
+    </section>
 
     <div class="stack">
       <AppAlert v-if="confirmingLogout" tone="warning">
@@ -113,3 +125,11 @@ async function logout(): Promise<void> {
     </div>
   </section>
 </template>
+
+<style scoped>
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+</style>

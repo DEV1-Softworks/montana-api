@@ -17,29 +17,42 @@ describe('router', () => {
     setActivePinia(createPinia())
   })
 
-  it('sends visitors to sign in', async () => {
+  it('welcomes visitors who open the app', async () => {
     const route = await visit('/')
 
-    expect(route.name).toBe('login')
+    expect(route.name).toBe('welcome')
     expect(route.query).toEqual({})
   })
 
-  it('remembers where a visitor was going', async () => {
-    const route = await visit('/?tab=equipos')
+  it.each(['/?tab=equipos', '/ligas/5'])(
+    'asks visitors to sign in before opening %s',
+    async (path) => {
+      const route = await visit(path)
 
-    expect(route.name).toBe('login')
-    expect(route.query.redirect).toBe('/?tab=equipos')
+      expect(route.name).toBe('login')
+      expect(route.query.redirect).toBe(path)
+    },
+  )
+
+  it('opens a league for signed-in users', async () => {
+    const route = await visit('/ligas/5', '1|abc')
+
+    expect(route.name).toBe('league')
+    expect(route.params.id).toBe('5')
   })
 
   it('lets visitors create an account', async () => {
     expect((await visit('/registro')).name).toBe('register')
   })
 
-  it.each(['/login', '/registro'])('takes signed-in users from %s to home', async (path) => {
-    expect((await visit(path, '1|abc')).name).toBe('home')
-  })
+  it.each(['/bienvenida', '/login', '/registro'])(
+    'takes signed-in users from %s to home',
+    async (path) => {
+      expect((await visit(path, '1|abc')).name).toBe('home')
+    },
+  )
 
-  it('sends unknown addresses home', async () => {
-    expect((await visit('/no-existe', '1|abc')).name).toBe('home')
+  it.each(['/no-existe', '/ligas/abc'])('sends unknown addresses like %s home', async (path) => {
+    expect((await visit(path, '1|abc')).name).toBe('home')
   })
 })
