@@ -1,19 +1,10 @@
 import type { VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
+import { fakeApi } from '@/__tests__/api'
 import { mountApp } from '@/__tests__/app'
 import { failingFetch, jsonResponse, mockFetch } from '@/__tests__/helpers'
 import { kvGet } from '@/lib/db'
 import { pendingCount } from '@/lib/outbox'
-
-const user = { id: 1, name: 'Ana', email: 'ana@example.com', profile: null }
-
-function acceptAnyLogin() {
-  return mockFetch((url) =>
-    url.endsWith('/login')
-      ? jsonResponse(200, { success: true, access_token: '1|abc' })
-      : jsonResponse(200, { success: true, data: user }),
-  )
-}
 
 async function signIn(wrapper: VueWrapper, email = 'ana@example.com', password = 'secret') {
   await wrapper.get('input[type="email"]').setValue(email)
@@ -34,7 +25,7 @@ describe('LoginView', () => {
   })
 
   it('signs in and opens home', async () => {
-    const fetchMock = acceptAnyLogin()
+    const fetchMock = fakeApi()
     const { wrapper, router } = await mountApp('/login')
 
     await signIn(wrapper, '  ana@example.com ')
@@ -48,7 +39,7 @@ describe('LoginView', () => {
   })
 
   it('returns to the page the user was going to', async () => {
-    acceptAnyLogin()
+    fakeApi()
     const { wrapper, router } = await mountApp('/?tab=equipos')
 
     await signIn(wrapper)
@@ -57,7 +48,7 @@ describe('LoginView', () => {
   })
 
   it('ignores redirects that leave the app', async () => {
-    acceptAnyLogin()
+    fakeApi()
     const { wrapper, router } = await mountApp('/login?redirect=//evil.example')
 
     await signIn(wrapper)

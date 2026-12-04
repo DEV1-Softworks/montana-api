@@ -24,7 +24,10 @@ watch(
 <template>
   <ConnectionStatus />
   <main>
-    <RouterView />
+    <!-- A new page for each address, so /ligas/1 and /ligas/2 never share state. -->
+    <RouterView v-slot="{ Component, route: shown }">
+      <component :is="Component" :key="shown.path" />
+    </RouterView>
   </main>
   <UpdatePrompt />
 </template>
