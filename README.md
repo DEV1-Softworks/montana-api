@@ -135,6 +135,18 @@ The dev server forwards `/api` and `/up` to the API. To point it somewhere else,
 
 After `npm run build`, `php artisan serve` also serves the built app at `http://127.0.0.1:8000/app/`, as production does. The root `server.php` makes PHP's built-in server route `/app/...` addresses the way Apache and nginx do.
 
+### Screens
+
+| Address                 | Who        | What it shows                                                                                   |
+|-------------------------|------------|-------------------------------------------------------------------------------------------------|
+| `/app/bienvenida`       | Visitors   | What Montana is, with links to create an account or sign in. Visitors opening `/app/` land here. |
+| `/app/login`            | Visitors   | Sign in                                                                                         |
+| `/app/registro`         | Visitors   | Create an account                                                                               |
+| `/app/`                 | Signed in  | Home: greeting, the teams the user captains (`GET /teams`) and the leagues (`GET /leagues`)     |
+| `/app/ligas/{id}`       | Signed in  | A league: address, a map link, and its tournaments with their rules (`GET /leagues/{id}/tournaments`) |
+
+A visitor who opens a signed-in screen from a link, such as `/app/ligas/3`, is asked to sign in and then taken there. Signed-in users who open a visitor screen go home.
+
 ### How it handles a bad connection
 
 - **App shell:** a service worker stores the app's files on first visit, so it opens without signal. A new version is offered with an "Actualizar" prompt instead of replacing the running one.
@@ -142,7 +154,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 - **Writing:** changes go to a queue (the outbox) in IndexedDB first and are sent in the order they were made. A change that fails for lack of signal, or because the server had a temporary problem, is retried after 2, 5, 15, 30 and then every 60 seconds, as well as when the signal returns and when the app is reopened. When the API sends `Retry-After`, the app waits at least that long, up to 5 minutes. A change the API rejects (for example, a validation error) is set aside for the user to retry or discard. Each change carries an `Idempotency-Key` header that stays the same across retries, so the API never applies a change twice when a response was lost ([details](#retrying-writes-safely-idempotency-key)). If a retry arrives while the API is still processing an earlier attempt, the API answers `409` with `Retry-After`, and the app waits and tries again.
 - **Connectivity:** `navigator.onLine` is unreliable on weak signal, so the app decides from how its requests actually go, and while it thinks it is offline it checks `/up` every 15 seconds.
 - **Timeouts:** reads give up after 10 seconds and writes after 20, instead of hanging on a dead connection.
-- **Sessions:** the session survives restarts and works offline. Signing out works offline too; revoking the token waits in the queue. If the API rejects the token, queued changes are kept and sent once the same account signs in again. Signing in with a different account discards them.
+- **Sessions:** the session survives restarts and works offline. Signing out works offline too; revoking the token waits in the queue. If the API rejects the token, queued changes are kept and sent once the same account signs in again. Signing in with a different account discards them, along with the data saved on the device.
 - **Size:** the first download is kept under 100 KB gzip (CI enforces it), and the app uses system fonts.
 
 Signing in and creating an account need a connection.
