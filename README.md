@@ -139,7 +139,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 
 - **App shell:** a service worker stores the app's files on first visit, so it opens without signal. A new version is offered with an "Actualizar" prompt instead of replacing the running one.
 - **Reading:** data is saved in IndexedDB and shown immediately, then refreshed in the background. When the refresh fails, the saved copy stays on screen with the time it was saved.
-- **Writing:** changes go to a queue (the outbox) in IndexedDB first and are sent in the order they were made. A change that fails for lack of signal is retried after 2, 5, 15, 30 and then every 60 seconds, as well as when the signal returns and when the app is reopened. A change the API rejects (for example, a validation error) is set aside for the user to retry or discard. Each change carries an `Idempotency-Key` header that stays the same across retries, so the API never applies a change twice when a response was lost ([details](#retrying-writes-safely-idempotency-key)).
+- **Writing:** changes go to a queue (the outbox) in IndexedDB first and are sent in the order they were made. A change that fails for lack of signal, or because the server had a temporary problem, is retried after 2, 5, 15, 30 and then every 60 seconds, as well as when the signal returns and when the app is reopened. When the API sends `Retry-After`, the app waits at least that long, up to 5 minutes. A change the API rejects (for example, a validation error) is set aside for the user to retry or discard. Each change carries an `Idempotency-Key` header that stays the same across retries, so the API never applies a change twice when a response was lost ([details](#retrying-writes-safely-idempotency-key)). If a retry arrives while the API is still processing an earlier attempt, the API answers `409` with `Retry-After`, and the app waits and tries again.
 - **Connectivity:** `navigator.onLine` is unreliable on weak signal, so the app decides from how its requests actually go, and while it thinks it is offline it checks `/up` every 15 seconds.
 - **Timeouts:** reads give up after 10 seconds and writes after 20, instead of hanging on a dead connection.
 - **Sessions:** the session survives restarts and works offline. Signing out works offline too; revoking the token waits in the queue. If the API rejects the token, queued changes are kept and sent once the same account signs in again. Signing in with a different account discards them.
@@ -155,10 +155,6 @@ The build must run on deploy (`cd pwa && npm ci && npm run build`), since `publi
 - Send `Cache-Control: no-cache` for `/app/`, `/app/index.html`, `/app/sw.js` and `/app/manifest.webmanifest`, so new versions are picked up. Laravel sends it for deep links such as `/app/registro`, but the web server answers `/app/` and the other files itself.
 - Files in `/app/assets/` have hashed names and can be cached for a year (`Cache-Control: public, max-age=31536000, immutable`).
 - Enable gzip or Brotli for `.js`, `.css`, `.html`, `.svg` and `.webmanifest`.
-
-### Known limitation
-
-If a retry reaches the API while the first copy of the change is still running, the API answers `409`, and the app sets the change aside as failed instead of waiting. The user can then retry it. This only happens when the server takes longer than the app's 20-second write timeout.
 
 ## Continuous integration
 

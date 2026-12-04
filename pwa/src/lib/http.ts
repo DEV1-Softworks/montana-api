@@ -29,16 +29,42 @@ export class NetworkError extends Error {
   }
 }
 
+/** Longest wait a Retry-After header can impose; a longer one is capped. */
+export const MAX_RETRY_AFTER_MS = 5 * 60_000
+
+/** An HTTP date in the one format servers send (IMF-fixdate), e.g. "Fri, 04 Dec 2026 12:00:00 GMT". */
+const HTTP_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/
+
+/**
+ * The wait a Retry-After header asks for, in ms. The header holds either a
+ * number of seconds or an HTTP date. Null when it is missing or unreadable.
+ * (Date.parse alone is too lenient: it reads "-5" as a date in 2001.)
+ */
+export function parseRetryAfter(value: string | null, now = Date.now()): number | null {
+  const trimmed = value?.trim() ?? ''
+
+  if (/^\d+$/.test(trimmed)) {
+    return Math.min(Number(trimmed) * 1000, MAX_RETRY_AFTER_MS)
+  }
+
+  const date = HTTP_DATE.test(trimmed) ? Date.parse(trimmed) : NaN
+
+  return Number.isNaN(date) ? null : Math.min(Math.max(date - now, 0), MAX_RETRY_AFTER_MS)
+}
+
 /** The API answered with an error status. */
 export class ApiError extends Error {
   readonly status: number
   readonly body: unknown
+  /** How long the API asked the client to wait before retrying (Retry-After), if it did. */
+  readonly retryAfterMs: number | null
 
-  constructor(status: number, body: unknown) {
+  constructor(status: number, body: unknown, retryAfterMs: number | null = null) {
     super(`API responded ${status}`)
     this.name = 'ApiError'
     this.status = status
     this.body = body
+    this.retryAfterMs = retryAfterMs
   }
 
   /** Validation errors from `{ success: false, error: { field: ["message"] } }`. */
@@ -73,9 +99,20 @@ export class ApiError extends Error {
     return typeof this.body.error === 'string' ? this.body.error : null
   }
 
-  /** Worth retrying later: the server or the path to it had a temporary problem. */
+  /**
+   * Worth retrying later: the server or the path to it had a temporary
+   * problem, or (409 with Retry-After) the API is still processing an
+   * earlier attempt of the same change. A 409 without Retry-After is a real
+   * conflict and is not retried.
+   */
   get isRetryable(): boolean {
-    return this.status === 408 || this.status === 425 || this.status === 429 || this.status >= 500
+    return (
+      this.status === 408 ||
+      this.status === 425 ||
+      this.status === 429 ||
+      this.status >= 500 ||
+      (this.status === 409 && this.retryAfterMs !== null)
+    )
   }
 }
 
@@ -146,7 +183,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   reportNetworkSuccess()
 
   if (!response.ok) {
-    throw new ApiError(response.status, data)
+    throw new ApiError(response.status, data, parseRetryAfter(response.headers.get('Retry-After')))
   }
 
   return data as T

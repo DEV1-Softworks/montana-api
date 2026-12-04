@@ -27,6 +27,14 @@ async function storedEntries() {
   return (await getDb()).getAllFromIndex('outbox', 'byCreatedAt')
 }
 
+/** An error response whose Retry-After header asks the client to wait `seconds`. */
+function askToRetryAfter(status: number, seconds: number, message: string): Response {
+  return new Response(JSON.stringify({ success: false, message }), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'Retry-After': String(seconds) },
+  })
+}
+
 const createTeam = {
   method: 'POST' as const,
   path: '/teams',
@@ -106,6 +114,55 @@ describe('outbox', () => {
     const entries = await storedEntries()
     expect(entries.map((entry) => entry.status)).toEqual(['pending', 'pending'])
     expect(entries[0]?.error).toBe('Mantenimiento')
+  })
+
+  it('waits for a change the API is still processing from an earlier attempt', async () => {
+    signedInAs('token-1')
+    let fetchMock = mockFetch(() => askToRetryAfter(409, 2, 'Todavía se está procesando.'))
+
+    await enqueue({ ...createTeam, label: 'first' })
+    await enqueue({ method: 'PUT', path: '/teams/2', body: {}, label: 'second' })
+    await flush()
+
+    // Kept in the queue rather than set aside, and nothing overtook it.
+    const entries = await storedEntries()
+    expect(entries.map((entry) => entry.status)).toEqual(['pending', 'pending'])
+    expect(entries[0]?.error).toBe('Todavía se está procesando.')
+    expect(failedEntries.value).toEqual([])
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/teams/2'))).toBe(false)
+
+    fetchMock = mockFetch(() => jsonResponse(200, {}))
+    await flush()
+
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      expect.stringMatching(/\/teams$/),
+      expect.stringMatching(/\/teams\/2$/),
+    ])
+    expect(await storedEntries()).toEqual([])
+  })
+
+  it('sets aside a change that conflicts for good (409 without Retry-After)', async () => {
+    signedInAs('token-1')
+    mockFetch(() => jsonResponse(409, { message: 'El equipo ya existe.' }))
+
+    await enqueue(createTeam)
+    await flush()
+
+    expect(failedEntries.value).toHaveLength(1)
+    expect(failedEntries.value[0]?.error).toBe('El equipo ya existe.')
+  })
+
+  it('waits as long as the API asks before retrying', async () => {
+    signedInAs('token-1')
+    mockFetch(() => askToRetryAfter(429, 30, 'Demasiadas solicitudes.'))
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout')
+
+    await enqueue(createTeam)
+    await flush()
+
+    const delays = setTimeoutSpy.mock.calls.map(([, delay]) => delay)
+    expect(delays).toContain(30_000)
+    expect(delays).not.toContain(RETRY_DELAYS_MS[0])
   })
 
   it('schedules a retry with a growing delay after a network failure', async () => {
