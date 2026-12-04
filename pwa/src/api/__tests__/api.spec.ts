@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest'
+import { jsonResponse, mockFetch, sentHeaders } from '@/__tests__/helpers'
+import { ApiError } from '@/lib/http'
+import { login, register } from '../auth'
+import { fetchCurrentUser } from '../profile'
+
+describe('auth API', () => {
+  it('logs in with the device id and returns the token', async () => {
+    const fetchMock = mockFetch(() => jsonResponse(200, { success: true, access_token: '1|abc' }))
+
+    const token = await login({ email: 'ana@example.com', password: 'secret', deviceId: 'pwa-1' })
+
+    expect(token).toBe('1|abc')
+
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(String(url)).toMatch(/\/login$/)
+    expect(JSON.parse(String(init?.body))).toEqual({
+      email: 'ana@example.com',
+      password: 'secret',
+      device_id: 'pwa-1',
+    })
+  })
+
+  it('registers with the field names the API expects', async () => {
+    const fetchMock = mockFetch(() => jsonResponse(200, { success: true, access_token: '2|def' }))
+
+    await expect(
+      register({
+        name: 'Ana',
+        email: 'ana@example.com',
+        password: 'secret',
+        passwordConfirmation: 'secret',
+        deviceId: 'pwa-1',
+      }),
+    ).resolves.toBe('2|def')
+
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      name: 'Ana',
+      email: 'ana@example.com',
+      password: 'secret',
+      c_password: 'secret',
+      device_id: 'pwa-1',
+    })
+  })
+})
+
+describe('profile API', () => {
+  it('returns the signed-in user with their profile', async () => {
+    const user = { id: 1, name: 'Ana', email: 'ana@example.com', profile: null }
+    const fetchMock = mockFetch(() => jsonResponse(200, { success: true, data: user }))
+
+    await expect(fetchCurrentUser('1|abc')).resolves.toEqual(user)
+    expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|abc')
+  })
+
+  it('returns null when the user has no profile yet', async () => {
+    mockFetch(() => jsonResponse(404, { success: false, message: 'Usuario no encontrado.' }))
+
+    await expect(fetchCurrentUser('1|abc')).resolves.toBeNull()
+  })
+
+  it('passes other errors on', async () => {
+    mockFetch(() => jsonResponse(500))
+
+    await expect(fetchCurrentUser('1|abc')).rejects.toBeInstanceOf(ApiError)
+  })
+})
