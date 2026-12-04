@@ -11,8 +11,9 @@ class HealthTest extends TestCase
         $this->get('/up')->assertOk();
     }
 
-    public function test_home_page_loads(): void
+    public function test_home_page_opens_the_web_app(): void
     {
-        $this->get('/')->assertOk();
+        // The exact Location: assertRedirect() would ignore the trailing slash.
+        $this->get('/')->assertFound()->assertHeader('Location', url('/app').'/');
     }
 }
