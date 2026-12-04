@@ -6,8 +6,6 @@ php:
     not-name:
       - index.php
       - server.php
-js:
-  finder:
-    not-name:
-      - webpack.mix.js
-css: true
+# The PWA in pwa/ is linted and formatted by its own ESLint and Prettier setup.
+js: false
+css: false

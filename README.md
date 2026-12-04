@@ -1,12 +1,13 @@
 # Montana API
 
-REST API for Montana, built with Laravel 13 and authenticated with Laravel Sanctum personal access tokens.
+REST API for Montana, built with Laravel 13 and authenticated with Laravel Sanctum personal access tokens. The repository also holds Montana's web app, a PWA in [`pwa/`](#web-app-pwa) served at `/app/`.
 
 ## Requirements
 
 - PHP 8.3 or newer, with the `fileinfo`, `mbstring`, `pdo_mysql` and `pdo_sqlite` extensions
 - Composer 2
 - MySQL 8 / MariaDB 10, or Docker with Laravel Sail (`docker-compose.yml`)
+- Node.js 26 for the web app (`pwa/.nvmrc`; with nvm: `nvm install 26 && nvm use 26`)
 
 ## Setup
 
@@ -80,15 +81,72 @@ composer test:coverage   # run it with coverage; fails below 80% (needs pcov or 
 - `tests/Unit`: unit tests (models and other isolated classes)
 - `tests/Feature`: HTTP tests of the API
 
+## Web app (PWA)
+
+`pwa/` is Montana's web app: Vue 3, Vue Router, Pinia and Vite, installable as a PWA. It is built for phones first and for the weak mobile signal found at most league venues, so it keeps working when the connection is slow or gone.
+
+### Development
+
+Run the API, then the app's dev server in a second terminal:
+
+```bash
+php artisan serve        # API on http://127.0.0.1:8000
+
+cd pwa
+npm ci
+npm run dev              # app on http://localhost:5173/app/
+```
+
+The dev server forwards `/api` and `/up` to the API. To point it somewhere else, copy `pwa/.env.example` to `pwa/.env.local` and change `VITE_API_PROXY`.
+
+| Command                 | What it does                                                    |
+|-------------------------|-----------------------------------------------------------------|
+| `npm run dev`           | Dev server with hot reload                                      |
+| `npm run build`         | Production build into `public/app` (not committed)              |
+| `npm test`              | Unit and component tests (Vitest)                               |
+| `npm run test:coverage` | Tests with coverage; fails below 80%                            |
+| `npm run lint`          | ESLint                                                          |
+| `npm run type-check`    | TypeScript check (`vue-tsc`)                                    |
+| `npm run size`          | Fails if the initial download goes over 100 KB gzip             |
+| `npm run format`        | Format with Prettier (`format:check` only checks)               |
+
+After `npm run build`, `php artisan serve` also serves the built app at `http://127.0.0.1:8000/app/`, as production does. The root `server.php` makes PHP's built-in server route `/app/...` addresses the way Apache and nginx do.
+
+### How it handles a bad connection
+
+- **App shell:** a service worker stores the app's files on first visit, so it opens without signal. A new version is offered with an "Actualizar" prompt instead of replacing the running one.
+- **Reading:** data is saved in IndexedDB and shown immediately, then refreshed in the background. When the refresh fails, the saved copy stays on screen with the time it was saved.
+- **Writing:** changes go to a queue (the outbox) in IndexedDB first and are sent in the order they were made. A change that fails for lack of signal is retried after 2, 5, 15, 30 and then every 60 seconds, as well as when the signal returns and when the app is reopened. A change the API rejects (for example, a validation error) is set aside for the user to retry or discard. Each change carries an `Idempotency-Key` header that stays the same across retries.
+- **Connectivity:** `navigator.onLine` is unreliable on weak signal, so the app decides from how its requests actually go, and while it thinks it is offline it checks `/up` every 15 seconds.
+- **Timeouts:** reads give up after 10 seconds and writes after 20, instead of hanging on a dead connection.
+- **Sessions:** the session survives restarts and works offline. Signing out works offline too; revoking the token waits in the queue. If the API rejects the token, queued changes are kept and sent once the same account signs in again. Signing in with a different account discards them.
+- **Size:** the first download is kept under 100 KB gzip (CI enforces it), and the app uses system fonts.
+
+Signing in and creating an account need a connection.
+
+### Deployment
+
+The build must run on deploy (`cd pwa && npm ci && npm run build`), since `public/app` is not committed. For the web server:
+
+- Serve over HTTPS: browsers only run service workers on secure origins (and `localhost`).
+- Send `Cache-Control: no-cache` for `/app/`, `/app/index.html`, `/app/sw.js` and `/app/manifest.webmanifest`, so new versions are picked up. Laravel sends it for deep links such as `/app/registro`, but the web server answers `/app/` and the other files itself.
+- Files in `/app/assets/` have hashed names and can be cached for a year (`Cache-Control: public, max-age=31536000, immutable`).
+- Enable gzip or Brotli for `.js`, `.css`, `.html`, `.svg` and `.webmanifest`.
+
+### Known limitation
+
+The API does not yet honour `Idempotency-Key`. If a write reaches the API but the response is lost, the retry runs it again; for creations this can make a duplicate. A follow-up API change should store the key and replay the first response.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs once for every commit pushed to a pull request targeting `master` or `develop`. It can also be started by hand from the Actions tab. It does not run again on the push that a merge makes, because the pull request already ran the same checks.
 
-These three checks are required to merge into `master` and `develop`:
+These four checks are required to merge into `master` and `develop`:
 
 - **Unit tests**, which passes only if the suite passes on PHP 8.3, 8.4 and 8.5 (each version also reports its own `Unit tests (PHP x.y)` check)
 - **Coverage (minimum 80%)**, which fails the build if line coverage drops below 80%
 - **Migrations (MySQL)**, which runs migrations and seeders on MySQL 8
+- **PWA**, which lints, checks formatting, type-checks, tests (minimum 80% coverage), builds and size-checks the web app on Node 26
 
 ## Branching model
 

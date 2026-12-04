@@ -1,5 +1,7 @@
 <?php
 
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -7,12 +9,32 @@ use Illuminate\Support\Facades\Route;
 | Web Routes
 |--------------------------------------------------------------------------
 |
-| Here is where you can register web routes for your application. These
-| routes are loaded by the RouteServiceProvider within a group which
-| contains the "web" middleware group. Now create something great!
+| The web front end is the PWA in pwa/, built into public/app. Its assets
+| are served as static files; every other address under /app gets the
+| app's index.html so the PWA's own router can handle it.
 |
 */
 
-Route::get('/', function () {
-    return view('welcome');
-});
+// The app lives at /app/ with the trailing slash: its service worker only
+// controls pages inside /app/, and without it the app wouldn't open offline.
+// Laravel's URL helpers drop trailing slashes, hence the plain Location.
+Route::get('/', fn () => redirect()->away(url('/app').'/'));
+
+Route::get('/app/{path?}', function (Request $request) {
+    if ($request->getPathInfo() === '/app') {
+        $query = $request->getQueryString();
+
+        return redirect()->away(url('/app').'/'.($query === null ? '' : '?'.$query), 301);
+    }
+
+    $index = public_path('app/index.html');
+
+    abort_unless(File::isFile($index), 404);
+
+    // Never cache the entry page for long: it names the current build's
+    // assets, and the service worker decides when a new build takes over.
+    return response(File::get($index), 200, [
+        'Content-Type' => 'text/html; charset=UTF-8',
+        'Cache-Control' => 'no-cache',
+    ]);
+})->where('path', '.*');
