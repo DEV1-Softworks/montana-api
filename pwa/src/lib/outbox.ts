@@ -106,12 +106,18 @@ export async function enqueue(change: NewChange): Promise<OutboxEntry> {
   return entry
 }
 
-function scheduleRetry(attempts: number): void {
+/** Try again after the backoff for this attempt, or later if the API asked for it. */
+function scheduleRetry(attempts: number, error: unknown): void {
+  const requested = error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0
+
   cancelRetry()
-  retryTimer = setTimeout(() => {
-    retryTimer = null
-    void flush()
-  }, retryDelay(attempts))
+  retryTimer = setTimeout(
+    () => {
+      retryTimer = null
+      void flush()
+    },
+    Math.max(retryDelay(attempts), requested),
+  )
 }
 
 function cancelRetry(): void {
@@ -220,7 +226,7 @@ async function send(): Promise<boolean> {
             continue
           }
 
-          scheduleRetry(attempts)
+          scheduleRetry(attempts, error)
 
           if (entry.token) {
             // Housekeeping doesn't depend on the user's changes, or they on

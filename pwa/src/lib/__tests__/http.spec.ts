@@ -8,7 +8,15 @@ import {
   setDeviceOnline,
 } from '@/__tests__/helpers'
 import { isOnline, resetConnectivity } from '../connectivity'
-import { API_BASE_URL, ApiError, NetworkError, READ_TIMEOUT_MS, request } from '../http'
+import {
+  API_BASE_URL,
+  ApiError,
+  MAX_RETRY_AFTER_MS,
+  NetworkError,
+  READ_TIMEOUT_MS,
+  parseRetryAfter,
+  request,
+} from '../http'
 
 describe('request', () => {
   it('returns the parsed JSON body', async () => {
@@ -82,9 +90,40 @@ describe('request', () => {
     [401, false],
     [403, false],
     [404, false],
+    [409, false],
     [422, false],
   ])('treats HTTP %i as retryable: %s', (status, retryable) => {
     expect(new ApiError(status, null).isRetryable).toBe(retryable)
+  })
+
+  it('retries a 409 only when the API says when to try again', () => {
+    expect(new ApiError(409, null, 2_000).isRetryable).toBe(true)
+    expect(new ApiError(409, null, null).isRetryable).toBe(false)
+  })
+
+  it('reads Retry-After from the response', async () => {
+    mockFetch(
+      () =>
+        new Response(JSON.stringify({ success: false, message: 'Todavía se está procesando.' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '2' },
+        }),
+    )
+
+    const error = (await request('/teams', { method: 'POST', body: {} }).catch(
+      (e: unknown) => e,
+    )) as ApiError
+
+    expect(error.retryAfterMs).toBe(2_000)
+    expect(error.isRetryable).toBe(true)
+  })
+
+  it('leaves Retry-After empty when the response has none', async () => {
+    mockFetch(() => jsonResponse(409, { message: 'Conflicto' }))
+
+    const error = (await request('/teams', { method: 'POST' }).catch((e: unknown) => e)) as ApiError
+
+    expect(error.retryAfterMs).toBeNull()
   })
 
   it('fails fast without calling the network when the device is offline', async () => {
@@ -125,5 +164,25 @@ describe('request', () => {
 
     await expect(request('/teams')).rejects.toBeInstanceOf(ApiError)
     expect(isOnline.value).toBe(true)
+  })
+})
+
+describe('parseRetryAfter', () => {
+  const now = Date.parse('2026-12-04T12:00:00Z')
+
+  it.each([
+    ['seconds', '2', 2_000],
+    ['seconds with spaces', ' 30 ', 30_000],
+    ['an HTTP date', 'Fri, 04 Dec 2026 12:00:10 GMT', 10_000],
+    ['a date in the past', 'Fri, 04 Dec 2026 11:59:00 GMT', 0],
+    ['too long a wait', '86400', MAX_RETRY_AFTER_MS],
+    ['nothing', null, null],
+    ['an empty value', '', null],
+    ['a negative number', '-5', null],
+    ['a fraction', '1.5', null],
+    ['an impossible date', 'Fri, 99 Dec 2026 12:00:00 GMT', null],
+    ['nonsense', 'soon', null],
+  ])('reads %s', (_, value, expected) => {
+    expect(parseRetryAfter(value, now)).toBe(expected)
   })
 })
