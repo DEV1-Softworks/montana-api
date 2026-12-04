@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\HandleIdempotencyKey;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -15,6 +16,10 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->throttleApi();
+
+        $middleware->alias([
+            'idempotent' => HandleIdempotencyKey::class,
+        ]);
 
         // This is a token-based API: unauthenticated requests get a 401 JSON
         // response instead of a redirect to a (non-existent) login page.

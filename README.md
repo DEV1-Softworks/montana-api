@@ -44,6 +44,29 @@ Authorization: Bearer <access_token>
 
 `POST /api/v1/logout` revokes the token used for the request. Unauthenticated requests get a `401` JSON response.
 
+### Retrying writes safely (`Idempotency-Key`)
+
+On a weak mobile signal a client can lose the response to a request the API did process, then send it again. To make that retry harmless, authenticated `POST`, `PUT` and `DELETE` requests accept an `Idempotency-Key` header: a unique value per change, such as a UUID, that stays the same on every retry of that change.
+
+```
+Idempotency-Key: 6f1c2b9e-3c4d-4e5f-8a7b-9c0d1e2f3a4b
+```
+
+| Situation                                                        | Response                                               |
+|------------------------------------------------------------------|--------------------------------------------------------|
+| First request with the key                                       | Runs normally                                          |
+| Same key and same request, after the first one succeeded         | The first response again, with `Idempotent-Replayed: true`; nothing runs twice |
+| Same key and same request, while the first one is still running  | `409`, with `Retry-After` (seconds)                    |
+| Same key with a different method, path or body                   | `422`                                                  |
+| Key longer than 255 characters, or not visible ASCII             | `400`, with the message under `error.idempotency_key`  |
+
+- Keys belong to the signed-in user and are kept for 7 days (`IdempotencyKey::RETENTION_DAYS`). The scheduler deletes older ones daily with `model:prune`.
+- Only successful (`2xx`) responses are kept. A request that failed changed nothing, so retrying it with the same key runs it again.
+- A request still marked as running after 60 seconds is assumed to have died, and the next retry runs.
+- The header is optional: requests without it, reads and unauthenticated endpoints behave as before.
+
+The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `idempotent`). It follows the IETF draft [The Idempotency-Key HTTP Header Field](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/).
+
 ### v1 endpoints
 
 | Method | Path                                  | Auth |
@@ -116,7 +139,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 
 - **App shell:** a service worker stores the app's files on first visit, so it opens without signal. A new version is offered with an "Actualizar" prompt instead of replacing the running one.
 - **Reading:** data is saved in IndexedDB and shown immediately, then refreshed in the background. When the refresh fails, the saved copy stays on screen with the time it was saved.
-- **Writing:** changes go to a queue (the outbox) in IndexedDB first and are sent in the order they were made. A change that fails for lack of signal is retried after 2, 5, 15, 30 and then every 60 seconds, as well as when the signal returns and when the app is reopened. A change the API rejects (for example, a validation error) is set aside for the user to retry or discard. Each change carries an `Idempotency-Key` header that stays the same across retries.
+- **Writing:** changes go to a queue (the outbox) in IndexedDB first and are sent in the order they were made. A change that fails for lack of signal is retried after 2, 5, 15, 30 and then every 60 seconds, as well as when the signal returns and when the app is reopened. A change the API rejects (for example, a validation error) is set aside for the user to retry or discard. Each change carries an `Idempotency-Key` header that stays the same across retries, so the API never applies a change twice when a response was lost ([details](#retrying-writes-safely-idempotency-key)).
 - **Connectivity:** `navigator.onLine` is unreliable on weak signal, so the app decides from how its requests actually go, and while it thinks it is offline it checks `/up` every 15 seconds.
 - **Timeouts:** reads give up after 10 seconds and writes after 20, instead of hanging on a dead connection.
 - **Sessions:** the session survives restarts and works offline. Signing out works offline too; revoking the token waits in the queue. If the API rejects the token, queued changes are kept and sent once the same account signs in again. Signing in with a different account discards them.
@@ -135,7 +158,7 @@ The build must run on deploy (`cd pwa && npm ci && npm run build`), since `publi
 
 ### Known limitation
 
-The API does not yet honour `Idempotency-Key`. If a write reaches the API but the response is lost, the retry runs it again; for creations this can make a duplicate. A follow-up API change should store the key and replay the first response.
+If a retry reaches the API while the first copy of the change is still running, the API answers `409`, and the app sets the change aside as failed instead of waiting. The user can then retry it. This only happens when the server takes longer than the app's 20-second write timeout.
 
 ## Continuous integration
 

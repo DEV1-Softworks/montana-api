@@ -20,7 +20,9 @@ Route::post('login', [UserController::class, 'login'])->name('login');
 Route::post('register', [UserController::class, 'register'])->name('register');
 Route::get('unauthorized', [UserController::class, 'unauthorized'])->name('unauthorized');
 
-Route::middleware('auth:sanctum')->group(function () {
+// Writes here can carry an Idempotency-Key header to be safely retried
+// (see App\Http\Middleware\HandleIdempotencyKey).
+Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::post('logout', [UserController::class, 'logout'])->name('logout');
     Route::get('user/profile', [UserController::class, 'profile'])->name('profile.show');
     Route::post('user/profile', [UserController::class, 'createProfile'])->name('profile.store');
