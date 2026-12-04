@@ -180,6 +180,26 @@ describe('auth store', () => {
     expect(pendingCount.value).toBe(0)
   })
 
+  it('keeps the saved data when the same account signs in again', async () => {
+    const auth = await expiredSessionWithChange()
+    await writeCache('teams', [{ team_name: 'Team Rex' }])
+    mockFetch(() => jsonResponse(200, { success: true, access_token: '1|new' }))
+
+    await auth.login('ana@example.com', 'secret')
+
+    await expect(readCache('teams')).resolves.toMatchObject({ data: [{ team_name: 'Team Rex' }] })
+  })
+
+  it('never shows the saved data to another account', async () => {
+    const auth = await expiredSessionWithChange()
+    await writeCache('teams', [{ team_name: 'Team Rex' }])
+    mockFetch(() => jsonResponse(200, { success: true, access_token: '2|bob' }))
+
+    await auth.login('bob@example.com', 'secret')
+
+    await expect(readCache('teams')).resolves.toBeUndefined()
+  })
+
   it('never sends them under a newly created account', async () => {
     const auth = await expiredSessionWithChange()
     const fetchMock = mockFetch(() => jsonResponse(200, { success: true, access_token: '3|new' }))
