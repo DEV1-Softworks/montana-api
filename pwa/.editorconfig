@@ -1,0 +1,4 @@
+# The web app follows the JavaScript convention of 2-space indentation
+# (the rest of the repository uses 4, from the root .editorconfig).
+[*]
+indent_size = 2

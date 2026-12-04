@@ -1,0 +1,121 @@
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import * as authApi from '@/api/auth'
+import { clearCache } from '@/lib/cache'
+import { kvDelete, kvGet, kvSet, requestPersistentStorage } from '@/lib/db'
+import { newId } from '@/lib/id'
+import { discardUserChanges, enqueue, flush } from '@/lib/outbox'
+
+const TOKEN_KEY = 'auth.token'
+/** Email of the account whose changes are in the outbox. */
+const ACCOUNT_KEY = 'auth.account'
+const DEVICE_KEY = 'device.id'
+
+function accountKey(email: string): string {
+  return email.trim().toLowerCase()
+}
+
+export interface RegisterInput {
+  name: string
+  email: string
+  password: string
+  passwordConfirmation: string
+}
+
+export const useAuthStore = defineStore('auth', () => {
+  const token = ref<string | null>(null)
+  const deviceId = ref('')
+  /** The API rejected the saved token; the user must sign in again. */
+  const sessionExpired = ref(false)
+
+  const isAuthenticated = computed(() => token.value !== null)
+
+  /** Load the saved session so the app opens signed in, even with no signal. */
+  async function restore(): Promise<void> {
+    token.value = (await kvGet<string>(TOKEN_KEY)) ?? null
+
+    let id = await kvGet<string>(DEVICE_KEY)
+
+    if (!id) {
+      // Identifies this installation; the API names the token after it.
+      id = `pwa-${newId()}`
+      await kvSet(DEVICE_KEY, id)
+    }
+
+    deviceId.value = id
+  }
+
+  /**
+   * Changes left from an expired session belong to that account: they are
+   * only sent if the same account signs in again, never under someone
+   * else's token.
+   */
+  async function startSession(newToken: string, email: string): Promise<void> {
+    const account = accountKey(email)
+
+    if ((await kvGet<string>(ACCOUNT_KEY)) !== account) {
+      await discardUserChanges()
+    }
+
+    await kvSet(ACCOUNT_KEY, account)
+    await kvSet(TOKEN_KEY, newToken)
+    token.value = newToken
+    sessionExpired.value = false
+    void requestPersistentStorage()
+    // Changes queued before the session expired can go out now.
+    void flush()
+  }
+
+  async function login(email: string, password: string): Promise<void> {
+    await startSession(await authApi.login({ email, password, deviceId: deviceId.value }), email)
+  }
+
+  async function register(input: RegisterInput): Promise<void> {
+    await startSession(await authApi.register({ ...input, deviceId: deviceId.value }), input.email)
+  }
+
+  /**
+   * Sign out on this device right away, signal or not. Unsent changes and
+   * cached data are removed so the next person starts clean, and revoking
+   * the token on the API waits in the outbox until there is a connection.
+   */
+  async function logout(): Promise<void> {
+    const current = token.value
+    token.value = null
+    await kvDelete(TOKEN_KEY)
+    await kvDelete(ACCOUNT_KEY)
+    await discardUserChanges()
+    await clearCache()
+
+    if (current) {
+      await enqueue({
+        method: 'POST',
+        path: authApi.LOGOUT_PATH,
+        token: current,
+        label: 'Cerrar sesión',
+      })
+    }
+  }
+
+  /**
+   * The API rejected the token (revoked or expired). Keep unsent changes so
+   * they go out after the user signs in again.
+   */
+  async function expireSession(): Promise<void> {
+    token.value = null
+    sessionExpired.value = true
+    await kvDelete(TOKEN_KEY)
+  }
+
+  return {
+    token,
+    deviceId,
+    sessionExpired,
+    isAuthenticated,
+    restore,
+    login,
+    register,
+    logout,
+    expireSession,
+  }
+})
