@@ -141,13 +141,12 @@ The API does not yet honour `Idempotency-Key`. If a write reaches the API but th
 
 `.github/workflows/ci.yml` runs once for every commit pushed to a pull request targeting `master` or `develop`. It can also be started by hand from the Actions tab. It does not run again on the push that a merge makes, because the pull request already ran the same checks.
 
-These three checks are required to merge into `master` and `develop`:
+These four checks are required to merge into `master` and `develop`:
 
 - **Unit tests**, which passes only if the suite passes on PHP 8.3, 8.4 and 8.5 (each version also reports its own `Unit tests (PHP x.y)` check)
 - **Coverage (minimum 80%)**, which fails the build if line coverage drops below 80%
 - **Migrations (MySQL)**, which runs migrations and seeders on MySQL 8
-
-A fourth check, **PWA**, lints, checks formatting, type-checks, tests (minimum 80% coverage), builds and size-checks the web app on Node 26.
+- **PWA**, which lints, checks formatting, type-checks, tests (minimum 80% coverage), builds and size-checks the web app on Node 26
 
 ## Branching model
 
