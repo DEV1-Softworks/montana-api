@@ -92,6 +92,37 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 
 Run `php artisan route:list --path=api` for the full list.
 
+### Team members
+
+| Endpoint                          | Who may call it                                                   |
+|-----------------------------------|-------------------------------------------------------------------|
+| `GET /api/v1/teams/{id}/members`  | The team's captain and its players                                |
+| `POST /api/v1/teams/members/add`  | The team's captain                                                |
+| `POST /api/v1/teams/members/drop` | The team's captain, or a player removing themselves (leaving the team) |
+
+Anyone else gets `403`. An unknown or deleted team gets `404`.
+
+The list returns each player's membership with a `user` holding only their names, never their email, phone or other profile details:
+
+```json
+{
+  "success": true,
+  "members": [
+    {
+      "id": 1,
+      "team_id": 7,
+      "user_id": 12,
+      "created_at": "2026-12-04T18:30:00.000000Z",
+      "updated_at": "2026-12-04T18:30:00.000000Z",
+      "deleted_at": null,
+      "user": { "id": 12, "name": "Ana", "first_name": "Ana", "last_name": "López" }
+    }
+  ]
+}
+```
+
+`first_name` and `last_name` come from the player's profile and are `null` until they create one. Dropped players are not listed.
+
 ## Tests
 
 The suite runs against an in-memory SQLite database (see `phpunit.xml`).
