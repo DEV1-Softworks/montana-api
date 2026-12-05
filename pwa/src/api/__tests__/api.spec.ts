@@ -20,6 +20,7 @@ import {
   dropPlayer,
   droppedPlayers,
   fetchMyTeams,
+  fetchPlayerTeams,
   fetchTeam,
   fetchTeamMembers,
   forgetDroppedPlayer,
@@ -138,6 +139,16 @@ describe('teams API', () => {
   })
 })
 
+describe('player teams API', () => {
+  it('returns the teams the user plays on, from GET /user/teams', async () => {
+    const fetchMock = mockFetch(() => ok([teamRex]))
+
+    await expect(fetchPlayerTeams('1|abc')).resolves.toEqual([teamRex])
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/user\/teams$/)
+    expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|abc')
+  })
+})
+
 describe('leagues API', () => {
   it('returns the leagues', async () => {
     const fetchMock = mockFetch(() => ok([ligaNorte]))
@@ -218,5 +229,26 @@ describe('dropping a player', () => {
       storedAt: saved.storedAt,
     })
     await expect(readCache('team-members:8')).resolves.toMatchObject({ data: [anaOnRex] })
+  })
+
+  it('takes a team the signed-in user left off their saved teams', async () => {
+    const halcones = { ...teamRex, id: 8, team_name: 'Halcones' }
+    await writeCache('me', ana)
+    await writeCache('player-teams', [teamRex, halcones])
+
+    // Someone else dropped from Rex: Ana still plays on it.
+    await forgetDroppedPlayer(queued(dropPlayer(7, betoOnRex)))
+    await expect(readCache('player-teams')).resolves.toMatchObject({ data: [teamRex, halcones] })
+
+    await forgetDroppedPlayer(queued(leaveTeam(7, ana.id)))
+    await expect(readCache('player-teams')).resolves.toMatchObject({ data: [halcones] })
+  })
+
+  it('leaves the saved teams alone when it does not know who is signed in', async () => {
+    await writeCache('player-teams', [teamRex])
+
+    await forgetDroppedPlayer(queued(leaveTeam(7, ana.id)))
+
+    await expect(readCache('player-teams')).resolves.toMatchObject({ data: [teamRex] })
   })
 })

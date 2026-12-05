@@ -3,9 +3,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { ana, fakeApi, ligaNorte, ok, teamRex } from '@/__tests__/api'
 import { deferred, mountApp } from '@/__tests__/app'
+import { leaveTeam } from '@/api/teams'
 import { failingFetch, jsonResponse, mockFetch, sentHeaders } from '@/__tests__/helpers'
-import { writeCache } from '@/lib/cache'
-import { pendingCount } from '@/lib/outbox'
+import { readCache, writeCache } from '@/lib/cache'
+import { enqueue, flush, pendingCount } from '@/lib/outbox'
+
+const halcones = { ...teamRex, id: 8, team_name: 'Halcones', foundation_date: '2024-02-01' }
 
 function button(wrapper: VueWrapper, text: string) {
   const found = wrapper.findAll('button').find((candidate) => candidate.text() === text)
@@ -39,7 +42,7 @@ describe('HomeView', () => {
     expect(wrapper.text()).toContain('Ana López')
     expect(wrapper.text()).not.toContain('Aún no completas tu perfil.')
     await vi.waitFor(() => expect(wrapper.text()).toContain('Actualizado:'))
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
     fetchMock.mock.calls.forEach((_call, index) =>
       expect(sentHeaders(fetchMock, index).Authorization).toBe('Bearer 1|abc'),
     )
@@ -90,7 +93,64 @@ describe('HomeView', () => {
     const { wrapper } = await mountApp('/', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('Todavía no capitaneas ningún equipo.'))
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Todavía no juegas en ningún equipo.'))
     expect(wrapper.text()).toContain('Todavía no hay ligas registradas.')
+  })
+
+  it('lists the teams the user plays on, each opening its page', async () => {
+    fakeApi({ '/user/teams': () => ok([halcones, teamRex]) })
+    const { wrapper, router } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Halcones'))
+    const playing = card(wrapper, 'Equipos en los que juegas')
+    expect(playing.findAll('a').map((link) => link.attributes('href'))).toEqual([
+      '/equipos/8',
+      '/equipos/7',
+    ])
+    expect(playing.text()).toContain('Fundado el 1 de febrero de 2024')
+    expect(card(wrapper, 'Equipos que capitaneas').text()).toContain(
+      'Todavía no capitaneas ningún equipo.',
+    )
+
+    await playing.get('a').trigger('click')
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/equipos/8'))
+  })
+
+  it('hides a team the user is leaving, and forgets it once the API accepts it', async () => {
+    fakeApi({ '/user/teams': () => ok([teamRex, halcones]) })
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Team Rex'))
+
+    // Ana left Rex without signal, from its page.
+    failingFetch()
+    await enqueue(leaveTeam(7, ana.id, 'Team Rex'))
+
+    await vi.waitFor(() =>
+      expect(card(wrapper, 'Equipos en los que juegas').text()).not.toContain('Team Rex'),
+    )
+    expect(card(wrapper, 'Equipos en los que juegas').text()).toContain('Halcones')
+
+    fakeApi()
+    await flush()
+
+    expect(pendingCount.value).toBe(0)
+    expect(card(wrapper, 'Equipos en los que juegas').text()).not.toContain('Team Rex')
+    expect((await readCache('player-teams'))?.data).toEqual([halcones])
+  })
+
+  it('says so when the user is leaving their only team', async () => {
+    fakeApi({ '/user/teams': () => ok([teamRex]) })
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Team Rex'))
+    failingFetch()
+
+    await enqueue(leaveTeam(7, ana.id, 'Team Rex'))
+
+    await vi.waitFor(() =>
+      expect(card(wrapper, 'Equipos en los que juegas').text()).toContain(
+        'Todavía no juegas en ningún equipo.',
+      ),
+    )
   })
 
   it('says it is loading the first time, while nothing is saved yet', async () => {
@@ -119,6 +179,7 @@ describe('HomeView', () => {
     await writeCache('me', ana)
     await writeCache('teams', [teamRex])
     await writeCache('leagues', [ligaNorte])
+    await writeCache('player-teams', [halcones])
     failingFetch()
     const { wrapper } = await mountApp('/', { token: '1|abc' })
 
@@ -129,6 +190,7 @@ describe('HomeView', () => {
     await vi.waitFor(() => {
       expect(wrapper.text()).toContain('Hola, Ana')
       expect(card(wrapper, 'Equipos que capitaneas').text()).toContain('Team Rex')
+      expect(card(wrapper, 'Equipos en los que juegas').text()).toContain('Halcones')
       expect(card(wrapper, 'Ligas').text()).toContain('Liga Norte')
     })
     expect(wrapper.findAll('.card [role="alert"]')).toHaveLength(0)
@@ -138,7 +200,7 @@ describe('HomeView', () => {
     failingFetch()
     const { wrapper } = await mountApp('/', { token: '1|abc' })
 
-    await vi.waitFor(() => expect(wrapper.findAll('.card [role="alert"]')).toHaveLength(2))
+    await vi.waitFor(() => expect(wrapper.findAll('.card [role="alert"]')).toHaveLength(3))
     for (const alert of wrapper.findAll('.card [role="alert"]')) {
       expect(alert.text()).toContain('No se pudo conectar con Montana.')
     }
