@@ -78,6 +78,7 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | GET    | `/api/v1/user/profile`                | Yes  |
 | GET    | `/api/v1/user/teams`                  | Yes  |
 | POST   | `/api/v1/user/profile`                | Yes  |
+| POST   | `/api/v1/users/lookup`                | Yes  |
 | GET    | `/api/v1/teams`                       | Yes  |
 | POST   | `/api/v1/teams`                       | Yes  |
 | GET    | `/api/v1/teams/{id}`                  | Yes  |
@@ -128,6 +129,27 @@ The list returns each player's membership with a `user` holding only their names
 ```
 
 `first_name` and `last_name` come from the player's profile and are `null` until they create one. Dropped players are not listed.
+
+### Finding a player by email
+
+To add a player, a captain needs their user id. `POST /api/v1/users/lookup` with `{"email": "beto@example.com"}` finds them, sharing the same names as the roster and nothing else:
+
+```json
+{
+  "success": true,
+  "data": { "id": 12, "name": "beto99", "first_name": "Beto", "last_name": "Ruiz" }
+}
+```
+
+| Situation                          | Answer                                              |
+|------------------------------------|-----------------------------------------------------|
+| Nobody has that email              | `404`, "No encontramos a nadie con ese correo."     |
+| Missing or invalid email           | `400`, with the message under `error.email`         |
+| More than 10 lookups in a minute   | `429`, with `Retry-After`                           |
+
+- The whole email must match; upper and lower case don't matter. There is no partial or name search, so nobody can browse the users.
+- It is a `POST` so the email travels in the body, not in URLs that end up in logs.
+- Any signed-in user may look someone up. The limit (per user, `AppServiceProvider::USER_LOOKUPS_PER_MINUTE`) is there because the answer tells whether an email has an account.
 
 ## Tests
 
