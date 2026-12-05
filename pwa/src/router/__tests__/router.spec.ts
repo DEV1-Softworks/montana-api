@@ -24,7 +24,7 @@ describe('router', () => {
     expect(route.query).toEqual({})
   })
 
-  it.each(['/?tab=equipos', '/ligas/5'])(
+  it.each(['/?tab=equipos', '/ligas/5', '/equipos/7'])(
     'asks visitors to sign in before opening %s',
     async (path) => {
       const route = await visit(path)
@@ -33,6 +33,13 @@ describe('router', () => {
       expect(route.query.redirect).toBe(path)
     },
   )
+
+  it('opens a team for signed-in users', async () => {
+    const route = await visit('/equipos/7', '1|abc')
+
+    expect(route.name).toBe('team')
+    expect(route.params.id).toBe('7')
+  })
 
   it('opens a league for signed-in users', async () => {
     const route = await visit('/ligas/5', '1|abc')
@@ -52,7 +59,10 @@ describe('router', () => {
     },
   )
 
-  it.each(['/no-existe', '/ligas/abc'])('sends unknown addresses like %s home', async (path) => {
-    expect((await visit(path, '1|abc')).name).toBe('home')
-  })
+  it.each(['/no-existe', '/ligas/abc', '/equipos/abc'])(
+    'sends unknown addresses like %s home',
+    async (path) => {
+      expect((await visit(path, '1|abc')).name).toBe('home')
+    },
+  )
 })
