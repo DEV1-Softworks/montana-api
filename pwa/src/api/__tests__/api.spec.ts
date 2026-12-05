@@ -23,6 +23,7 @@ import {
   fetchTeam,
   fetchTeamMembers,
   forgetDroppedPlayer,
+  leaveTeam,
   playerName,
 } from '../teams'
 
@@ -179,6 +180,16 @@ describe('dropping a player', () => {
       label: 'Quitar a Ana López de Team Rex',
     })
     expect(dropPlayer(7, betoOnRex).label).toBe('Quitar a beto99 del equipo')
+  })
+
+  it('describes leaving a team as dropping oneself', () => {
+    expect(leaveTeam(7, 1, 'Team Rex')).toEqual({
+      method: 'POST',
+      path: '/teams/members/drop',
+      body: { team_id: 7, user_id: 1 },
+      label: 'Salir de Team Rex',
+    })
+    expect(leaveTeam(7, 1).label).toBe('Salir del equipo')
   })
 
   it('finds the players queued changes drop from a team', () => {
