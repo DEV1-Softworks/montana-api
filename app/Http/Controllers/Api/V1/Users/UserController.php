@@ -60,6 +60,19 @@ class UserController extends Controller
         ], $this->successStatus);
     }
 
+    /**
+     * The signed-in user, always: with their profile, or `profile: null`
+     * until they create one. Clients use it to know who is signed in.
+     */
+    public function currentUser(): JsonResponse
+    {
+        /** @var User $user */
+        $user = Auth::user();
+        $user->load('profile');
+
+        return response()->json(['success' => true, 'data' => $user], $this->successStatus);
+    }
+
     public function profile(): JsonResponse
     {
         $user = Auth::user();

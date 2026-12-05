@@ -24,6 +24,7 @@ Route::get('unauthorized', [UserController::class, 'unauthorized'])->name('unaut
 // (see App\Http\Middleware\HandleIdempotencyKey).
 Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::post('logout', [UserController::class, 'logout'])->name('logout');
+    Route::get('user', [UserController::class, 'currentUser'])->name('user.show');
     Route::get('user/profile', [UserController::class, 'profile'])->name('profile.show');
     Route::post('user/profile', [UserController::class, 'createProfile'])->name('profile.store');
 
