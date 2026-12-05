@@ -10,6 +10,7 @@ import {
   fetchTeam,
   fetchTeamMembers,
   leaveTeam,
+  MY_TEAMS_KEY,
   playerName,
   rosterCacheKey,
   rosterWithPendingChanges,
@@ -37,7 +38,7 @@ const members = useAccountResource(rosterCacheKey(teamId), (token) =>
   fetchTeamMembers(token, teamId),
 )
 // The teams the user captains: only their captain may drop players.
-const myTeams = useAccountResource('teams', fetchMyTeams)
+const myTeams = useAccountResource(MY_TEAMS_KEY, fetchMyTeams)
 // Who is signed in: a player on the team may leave it.
 const me = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 

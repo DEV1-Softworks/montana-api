@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatDate, formatDateTime, mapUrl, safeExternalUrl } from '../format'
+import { calendarDate, formatDate, formatDateTime, mapUrl, safeExternalUrl } from '../format'
 
 describe('formatDate', () => {
   it.each(['2023-08-19', '2023-08-19 00:00:00', '2023-08-19T23:59:59Z'])(
@@ -15,6 +15,17 @@ describe('formatDate', () => {
       expect(formatDate(value)).toBeNull()
     },
   )
+})
+
+describe('calendarDate', () => {
+  it("gives the day in the phone's time zone, as date fields use", () => {
+    expect(calendarDate(new Date(2026, 11, 5, 23, 59))).toBe('2026-12-05')
+    expect(calendarDate(new Date(2027, 0, 9, 0, 0))).toBe('2027-01-09')
+  })
+
+  it('is today by default', () => {
+    expect(calendarDate()).toBe(calendarDate(new Date()))
+  })
 })
 
 describe('formatDateTime', () => {
