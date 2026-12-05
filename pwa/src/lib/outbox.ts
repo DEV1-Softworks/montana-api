@@ -12,6 +12,8 @@ import { newId } from './id'
  */
 
 export const pendingCount = ref(0)
+/** The user's changes waiting to be sent, oldest first. */
+export const pendingEntries = shallowRef<OutboxEntry[]>([])
 export const failedEntries = shallowRef<OutboxEntry[]>([])
 export const syncing = ref(false)
 
@@ -30,6 +32,8 @@ interface OutboxOptions {
   getToken: () => string | null
   /** Called when the API rejects the session token (401). */
   onUnauthorized: () => void
+  /** Called once the API has accepted a change, e.g. to update saved data to match. */
+  onSent?: (entry: OutboxEntry) => void | Promise<void>
 }
 
 let options: OutboxOptions = { getToken: () => null, onUnauthorized: () => {} }
@@ -66,11 +70,12 @@ function describe(error: unknown): string {
 export async function refreshCounts(): Promise<void> {
   // Entries with their own token are housekeeping (revoking a signed-out
   // session), not the user's changes, so they are not counted or listed.
-  const entries = (await (await getDb()).getAll('outbox')).filter((entry) => !entry.token)
-  pendingCount.value = entries.filter((entry) => entry.status === 'pending').length
-  failedEntries.value = entries
-    .filter((entry) => entry.status === 'failed')
-    .sort((a, b) => a.createdAt - b.createdAt)
+  const entries = (await (await getDb()).getAllFromIndex('outbox', 'byCreatedAt')).filter(
+    (entry) => !entry.token,
+  )
+  pendingEntries.value = entries.filter((entry) => entry.status === 'pending')
+  pendingCount.value = pendingEntries.value.length
+  failedEntries.value = entries.filter((entry) => entry.status === 'failed')
 }
 
 /**
@@ -172,6 +177,18 @@ async function recordAttempt(entry: OutboxEntry): Promise<boolean> {
 }
 
 /**
+ * Let the app update its saved data to match a change the API accepted.
+ * The change is already sent, so a problem here must not count against it.
+ */
+async function afterSent(entry: OutboxEntry): Promise<void> {
+  try {
+    await options.onSent?.(entry)
+  } catch {
+    // The saved data catches up on its next refresh from the API.
+  }
+}
+
+/**
  * One pass over the queue. Returns false when it had to stop because the
  * API can't be reached or rejected the session; going round again would
  * only fail the same way.
@@ -201,7 +218,6 @@ async function send(): Promise<boolean> {
           token,
           idempotencyKey: entry.idempotencyKey,
         })
-        await db.delete('outbox', entry.id)
       } catch (error) {
         const attempts = entry.attempts + 1
 
@@ -241,7 +257,11 @@ async function send(): Promise<boolean> {
         // The API rejected the change (validation, not found, forbidden...).
         // Retrying would fail the same way, so set it aside for the user.
         await recordAttempt({ ...entry, attempts, status: 'failed', error: describe(error) })
+        continue
       }
+
+      await db.delete('outbox', entry.id)
+      await afterSent(entry)
     }
 
     return true
@@ -313,6 +333,7 @@ export function stopOutbox(): void {
   flushAgain = false
   options = { getToken: () => null, onUnauthorized: () => {} }
   pendingCount.value = 0
+  pendingEntries.value = []
   failedEntries.value = []
   syncing.value = false
 }

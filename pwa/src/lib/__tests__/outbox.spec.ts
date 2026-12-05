@@ -11,6 +11,7 @@ import {
   failedEntries,
   flush,
   pendingCount,
+  pendingEntries,
   retryDelay,
   retryFailed,
   startOutbox,
@@ -253,6 +254,48 @@ describe('outbox', () => {
       status: 'failed',
       error: 'El nombre es obligatorio.',
     })
+  })
+
+  it('lists the changes waiting to be sent, oldest first, without housekeeping', async () => {
+    failingFetch()
+    signedInAs('token-1')
+
+    await enqueue({ ...createTeam, label: 'Primero' })
+    await enqueue({ ...createTeam, label: 'Segundo' })
+    await enqueue({ method: 'POST', path: '/logout', token: 'old', label: 'Cerrar sesión' })
+    await flush()
+
+    expect(pendingEntries.value.map((entry) => entry.label)).toEqual(['Primero', 'Segundo'])
+  })
+
+  it('tells the app about each change the API accepts, in order', async () => {
+    const onSent = vi.fn()
+    configureOutbox({ getToken: () => 'token-1', onUnauthorized: vi.fn(), onSent })
+    mockFetch((url) =>
+      url.endsWith('/teams/9') ? jsonResponse(403, { success: false }) : jsonResponse(200, {}),
+    )
+
+    await enqueue({ ...createTeam, label: 'Crear Rex' })
+    await enqueue({ method: 'PUT', path: '/teams/9', body: {}, label: 'Editar equipo' })
+    await enqueue({ ...createTeam, label: 'Crear Halcones' })
+    await flush()
+
+    expect(onSent.mock.calls.map(([entry]) => entry.label)).toEqual(['Crear Rex', 'Crear Halcones'])
+  })
+
+  it('counts a change as sent even if updating the app afterwards fails', async () => {
+    const onSent = vi.fn().mockRejectedValueOnce(new Error('broken'))
+    configureOutbox({ getToken: () => 'token-1', onUnauthorized: vi.fn(), onSent })
+    const fetchMock = mockFetch(() => jsonResponse(200, {}))
+
+    await enqueue(createTeam)
+    await enqueue({ ...createTeam, label: 'Otro' })
+    await flush()
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onSent).toHaveBeenCalledTimes(2)
+    expect(await storedEntries()).toEqual([])
+    expect(failedEntries.value).toEqual([])
   })
 
   it('describes rejected changes with the server message or the status code', async () => {

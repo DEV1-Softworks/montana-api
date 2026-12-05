@@ -9,11 +9,21 @@ import {
   torneoApertura,
 } from '@/__tests__/api'
 import { jsonResponse, mockFetch, sentHeaders } from '@/__tests__/helpers'
+import { readCache, writeCache } from '@/lib/cache'
+import type { OutboxEntry } from '@/lib/db'
 import { ApiError } from '@/lib/http'
 import { login, register } from '../auth'
 import { fetchLeagueTournaments, fetchLeagues } from '../leagues'
 import { fetchCurrentUser } from '../profile'
-import { fetchMyTeams, fetchTeam, fetchTeamMembers, playerName } from '../teams'
+import {
+  dropPlayer,
+  droppedPlayers,
+  fetchMyTeams,
+  fetchTeam,
+  fetchTeamMembers,
+  forgetDroppedPlayer,
+  playerName,
+} from '../teams'
 
 describe('auth API', () => {
   it('logs in with the device id and returns the token', async () => {
@@ -142,5 +152,59 @@ describe('leagues API', () => {
     await expect(fetchLeagueTournaments('1|abc', 3)).resolves.toEqual([torneoApertura])
 
     expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/leagues\/3\/tournaments$/)
+  })
+})
+
+describe('dropping a player', () => {
+  /** How the outbox stores a change. */
+  function queued(change: Pick<OutboxEntry, 'path' | 'body'>): OutboxEntry {
+    return {
+      method: 'POST',
+      label: 'Cambio',
+      id: 'x',
+      idempotencyKey: 'k',
+      createdAt: 1,
+      attempts: 0,
+      status: 'pending',
+      ...change,
+    }
+  }
+
+  it('describes the change for the outbox', () => {
+    expect(dropPlayer(7, anaOnRex, 'Team Rex')).toEqual({
+      method: 'POST',
+      path: '/teams/members/drop',
+      body: { team_id: 7, user_id: 1 },
+      label: 'Quitar a Ana López de Team Rex',
+    })
+    expect(dropPlayer(7, betoOnRex).label).toBe('Quitar a beto99 del equipo')
+  })
+
+  it('finds the players queued changes drop from a team', () => {
+    const entries = [
+      queued(dropPlayer(7, anaOnRex)),
+      queued(dropPlayer(8, betoOnRex)),
+      queued({ path: '/teams', body: { team_id: 7, user_id: 2 } }),
+      queued({ path: '/teams/members/drop', body: { team_id: 7 } }),
+      queued({ path: '/teams/members/drop', body: null }),
+    ]
+
+    expect(droppedPlayers(entries, 7)).toEqual(new Set([1]))
+    expect(droppedPlayers(entries, 8)).toEqual(new Set([2]))
+  })
+
+  it('takes a dropped player off the saved roster once the API drops them', async () => {
+    const saved = await writeCache('team-members:7', [anaOnRex, betoOnRex])
+    await writeCache('team-members:8', [anaOnRex])
+
+    await forgetDroppedPlayer(queued(dropPlayer(7, anaOnRex)))
+    await forgetDroppedPlayer(queued({ path: '/teams', body: { team_id: 7, user_id: 2 } }))
+
+    await expect(readCache('team-members:7')).resolves.toEqual({
+      key: 'team-members:7',
+      data: [betoOnRex],
+      storedAt: saved.storedAt,
+    })
+    await expect(readCache('team-members:8')).resolves.toMatchObject({ data: [anaOnRex] })
   })
 })

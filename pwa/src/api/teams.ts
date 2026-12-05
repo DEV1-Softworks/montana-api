@@ -1,4 +1,9 @@
+import { updateCache } from '@/lib/cache'
+import type { OutboxEntry } from '@/lib/db'
 import { ApiError, request } from '@/lib/http'
+import type { NewChange } from '@/lib/outbox'
+
+export const DROP_PLAYER_PATH = '/teams/members/drop'
 
 export interface Team {
   id: number
@@ -65,4 +70,71 @@ export function playerName(member: TeamMember): string {
     .join(' ')
 
   return fullName || member.user.name
+}
+
+/** The saved roster of a team (see TeamView). */
+export function rosterCacheKey(teamId: number): string {
+  return `team-members:${teamId}`
+}
+
+/**
+ * The change that drops a player from a team, for the outbox. Only the
+ * captain may send it; the API refuses anyone else.
+ */
+export function dropPlayer(teamId: number, member: TeamMember, teamName?: string): NewChange {
+  const player = playerName(member)
+
+  return {
+    method: 'POST',
+    path: DROP_PLAYER_PATH,
+    body: { team_id: teamId, user_id: member.user_id },
+    label: teamName ? `Quitar a ${player} de ${teamName}` : `Quitar a ${player} del equipo`,
+  }
+}
+
+interface DropBody {
+  team_id: number
+  user_id: number
+}
+
+function dropBody(entry: OutboxEntry): DropBody | null {
+  if (entry.path !== DROP_PLAYER_PATH || typeof entry.body !== 'object' || entry.body === null) {
+    return null
+  }
+
+  const { team_id: teamId, user_id: userId } = entry.body as Partial<DropBody>
+
+  return typeof teamId === 'number' && typeof userId === 'number'
+    ? { team_id: teamId, user_id: userId }
+    : null
+}
+
+/** The players these outbox changes drop from the team (by user id). */
+export function droppedPlayers(entries: OutboxEntry[], teamId: number): Set<number> {
+  const players = new Set<number>()
+
+  for (const entry of entries) {
+    const body = dropBody(entry)
+
+    if (body?.team_id === teamId) {
+      players.add(body.user_id)
+    }
+  }
+
+  return players
+}
+
+/**
+ * Once the API has dropped a player, take them off the saved roster too, so
+ * the team shows without them even before its next refresh, or without
+ * signal. Other changes are left alone.
+ */
+export async function forgetDroppedPlayer(entry: OutboxEntry): Promise<void> {
+  const body = dropBody(entry)
+
+  if (body) {
+    await updateCache<TeamMember[]>(rosterCacheKey(body.team_id), (players) =>
+      players.filter((player) => player.user_id !== body.user_id),
+    )
+  }
 }

@@ -1,6 +1,7 @@
 import { createPinia } from 'pinia'
 import { createApp } from 'vue'
 import App from './App.vue'
+import { forgetDroppedPlayer } from './api/teams'
 import { startConnectivityMonitor } from './lib/connectivity'
 import { configureOutbox, startOutbox } from './lib/outbox'
 import { createAppRouter } from './router'
@@ -20,6 +21,7 @@ async function bootstrap(): Promise<void> {
   configureOutbox({
     getToken: () => auth.token,
     onUnauthorized: () => void auth.expireSession(),
+    onSent: forgetDroppedPlayer,
   })
   startConnectivityMonitor()
   startOutbox()
