@@ -92,6 +92,20 @@ export function dropPlayer(teamId: number, member: TeamMember, teamName?: string
   }
 }
 
+/**
+ * The change that takes the signed-in user off a team, for the outbox. It
+ * is the same request as dropping a player, with their own id: the API
+ * lets any player leave.
+ */
+export function leaveTeam(teamId: number, userId: number, teamName?: string): NewChange {
+  return {
+    method: 'POST',
+    path: DROP_PLAYER_PATH,
+    body: { team_id: teamId, user_id: userId },
+    label: teamName ? `Salir de ${teamName}` : 'Salir del equipo',
+  }
+}
+
 interface DropBody {
   team_id: number
   user_id: number

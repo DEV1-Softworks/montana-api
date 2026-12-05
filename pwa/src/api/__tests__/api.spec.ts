@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ana,
   anaOnRex,
   betoOnRex,
   ligaNorte,
@@ -22,6 +23,7 @@ import {
   fetchTeam,
   fetchTeamMembers,
   forgetDroppedPlayer,
+  leaveTeam,
   playerName,
 } from '../teams'
 
@@ -65,22 +67,22 @@ describe('auth API', () => {
   })
 })
 
-describe('profile API', () => {
-  it('returns the signed-in user with their profile', async () => {
-    const user = { id: 1, name: 'Ana', email: 'ana@example.com', profile: null }
-    const fetchMock = mockFetch(() => jsonResponse(200, { success: true, data: user }))
+describe('current user API', () => {
+  it('returns the signed-in user, from GET /user', async () => {
+    const fetchMock = mockFetch(() => ok(ana))
 
-    await expect(fetchCurrentUser('1|abc')).resolves.toEqual(user)
+    await expect(fetchCurrentUser('1|abc')).resolves.toEqual(ana)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/user$/)
     expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|abc')
   })
 
-  it('returns null when the user has no profile yet', async () => {
-    mockFetch(() => jsonResponse(404, { success: false, message: 'Usuario no encontrado.' }))
+  it('returns the user before they create a profile', async () => {
+    mockFetch(() => ok({ ...ana, profile: null }))
 
-    await expect(fetchCurrentUser('1|abc')).resolves.toBeNull()
+    await expect(fetchCurrentUser('1|abc')).resolves.toEqual({ ...ana, profile: null })
   })
 
-  it('passes other errors on', async () => {
+  it('passes errors on', async () => {
     mockFetch(() => jsonResponse(500))
 
     await expect(fetchCurrentUser('1|abc')).rejects.toBeInstanceOf(ApiError)
@@ -178,6 +180,16 @@ describe('dropping a player', () => {
       label: 'Quitar a Ana López de Team Rex',
     })
     expect(dropPlayer(7, betoOnRex).label).toBe('Quitar a beto99 del equipo')
+  })
+
+  it('describes leaving a team as dropping oneself', () => {
+    expect(leaveTeam(7, 1, 'Team Rex')).toEqual({
+      method: 'POST',
+      path: '/teams/members/drop',
+      body: { team_id: 7, user_id: 1 },
+      label: 'Salir de Team Rex',
+    })
+    expect(leaveTeam(7, 1).label).toBe('Salir del equipo')
   })
 
   it('finds the players queued changes drop from a team', () => {

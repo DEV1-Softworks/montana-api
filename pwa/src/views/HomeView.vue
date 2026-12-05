@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { fetchLeagues } from '@/api/leagues'
-import { fetchCurrentUser } from '@/api/profile'
+import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
 import { fetchMyTeams } from '@/api/teams'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
@@ -16,7 +16,7 @@ import { useAuthStore } from '@/stores/auth'
 const auth = useAuthStore()
 
 // Each shows its saved copy at once and refreshes in the background.
-const account = useAccountResource('current-user', fetchCurrentUser)
+const account = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 const teams = useAccountResource('teams', fetchMyTeams)
 const leagues = useAccountResource('leagues', fetchLeagues)
 
@@ -64,7 +64,7 @@ async function logout(): Promise<void> {
       </p>
     </header>
 
-    <AppAlert v-if="user === null" tone="info">
+    <AppAlert v-if="user && user.profile === null" tone="info">
       Aún no completas tu perfil. Pronto podrás hacerlo desde aquí.
     </AppAlert>
 

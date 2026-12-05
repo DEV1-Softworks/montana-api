@@ -91,7 +91,7 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
       })
     }
 
-    if (path === '/user/profile') {
+    if (path === '/user') {
       return ok(ana)
     }
 

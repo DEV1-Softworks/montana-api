@@ -37,6 +37,7 @@ describe('HomeView', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('Hola, Ana'))
     expect(wrapper.text()).toContain('ana@example.com')
     expect(wrapper.text()).toContain('Ana López')
+    expect(wrapper.text()).not.toContain('Aún no completas tu perfil.')
     await vi.waitFor(() => expect(wrapper.text()).toContain('Actualizado:'))
     expect(fetchMock).toHaveBeenCalledTimes(3)
     fetchMock.mock.calls.forEach((_call, index) =>
@@ -106,15 +107,16 @@ describe('HomeView', () => {
   })
 
   it('invites the user to complete their profile', async () => {
-    fakeApi({ '/user/profile': () => jsonResponse(404, { success: false }) })
+    fakeApi({ '/user': () => ok({ ...ana, profile: null }) })
     const { wrapper } = await mountApp('/', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('Aún no completas tu perfil.'))
-    expect(wrapper.get('h1').text()).toBe('Hola')
+    expect(wrapper.get('h1').text()).toBe('Hola, Ana')
+    expect(wrapper.text()).toContain('ana@example.com')
   })
 
   it('keeps showing the saved information without signal', async () => {
-    await writeCache('current-user', ana)
+    await writeCache('me', ana)
     await writeCache('teams', [teamRex])
     await writeCache('leagues', [ligaNorte])
     failingFetch()
@@ -147,7 +149,7 @@ describe('HomeView', () => {
     let name = 'Ana'
     let teams = [teamRex]
     fakeApi({
-      '/user/profile': () => ok({ ...ana, name }),
+      '/user': () => ok({ ...ana, name }),
       '/teams': () => ok(teams),
     })
     const { wrapper } = await mountApp('/', { token: '1|abc' })

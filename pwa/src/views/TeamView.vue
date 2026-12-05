@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
 import {
   dropPlayer,
   droppedPlayers,
   fetchMyTeams,
   fetchTeam,
   fetchTeamMembers,
+  leaveTeam,
   playerName,
   rosterCacheKey,
   type TeamMember,
@@ -27,12 +29,17 @@ const members = useAccountResource(rosterCacheKey(teamId), (token) =>
 )
 // The teams the user captains: only their captain may drop players.
 const myTeams = useAccountResource('teams', fetchMyTeams)
+// Who is signed in: a player on the team may leave it.
+const me = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 
 onMounted(() => {
   void team.load()
   void members.load()
   void myTeams.load()
+  void me.load()
 })
+
+const myId = computed(() => me.data.value?.id)
 
 const isCaptain = computed(() => myTeams.data.value?.some((mine) => mine.id === teamId) ?? false)
 
@@ -76,6 +83,33 @@ async function drop(member: TeamMember): Promise<void> {
   lastDropped.value = member
   await enqueue(dropPlayer(teamId, member, team.data.value?.team_name))
 }
+
+/** The user plays on this team, by the saved roster. */
+const onRoster = computed(() =>
+  (members.data.value ?? []).some((member) => member.user_id === myId.value),
+)
+/** The user's leaving is waiting in the outbox to be sent. */
+const leaving = computed(
+  () => myId.value !== undefined && droppedPlayers(pendingEntries.value, teamId).has(myId.value),
+)
+const leftDuringVisit = ref(false)
+// Left: while the change waits to be sent, and once the API took the user
+// off the roster. If the API refuses it they are still on the roster, and
+// the app explains why instead.
+const hasLeft = computed(() => leaving.value || (leftDuringVisit.value && !onRoster.value))
+const canLeave = computed(() => onRoster.value && !leaving.value)
+const confirmingLeave = ref(false)
+const teamName = computed(() => team.data.value?.team_name)
+
+async function leave(): Promise<void> {
+  if (myId.value === undefined) {
+    return
+  }
+
+  confirmingLeave.value = false
+  leftDuringVisit.value = true
+  await enqueue(leaveTeam(teamId, myId.value, teamName.value))
+}
 </script>
 
 <template>
@@ -98,12 +132,20 @@ async function drop(member: TeamMember): Promise<void> {
       </template>
     </ResourceBlock>
 
-    <DataFreshness :resources="[team, members, myTeams]" />
+    <DataFreshness :resources="[team, members, myTeams, me]" />
 
     <section class="card" aria-labelledby="players-title">
       <h2 id="players-title" class="card__title">Jugadores</h2>
-      <AppAlert v-if="notice" tone="success">{{ notice }}</AppAlert>
+      <template v-if="hasLeft">
+        <AppAlert tone="success">
+          {{ teamName ? `Saliste de ${teamName}.` : 'Saliste del equipo.' }}
+          Ya no verás a sus jugadores.
+        </AppAlert>
+        <RouterLink :to="{ name: 'home' }">Volver al inicio</RouterLink>
+      </template>
+      <AppAlert v-else-if="notice" tone="success">{{ notice }}</AppAlert>
       <ResourceBlock
+        v-if="!hasLeft"
         :resource="members"
         loading-text="Cargando los jugadores…"
         empty-text="Este equipo todavía no tiene jugadores."
@@ -116,7 +158,7 @@ async function drop(member: TeamMember): Promise<void> {
               <div class="player">
                 <span>{{ name }}</span>
                 <AppButton
-                  v-if="isCaptain && confirming !== member.user_id"
+                  v-if="isCaptain && member.user_id !== myId && confirming !== member.user_id"
                   variant="secondary"
                   :aria-label="`Quitar a ${name}`"
                   @click="confirming = member.user_id"
@@ -134,6 +176,26 @@ async function drop(member: TeamMember): Promise<void> {
             </li>
           </ul>
         </template>
+        <div v-if="canLeave" class="leave">
+          <AppButton
+            v-if="!confirmingLeave"
+            variant="secondary"
+            block
+            @click="confirmingLeave = true"
+          >
+            Salir del equipo
+          </AppButton>
+          <div v-else class="confirm">
+            <p>
+              ¿Salir {{ teamName ? `de ${teamName}` : 'del equipo' }}? Ya no verás a sus jugadores,
+              y solo el capitán podrá volver a agregarte.
+            </p>
+            <div class="confirm__actions">
+              <AppButton @click="leave">Sí, salir</AppButton>
+              <AppButton variant="secondary" @click="confirmingLeave = false">Cancelar</AppButton>
+            </div>
+          </div>
+        </div>
       </ResourceBlock>
     </section>
   </section>
@@ -151,6 +213,11 @@ async function drop(member: TeamMember): Promise<void> {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+}
+
+.leave {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
 }
 
 .confirm {
