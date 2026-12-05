@@ -23,6 +23,8 @@ export interface NewChange {
   method: MutationMethod
   path: string
   body?: unknown
+  /** Kept on the device with the change, never sent (see OutboxEntry). */
+  details?: unknown
   label: string
   token?: string
 }

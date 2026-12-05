@@ -2,8 +2,9 @@ import { readCache, updateCache } from '@/lib/cache'
 import type { OutboxEntry } from '@/lib/db'
 import { ApiError, request } from '@/lib/http'
 import type { NewChange } from '@/lib/outbox'
-import { CURRENT_USER_KEY, type CurrentUser } from './profile'
+import { CURRENT_USER_KEY, type CurrentUser, type PublicUser } from './profile'
 
+export const ADD_PLAYER_PATH = '/teams/members/add'
 export const DROP_PLAYER_PATH = '/teams/members/drop'
 
 export interface Team {
@@ -15,18 +16,14 @@ export interface Team {
   brochure: string | null
 }
 
-/** A player on a team. The API shares only their names with teammates. */
+/**
+ * A player on a team, known by their user id: a user plays on a team at
+ * most once. The API shares only their names with teammates.
+ */
 export interface TeamMember {
-  id: number
   team_id: number
   user_id: number
-  user: {
-    id: number
-    name: string
-    /** From the player's profile; null until they create one. */
-    first_name: string | null
-    last_name: string | null
-  }
+  user: PublicUser
 }
 
 /** The teams the signed-in user captains. */
@@ -44,6 +41,11 @@ export async function fetchPlayerTeams(token: string): Promise<Team[]> {
   const response = await request<{ data: Team[] }>('/user/teams', { token })
 
   return response.data
+}
+
+/** Where a team is saved on the device (see TeamView). */
+export function teamCacheKey(teamId: number): string {
+  return `team:${teamId}`
 }
 
 /** One team, or null when it doesn't exist (or was deleted). */
@@ -74,7 +76,7 @@ export async function fetchTeamMembers(token: string, teamId: number): Promise<T
 }
 
 /** "Ana López" from the profile, or the account name when there is no profile. */
-export function playerName(member: TeamMember): string {
+export function playerName(member: Pick<TeamMember, 'user'>): string {
   const fullName = [member.user.first_name, member.user.last_name]
     .map((part) => part?.trim())
     .filter(Boolean)
@@ -86,6 +88,26 @@ export function playerName(member: TeamMember): string {
 /** The saved roster of a team (see TeamView). */
 export function rosterCacheKey(teamId: number): string {
   return `team-members:${teamId}`
+}
+
+/**
+ * The change that adds someone found by email (see lookUpUser) to a team,
+ * for the outbox. Their names stay with the change on the device, so the
+ * team can show them before it is sent. Only the captain may send it.
+ */
+export function addPlayer(teamId: number, user: PublicUser, teamName?: string): NewChange {
+  const player = playerName({ user })
+  // A plain copy of just the names: IndexedDB can't store a reactive proxy,
+  // and nothing else about the player needs keeping.
+  const { id, name, first_name: firstName, last_name: lastName } = user
+
+  return {
+    method: 'POST',
+    path: ADD_PLAYER_PATH,
+    body: { team_id: teamId, user_id: id },
+    details: { user: { id, name, first_name: firstName, last_name: lastName } },
+    label: teamName ? `Agregar a ${player} a ${teamName}` : `Agregar a ${player} al equipo`,
+  }
 }
 
 /**
@@ -117,21 +139,46 @@ export function leaveTeam(teamId: number, userId: number, teamName?: string): Ne
   }
 }
 
-interface DropBody {
+interface MemberBody {
   team_id: number
   user_id: number
 }
 
-function dropBody(entry: OutboxEntry): DropBody | null {
-  if (entry.path !== DROP_PLAYER_PATH || typeof entry.body !== 'object' || entry.body === null) {
+/** The team and user an outbox change to `path` is about, if it is one. */
+function memberBody(entry: OutboxEntry, path: string): MemberBody | null {
+  if (entry.path !== path || typeof entry.body !== 'object' || entry.body === null) {
     return null
   }
 
-  const { team_id: teamId, user_id: userId } = entry.body as Partial<DropBody>
+  const { team_id: teamId, user_id: userId } = entry.body as Partial<MemberBody>
 
   return typeof teamId === 'number' && typeof userId === 'number'
     ? { team_id: teamId, user_id: userId }
     : null
+}
+
+function isPublicUser(value: unknown): value is PublicUser {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+
+  const user = value as Partial<Record<keyof PublicUser, unknown>>
+  const isName = (part: unknown) => part === null || typeof part === 'string'
+
+  return (
+    typeof user.id === 'number' &&
+    typeof user.name === 'string' &&
+    isName(user.first_name) &&
+    isName(user.last_name)
+  )
+}
+
+/** The player an outbox change adds to a team, if it is one. */
+function addedPlayer(entry: OutboxEntry): TeamMember | null {
+  const body = memberBody(entry, ADD_PLAYER_PATH)
+  const user = (entry.details as { user?: unknown } | undefined)?.user
+
+  return body && isPublicUser(user) && user.id === body.user_id ? { ...body, user } : null
 }
 
 /** The players these outbox changes drop from the team (by user id). */
@@ -139,7 +186,7 @@ export function droppedPlayers(entries: OutboxEntry[], teamId: number): Set<numb
   const players = new Set<number>()
 
   for (const entry of entries) {
-    const body = dropBody(entry)
+    const body = memberBody(entry, DROP_PLAYER_PATH)
 
     if (body?.team_id === teamId) {
       players.add(body.user_id)
@@ -149,6 +196,45 @@ export function droppedPlayers(entries: OutboxEntry[], teamId: number): Set<numb
   return players
 }
 
+export interface RosterPlayer {
+  member: TeamMember
+  /** Added on this device; the API doesn't have it yet. */
+  pending: boolean
+}
+
+/**
+ * The team's players as they will be once the changes waiting in the
+ * outbox are sent, applied in the order they were made: added players join
+ * (marked pending) and dropped ones leave. So a change shows at once,
+ * signal or not.
+ */
+export function rosterWithPendingChanges(
+  roster: TeamMember[],
+  entries: OutboxEntry[],
+  teamId: number,
+): RosterPlayer[] {
+  const players = new Map<number, RosterPlayer>(
+    roster.map((member) => [member.user_id, { member, pending: false }]),
+  )
+
+  for (const entry of entries) {
+    const dropped = memberBody(entry, DROP_PLAYER_PATH)
+    const added = addedPlayer(entry)
+
+    if (dropped?.team_id === teamId) {
+      players.delete(dropped.user_id)
+    } else if (added?.team_id === teamId && !players.has(added.user_id)) {
+      players.set(added.user_id, { member: added, pending: true })
+    }
+  }
+
+  return [...players.values()]
+}
+
+async function signedInUserId(): Promise<number | undefined> {
+  return (await readCache<CurrentUser>(CURRENT_USER_KEY))?.data.id
+}
+
 /**
  * Once the API has dropped a player, take them off the saved roster too, so
  * the team shows without them even before its next refresh, or without
@@ -156,7 +242,7 @@ export function droppedPlayers(entries: OutboxEntry[], teamId: number): Set<numb
  * leaves their saved list of teams. Other changes are left alone.
  */
 export async function forgetDroppedPlayer(entry: OutboxEntry): Promise<void> {
-  const body = dropBody(entry)
+  const body = memberBody(entry, DROP_PLAYER_PATH)
 
   if (!body) {
     return
@@ -166,9 +252,45 @@ export async function forgetDroppedPlayer(entry: OutboxEntry): Promise<void> {
     players.filter((player) => player.user_id !== body.user_id),
   )
 
-  if ((await readCache<CurrentUser>(CURRENT_USER_KEY))?.data.id === body.user_id) {
+  if ((await signedInUserId()) === body.user_id) {
     await updateCache<Team[]>(PLAYER_TEAMS_KEY, (teams) =>
       teams.filter((team) => team.id !== body.team_id),
     )
   }
+}
+
+const collator = new Intl.Collator('es-MX', { sensitivity: 'base' })
+
+/**
+ * Once the API has added a player, put them on the saved roster too, so the
+ * team keeps showing them after the change leaves the outbox, even without
+ * signal. When the player is the signed-in user (a captain who also plays),
+ * the team joins their saved list of teams. Other changes are left alone.
+ */
+export async function rememberAddedPlayer(entry: OutboxEntry): Promise<void> {
+  const player = addedPlayer(entry)
+
+  if (!player) {
+    return
+  }
+
+  await updateCache<TeamMember[]>(rosterCacheKey(player.team_id), (players) =>
+    players.some((each) => each.user_id === player.user_id) ? players : [...players, player],
+  )
+
+  const team = (await readCache<Team | null>(teamCacheKey(player.team_id)))?.data
+
+  if (team && (await signedInUserId()) === player.user_id) {
+    await updateCache<Team[]>(PLAYER_TEAMS_KEY, (teams) =>
+      teams.some((each) => each.id === team.id)
+        ? teams
+        : [...teams, team].sort((a, b) => collator.compare(a.team_name, b.team_name)),
+    )
+  }
+}
+
+/** Make the saved teams match a change the API accepted (the outbox's onSent). */
+export async function updateSavedTeams(entry: OutboxEntry): Promise<void> {
+  await forgetDroppedPlayer(entry)
+  await rememberAddedPlayer(entry)
 }

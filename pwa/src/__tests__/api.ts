@@ -21,7 +21,6 @@ export const teamRex: Team = {
 
 /** Ana has a profile, so the API sends her full name. */
 export const anaOnRex: TeamMember = {
-  id: 21,
   team_id: 7,
   user_id: 1,
   user: { id: 1, name: 'Ana', first_name: 'Ana', last_name: 'López' },
@@ -29,7 +28,6 @@ export const anaOnRex: TeamMember = {
 
 /** Beto has no profile yet: only his account name is known. */
 export const betoOnRex: TeamMember = {
-  id: 22,
   team_id: 7,
   user_id: 2,
   user: { id: 2, name: 'beto99', first_name: null, last_name: null },
@@ -82,6 +80,13 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
 
     if (path === '/logout') {
       return jsonResponse(200, { success: true })
+    }
+
+    if (path === '/teams/members/add') {
+      return jsonResponse(200, {
+        success: true,
+        message: 'Usuario agregado al equipo correctamente.',
+      })
     }
 
     if (path === '/teams/members/drop') {

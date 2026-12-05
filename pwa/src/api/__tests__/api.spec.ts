@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { isProxy, reactive } from 'vue'
 import {
   ana,
   anaOnRex,
@@ -15,8 +16,9 @@ import type { OutboxEntry } from '@/lib/db'
 import { ApiError } from '@/lib/http'
 import { login, register } from '../auth'
 import { fetchLeagueTournaments, fetchLeagues } from '../leagues'
-import { fetchCurrentUser } from '../profile'
+import { fetchCurrentUser, lookUpUser, type PublicUser } from '../profile'
 import {
+  addPlayer,
   dropPlayer,
   droppedPlayers,
   fetchMyTeams,
@@ -26,7 +28,29 @@ import {
   forgetDroppedPlayer,
   leaveTeam,
   playerName,
+  rememberAddedPlayer,
+  rosterWithPendingChanges,
+  updateSavedTeams,
+  type TeamMember,
 } from '../teams'
+
+/** Someone the captain finds by email. */
+const dani: PublicUser = { id: 4, name: 'dani', first_name: 'Daniela', last_name: 'Soto' }
+const daniOnRex: TeamMember = { team_id: 7, user_id: 4, user: dani }
+
+/** How the outbox stores a change. */
+function queued(change: Pick<OutboxEntry, 'path' | 'body'> & Partial<OutboxEntry>): OutboxEntry {
+  return {
+    method: 'POST',
+    label: 'Cambio',
+    id: 'x',
+    idempotencyKey: 'k',
+    createdAt: 1,
+    attempts: 0,
+    status: 'pending',
+    ...change,
+  }
+}
 
 describe('auth API', () => {
   it('logs in with the device id and returns the token', async () => {
@@ -87,6 +111,35 @@ describe('current user API', () => {
     mockFetch(() => jsonResponse(500))
 
     await expect(fetchCurrentUser('1|abc')).rejects.toBeInstanceOf(ApiError)
+  })
+})
+
+describe('user lookup API', () => {
+  it('finds someone by email, sent in the body of a POST', async () => {
+    const fetchMock = mockFetch(() => ok(dani))
+
+    await expect(lookUpUser('1|abc', 'dani@example.com')).resolves.toEqual(dani)
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(String(url)).toMatch(/\/users\/lookup$/)
+    expect(init?.method).toBe('POST')
+    expect(JSON.parse(String(init?.body))).toEqual({ email: 'dani@example.com' })
+    expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|abc')
+    // A read: it is never queued, so it doesn't need an Idempotency-Key.
+    expect(sentHeaders(fetchMock)['Idempotency-Key']).toBeUndefined()
+  })
+
+  it('returns null when nobody has that email', async () => {
+    mockFetch(() =>
+      jsonResponse(404, { success: false, message: 'No encontramos a nadie con ese correo.' }),
+    )
+
+    await expect(lookUpUser('1|abc', 'nadie@example.com')).resolves.toBeNull()
+  })
+
+  it('passes other errors on', async () => {
+    mockFetch(() => jsonResponse(429, { success: false, message: 'Hiciste demasiadas búsquedas.' }))
+
+    await expect(lookUpUser('1|abc', 'dani@example.com')).rejects.toMatchObject({ status: 429 })
   })
 })
 
@@ -169,20 +222,6 @@ describe('leagues API', () => {
 })
 
 describe('dropping a player', () => {
-  /** How the outbox stores a change. */
-  function queued(change: Pick<OutboxEntry, 'path' | 'body'>): OutboxEntry {
-    return {
-      method: 'POST',
-      label: 'Cambio',
-      id: 'x',
-      idempotencyKey: 'k',
-      createdAt: 1,
-      attempts: 0,
-      status: 'pending',
-      ...change,
-    }
-  }
-
   it('describes the change for the outbox', () => {
     expect(dropPlayer(7, anaOnRex, 'Team Rex')).toEqual({
       method: 'POST',
@@ -250,5 +289,157 @@ describe('dropping a player', () => {
     await forgetDroppedPlayer(queued(leaveTeam(7, ana.id)))
 
     await expect(readCache('player-teams')).resolves.toMatchObject({ data: [teamRex] })
+  })
+})
+
+describe('adding a player', () => {
+  const halcones = { ...teamRex, id: 8, team_name: 'Halcones' }
+  const aguilas = { ...teamRex, id: 9, team_name: 'Águilas' }
+
+  it('describes the change for the outbox, keeping their names on the device', () => {
+    expect(addPlayer(7, dani, 'Team Rex')).toEqual({
+      method: 'POST',
+      path: '/teams/members/add',
+      body: { team_id: 7, user_id: 4 },
+      details: { user: dani },
+      label: 'Agregar a Daniela Soto a Team Rex',
+    })
+    expect(addPlayer(7, { ...dani, first_name: null, last_name: null }).label).toBe(
+      'Agregar a dani al equipo',
+    )
+  })
+
+  it('keeps a plain copy of just the names, which IndexedDB can store', () => {
+    const shown = reactive({ ...dani, email: 'dani@example.com' })
+    const { details } = addPlayer(7, shown)
+
+    expect(details).toEqual({ user: dani })
+    expect(isProxy((details as { user: unknown }).user)).toBe(false)
+  })
+
+  it('shows the roster as it will be once queued changes are sent, in order', () => {
+    const beto = { id: 2, name: 'beto99', first_name: null, last_name: null }
+
+    expect(rosterWithPendingChanges([anaOnRex, betoOnRex], [], 7)).toEqual([
+      { member: anaOnRex, pending: false },
+      { member: betoOnRex, pending: false },
+    ])
+
+    // Dani is added, Ana dropped; changes to other teams don't count.
+    expect(
+      rosterWithPendingChanges(
+        [anaOnRex, betoOnRex],
+        [
+          queued(addPlayer(7, dani)),
+          queued(dropPlayer(7, anaOnRex)),
+          queued(addPlayer(8, anaOnRex.user)),
+          queued(dropPlayer(8, betoOnRex)),
+        ],
+        7,
+      ),
+    ).toEqual([
+      { member: betoOnRex, pending: false },
+      { member: daniOnRex, pending: true },
+    ])
+
+    // Added then dropped: off. Dropped then added back: on, but pending.
+    expect(
+      rosterWithPendingChanges(
+        [betoOnRex],
+        [
+          queued(addPlayer(7, dani)),
+          queued(dropPlayer(7, daniOnRex)),
+          queued(dropPlayer(7, betoOnRex)),
+          queued(addPlayer(7, beto)),
+        ],
+        7,
+      ),
+    ).toEqual([{ member: betoOnRex, pending: true }])
+
+    // Adding someone already on the team changes nothing.
+    expect(rosterWithPendingChanges([betoOnRex], [queued(addPlayer(7, beto))], 7)).toEqual([
+      { member: betoOnRex, pending: false },
+    ])
+  })
+
+  it('ignores queued adds it cannot show', () => {
+    const entries = [
+      queued({ path: '/teams/members/add', body: { team_id: 7, user_id: 4 } }),
+      queued({
+        path: '/teams/members/add',
+        body: { team_id: 7, user_id: 4 },
+        details: { user: { ...dani, id: 5 } },
+      }),
+      queued({
+        path: '/teams/members/add',
+        body: { team_id: 7, user_id: 4 },
+        details: { user: { ...dani, name: undefined } },
+      }),
+      queued({
+        path: '/teams/members/add',
+        body: { team_id: 7, user_id: 4 },
+        details: { user: { ...dani, last_name: 3 } },
+      }),
+      queued({
+        path: '/teams/members/add',
+        body: { team_id: 7, user_id: 4 },
+        details: { user: null },
+      }),
+      queued({ path: '/teams/members/add', body: { team_id: 7 }, details: { user: dani } }),
+      queued({ path: '/teams', body: { team_id: 7, user_id: 4 }, details: { user: dani } }),
+    ]
+
+    expect(rosterWithPendingChanges([], entries, 7)).toEqual([])
+  })
+
+  it('puts an added player on the saved roster once the API adds them', async () => {
+    const saved = await writeCache('team-members:7', [anaOnRex])
+
+    await rememberAddedPlayer(queued(addPlayer(7, dani)))
+    // Sent twice (a retry the API replayed): still listed once.
+    await rememberAddedPlayer(queued(addPlayer(7, dani)))
+    await rememberAddedPlayer(queued(dropPlayer(7, anaOnRex)))
+
+    await expect(readCache('team-members:7')).resolves.toEqual({
+      key: 'team-members:7',
+      data: [anaOnRex, daniOnRex],
+      storedAt: saved.storedAt,
+    })
+  })
+
+  it('adds the team to the saved teams of a captain who adds themselves', async () => {
+    await writeCache('me', ana)
+    await writeCache('team:7', teamRex)
+    await writeCache('player-teams', [aguilas, halcones])
+
+    // Someone else added to Rex: Ana still doesn't play on it.
+    await rememberAddedPlayer(queued(addPlayer(7, dani)))
+    await expect(readCache('player-teams')).resolves.toMatchObject({
+      data: [aguilas, halcones],
+    })
+
+    await rememberAddedPlayer(queued(addPlayer(7, anaOnRex.user)))
+    await rememberAddedPlayer(queued(addPlayer(7, anaOnRex.user)))
+    await expect(readCache('player-teams')).resolves.toMatchObject({
+      data: [aguilas, halcones, teamRex],
+    })
+  })
+
+  it('leaves the saved teams alone when the team is not saved on the device', async () => {
+    await writeCache('me', ana)
+    await writeCache('player-teams', [halcones])
+
+    await rememberAddedPlayer(queued(addPlayer(7, anaOnRex.user)))
+
+    await expect(readCache('player-teams')).resolves.toMatchObject({ data: [halcones] })
+  })
+
+  it('updates the saved teams after both adding and dropping', async () => {
+    await writeCache('team-members:7', [anaOnRex])
+
+    await updateSavedTeams(queued(addPlayer(7, dani)))
+    await updateSavedTeams(queued(dropPlayer(7, anaOnRex)))
+
+    await expect(readCache('team-members:7')).resolves.toMatchObject({ data: [daniOnRex] })
   })
 })

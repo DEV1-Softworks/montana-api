@@ -1,15 +1,16 @@
 import type { VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { ana, anaOnRex, betoOnRex, fakeApi, members, ok, teamRex } from '@/__tests__/api'
-import { mountApp } from '@/__tests__/app'
+import { deferred, mountApp } from '@/__tests__/app'
 import { failingFetch, jsonResponse, sentHeaders, settle } from '@/__tests__/helpers'
+import type { PublicUser } from '@/api/profile'
 import { readCache, writeCache } from '@/lib/cache'
 import { flush, pendingCount } from '@/lib/outbox'
 
 const halcones = { ...teamRex, id: 8, team_name: 'Halcones', foundation_date: '2024-02-01' }
 
 function players(wrapper: VueWrapper) {
-  return wrapper.findAll('.card .list li .player > span').map((item) => item.text())
+  return wrapper.findAll('.card .list li .player__name').map((item) => item.text())
 }
 
 function button(wrapper: VueWrapper, text: string) {
@@ -58,7 +59,7 @@ describe('TeamView', () => {
           betoOnRex,
           {
             ...anaOnRex,
-            id: 23,
+            user_id: 3,
             user: { id: 3, name: 'carla', first_name: 'Álvaro', last_name: '' },
           },
         ]),
@@ -390,5 +391,293 @@ describe('TeamView, leaving the team', () => {
     const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
 
     await vi.waitFor(() => expect(button(wrapper, 'Salir del equipo').exists()).toBe(true))
+  })
+})
+
+describe('TeamView, adding players', () => {
+  /** Someone Rex's captain finds by email. */
+  const dani: PublicUser = { id: 4, name: 'dani', first_name: 'Daniela', last_name: 'Soto' }
+
+  function addCard(wrapper: VueWrapper) {
+    return wrapper.get('[aria-labelledby="add-title"]')
+  }
+
+  async function searchFor(wrapper: VueWrapper, email: string) {
+    await vi.waitFor(() => addCard(wrapper))
+    await addCard(wrapper).get('input').setValue(email)
+    await addCard(wrapper).get('form').trigger('submit')
+  }
+
+  async function captainAddsDani(wrapper: VueWrapper) {
+    await searchFor(wrapper, 'dani@example.com')
+    await vi.waitFor(() => button(wrapper, 'Sí, agregar'))
+    await button(wrapper, 'Sí, agregar').trigger('click')
+  }
+
+  function callsTo(fetchMock: ReturnType<typeof fakeApi>, path: string) {
+    return fetchMock.mock.calls.filter(([url]) => String(url).endsWith(path))
+  }
+
+  /** Rex as its captain sees it, with Dani to be found by email. */
+  function captainFindingDani(answers: Parameters<typeof fakeApi>[0] = {}) {
+    return captainOfRex({ '/users/lookup': () => ok(dani), ...answers })
+  }
+
+  it('is offered only to the captain', async () => {
+    const fetchMock = fakeApi({
+      '/teams/7': () => ok(teamRex),
+      '/teams/7/members': () => members([anaOnRex]),
+    })
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(players(wrapper)).toEqual(['Ana López']))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
+    await settle()
+    expect(wrapper.find('[aria-labelledby="add-title"]').exists()).toBe(false)
+  })
+
+  it('finds a player by email and adds them once the captain confirms', async () => {
+    const fetchMock = captainFindingDani()
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+
+    await searchFor(wrapper, '  dani@example.com ')
+
+    await vi.waitFor(() =>
+      expect(addCard(wrapper).text()).toContain('¿Agregar a Daniela Soto a Team Rex?'),
+    )
+    const [, lookup] = callsTo(fetchMock, '/users/lookup')[0]!
+    expect(JSON.parse(String(lookup?.body))).toEqual({ email: 'dani@example.com' })
+    expect(lookup?.headers).toMatchObject({ Authorization: 'Bearer 1|abc' })
+    expect(callsTo(fetchMock, '/teams/members/add')).toHaveLength(0)
+
+    await button(wrapper, 'Sí, agregar').trigger('click')
+
+    await vi.waitFor(() =>
+      expect(players(wrapper)).toEqual(['Ana López', 'beto99', 'Daniela Soto']),
+    )
+    expect(addCard(wrapper).text()).toContain('Agregaste a Daniela Soto al equipo.')
+    expect(wrapper.text()).toContain('3 jugadores')
+    expect(addCard(wrapper).get('input').element.value).toBe('')
+    expect(wrapper.text()).not.toContain('¿Agregar')
+    await vi.waitFor(() => expect(callsTo(fetchMock, '/teams/members/add')).toHaveLength(1))
+    const [, add] = callsTo(fetchMock, '/teams/members/add')[0]!
+    // Only what the API needs: Dani's names stay on the device.
+    expect(JSON.parse(String(add?.body))).toEqual({ team_id: 7, user_id: 4 })
+    expect(add?.headers).toMatchObject({ 'Idempotency-Key': expect.any(String) })
+    await vi.waitFor(async () =>
+      expect((await readCache('team-members:7'))?.data).toEqual([
+        anaOnRex,
+        betoOnRex,
+        { team_id: 7, user_id: 4, user: dani },
+      ]),
+    )
+    expect(pendingCount.value).toBe(0)
+    expect(wrapper.text()).not.toContain('Por enviar')
+    expect(wrapper.text()).toContain('Agregaste a Daniela Soto al equipo.')
+  })
+
+  it('can be cancelled', async () => {
+    const fetchMock = captainFindingDani()
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    await searchFor(wrapper, 'dani@example.com')
+    await vi.waitFor(() => button(wrapper, 'Sí, agregar'))
+
+    await button(wrapper, 'Cancelar').trigger('click')
+
+    expect(wrapper.text()).not.toContain('¿Agregar')
+    expect(players(wrapper)).toEqual(['Ana López', 'beto99'])
+    expect(callsTo(fetchMock, '/teams/members/add')).toHaveLength(0)
+  })
+
+  it('forgets what it found once the captain types another email', async () => {
+    captainFindingDani()
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    await captainAddsDani(wrapper)
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Agregaste a Daniela Soto'))
+    await searchFor(wrapper, 'dani@example.com')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Daniela Soto ya está en el equipo.'))
+
+    await addCard(wrapper).get('input').setValue('otro@example.com')
+
+    expect(addCard(wrapper).text()).not.toContain('Daniela Soto')
+  })
+
+  it('searches once while a search is under way', async () => {
+    const answer = deferred<Response>()
+    const fetchMock = captainFindingDani({ '/users/lookup': () => answer.promise })
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    await vi.waitFor(() => addCard(wrapper))
+    await addCard(wrapper).get('input').setValue('dani@example.com')
+
+    await addCard(wrapper).get('form').trigger('submit')
+    await addCard(wrapper).get('form').trigger('submit')
+
+    expect(addCard(wrapper).get('button[type="submit"]').text()).toBe('Buscando…')
+    answer.resolve(ok(dani))
+    await vi.waitFor(() => button(wrapper, 'Sí, agregar'))
+    expect(callsTo(fetchMock, '/users/lookup')).toHaveLength(1)
+    expect(addCard(wrapper).get('button[type="submit"]').text()).toBe('Buscar')
+  })
+
+  it('asks for an email before searching', async () => {
+    const fetchMock = captainFindingDani()
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+
+    await searchFor(wrapper, '   ')
+
+    expect(addCard(wrapper).text()).toContain('Escribe el correo del jugador.')
+    expect(addCard(wrapper).get('input').attributes('aria-invalid')).toBe('true')
+    expect(callsTo(fetchMock, '/users/lookup')).toHaveLength(0)
+  })
+
+  it('says when nobody has that email', async () => {
+    captainOfRex()
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+
+    await searchFor(wrapper, 'nadie@example.com')
+
+    await vi.waitFor(() =>
+      expect(addCard(wrapper).get('[role="alert"]').text()).toBe(
+        'No encontramos a nadie con ese correo. Revisa que sea el mismo con el que se registró en Montana.',
+      ),
+    )
+    expect(() => button(wrapper, 'Sí, agregar')).toThrow()
+  })
+
+  it('says when the player is already on the team', async () => {
+    const fetchMock = captainFindingDani({ '/users/lookup': () => ok(betoOnRex.user) })
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    await vi.waitFor(() => expect(players(wrapper)).toHaveLength(2))
+
+    await searchFor(wrapper, 'beto@example.com')
+
+    await vi.waitFor(() =>
+      expect(addCard(wrapper).text()).toContain('beto99 ya está en el equipo.'),
+    )
+    expect(() => button(wrapper, 'Sí, agregar')).toThrow()
+    expect(callsTo(fetchMock, '/teams/members/add')).toHaveLength(0)
+  })
+
+  it('shows the API’s explanation of an email it refuses', async () => {
+    const message = 'El correo debe ser una dirección válida.'
+    captainFindingDani({
+      '/users/lookup': () => jsonResponse(400, { success: false, error: { email: [message] } }),
+    })
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+
+    await searchFor(wrapper, 'dani@example')
+
+    await vi.waitFor(() => expect(addCard(wrapper).text()).toContain(message))
+    expect(addCard(wrapper).get('input').attributes('aria-invalid')).toBe('true')
+  })
+
+  it('asks the captain to wait after too many searches', async () => {
+    captainFindingDani({
+      '/users/lookup': () =>
+        jsonResponse(429, { success: false, message: 'Hiciste demasiadas búsquedas.' }),
+    })
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+
+    await searchFor(wrapper, 'dani@example.com')
+
+    await vi.waitFor(() =>
+      expect(addCard(wrapper).text()).toContain(
+        'Demasiados intentos. Espera un momento e inténtalo de nuevo.',
+      ),
+    )
+  })
+
+  it('needs a connection to search', async () => {
+    captainFindingDani()
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    await vi.waitFor(() => addCard(wrapper))
+    failingFetch()
+
+    await searchFor(wrapper, 'dani@example.com')
+
+    await vi.waitFor(() =>
+      expect(addCard(wrapper).text()).toContain(
+        'No se pudo conectar con Montana. Revisa tu señal e inténtalo de nuevo.',
+      ),
+    )
+    expect(addCard(wrapper).text()).toContain('Necesitas conexión para buscar jugadores.')
+  })
+
+  it('ends the session when the API no longer accepts it', async () => {
+    captainFindingDani({
+      '/users/lookup': () => jsonResponse(401, { message: 'Unauthenticated.' }),
+    })
+    const { wrapper, auth, router } = await mountApp('/equipos/7', { token: '1|abc' })
+
+    await searchFor(wrapper, 'dani@example.com')
+
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('login'))
+    expect(auth.sessionExpired).toBe(true)
+  })
+
+  it('adds a player found before the signal dropped, and sends it when it returns', async () => {
+    captainFindingDani()
+    const { wrapper, router } = await mountApp('/equipos/7', { token: '1|abc' })
+    await searchFor(wrapper, 'dani@example.com')
+    await vi.waitFor(() => button(wrapper, 'Sí, agregar'))
+    failingFetch()
+
+    await button(wrapper, 'Sí, agregar').trigger('click')
+
+    await vi.waitFor(() => expect(players(wrapper)).toContain('Daniela Soto'))
+    expect(wrapper.get('.player__pending').text()).toBe('Por enviar')
+    expect(pendingCount.value).toBe(1)
+
+    // Still listed after leaving the page and coming back, from the outbox.
+    await router.push('/')
+    await router.push('/equipos/7')
+    await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Team Rex'))
+    await vi.waitFor(() =>
+      expect(players(wrapper)).toEqual(['Ana López', 'beto99', 'Daniela Soto']),
+    )
+    expect(wrapper.text()).toContain('Por enviar')
+
+    const fetchMock = captainFindingDani()
+    await flush()
+
+    expect(callsTo(fetchMock, '/teams/members/add')).toHaveLength(1)
+    expect(pendingCount.value).toBe(0)
+    expect(players(wrapper)).toEqual(['Ana López', 'beto99', 'Daniela Soto'])
+    expect(wrapper.text()).not.toContain('Por enviar')
+  })
+
+  it('takes the player back off and explains why when the API refuses', async () => {
+    const message = 'Solo el capitán puede agregar jugadores al equipo.'
+    captainFindingDani({
+      '/teams/members/add': () => jsonResponse(403, { success: false, message }),
+    })
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+
+    await captainAddsDani(wrapper)
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        `No se pudo guardar «Agregar a Daniela Soto a Team Rex»: ${message}`,
+      ),
+    )
+    expect(players(wrapper)).toEqual(['Ana López', 'beto99'])
+    expect(wrapper.text()).not.toContain('Agregaste a')
+  })
+
+  it('lets the captain drop a player who is still waiting to be added', async () => {
+    const fetchMock = captainFindingDani({
+      '/teams/members/add': () => Promise.reject(new TypeError('Failed to fetch')),
+    })
+    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    await captainAddsDani(wrapper)
+    await vi.waitFor(() => expect(pendingCount.value).toBe(1))
+
+    await button(wrapper, 'Quitar a Daniela Soto').trigger('click')
+    await button(wrapper, 'Sí, quitar').trigger('click')
+
+    await vi.waitFor(() => expect(players(wrapper)).toEqual(['Ana López', 'beto99']))
+    expect(wrapper.text()).toContain('Quitaste a Daniela Soto del equipo.')
+    expect(pendingCount.value).toBe(2)
+    expect(callsTo(fetchMock, '/teams/members/drop')).toHaveLength(0)
   })
 })

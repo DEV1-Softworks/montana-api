@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, shallowRef } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
+import { CURRENT_USER_KEY, fetchCurrentUser, lookUpUser, type PublicUser } from '@/api/profile'
 import {
+  addPlayer,
   dropPlayer,
   droppedPlayers,
   fetchMyTeams,
@@ -11,19 +12,27 @@ import {
   leaveTeam,
   playerName,
   rosterCacheKey,
+  rosterWithPendingChanges,
+  teamCacheKey,
   type TeamMember,
 } from '@/api/teams'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
+import AppTextField from '@/components/AppTextField.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
+import { isOnline } from '@/lib/connectivity'
+import { errorMessage, firstFieldErrors } from '@/lib/errors'
 import { formatDate } from '@/lib/format'
+import { ApiError } from '@/lib/http'
 import { enqueue, pendingEntries } from '@/lib/outbox'
+import { useAuthStore } from '@/stores/auth'
 
 const teamId = Number(useRoute().params.id)
+const auth = useAuthStore()
 
-const team = useAccountResource(`team:${teamId}`, (token) => fetchTeam(token, teamId))
+const team = useAccountResource(teamCacheKey(teamId), (token) => fetchTeam(token, teamId))
 const members = useAccountResource(rosterCacheKey(teamId), (token) =>
   fetchTeamMembers(token, teamId),
 )
@@ -45,43 +54,115 @@ const isCaptain = computed(() => myTeams.data.value?.some((mine) => mine.id === 
 
 const collator = new Intl.Collator('es-MX', { sensitivity: 'base' })
 
-// Players being dropped are hidden right away, signal or not, while the
-// change waits in the outbox. Once the API accepts it they leave the saved
-// roster too (see forgetDroppedPlayer). If it refuses, they show again and
-// the app says why.
-const players = computed(() => {
-  const leaving = droppedPlayers(pendingEntries.value, teamId)
-
-  return (members.data.value ?? [])
-    .filter((member) => !leaving.has(member.user_id))
-    .map((member) => ({ member, name: playerName(member) }))
-    .sort((a, b) => collator.compare(a.name, b.name))
-})
+// Players being added or dropped show that way right away, signal or not,
+// while the change waits in the outbox. Once the API accepts it the saved
+// roster changes too (see updateSavedTeams). If it refuses, the player goes
+// back to how they were and the app says why.
+const players = computed(() =>
+  rosterWithPendingChanges(members.data.value ?? [], pendingEntries.value, teamId)
+    .map((player) => ({ ...player, name: playerName(player.member) }))
+    .sort((a, b) => collator.compare(a.name, b.name)),
+)
 
 const playerCount = computed(() =>
   players.value.length === 1 ? '1 jugador' : `${players.value.length} jugadores`,
 )
 
+function isListed(userId: number): boolean {
+  return players.value.some(({ member }) => member.user_id === userId)
+}
+
 /** The player whose removal is waiting for the captain to confirm. */
 const confirming = ref<number | null>(null)
-const lastDropped = ref<TeamMember | null>(null)
+const lastChange = ref<{ added: boolean; member: TeamMember } | null>(null)
 
-// Said only while the player is off the list: if the API refuses the
-// change they come back, and the app explains why instead.
-const notice = computed(() => {
-  const dropped = lastDropped.value
+// Said only while the list shows the change: if the API refuses it, the
+// app explains why instead.
+function noticeFor(added: boolean): string {
+  const change = lastChange.value
 
-  if (!dropped || players.value.some(({ member }) => member.user_id === dropped.user_id)) {
+  if (!change || change.added !== added || isListed(change.member.user_id) !== added) {
     return ''
   }
 
-  return `Quitaste a ${playerName(dropped)} del equipo.`
-})
+  const name = playerName(change.member)
+
+  return added ? `Agregaste a ${name} al equipo.` : `Quitaste a ${name} del equipo.`
+}
+
+const dropNotice = computed(() => noticeFor(false))
+// Shown by the search, where the captain is looking.
+const addNotice = computed(() => noticeFor(true))
 
 async function drop(member: TeamMember): Promise<void> {
   confirming.value = null
-  lastDropped.value = member
+  lastChange.value = { added: false, member }
   await enqueue(dropPlayer(teamId, member, team.data.value?.team_name))
+}
+
+// Adding a player: the captain finds them by the email they signed up
+// with. Looking them up needs a connection; adding them, once found, goes
+// through the outbox like any change.
+const email = ref('')
+const emailError = ref('')
+const searchError = ref('')
+const searching = ref(false)
+const found = shallowRef<PublicUser | null>(null)
+const foundName = computed(() => (found.value ? playerName({ user: found.value }) : ''))
+
+/** Clear the last search, and what was said about the last player added. */
+function forgetSearch(): void {
+  found.value = null
+  emailError.value = ''
+  searchError.value = ''
+
+  if (lastChange.value?.added) {
+    lastChange.value = null
+  }
+}
+
+async function search(): Promise<void> {
+  if (searching.value) {
+    return
+  }
+
+  email.value = email.value.trim()
+  forgetSearch()
+
+  // Catch obvious mistakes before spending a round trip on a slow connection.
+  if (!email.value.includes('@')) {
+    emailError.value = 'Escribe el correo del jugador.'
+
+    return
+  }
+
+  searching.value = true
+
+  try {
+    found.value = await lookUpUser(auth.token ?? '', email.value)
+
+    if (!found.value) {
+      searchError.value =
+        'No encontramos a nadie con ese correo. Revisa que sea el mismo con el que se registró en Montana.'
+    }
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      await auth.expireSession()
+    } else if (error instanceof ApiError && error.status === 400) {
+      emailError.value = firstFieldErrors(error).email ?? errorMessage(error)
+    } else {
+      searchError.value = errorMessage(error)
+    }
+  } finally {
+    searching.value = false
+  }
+}
+
+async function add(user: PublicUser): Promise<void> {
+  found.value = null
+  email.value = ''
+  lastChange.value = { added: true, member: { team_id: teamId, user_id: user.id, user } }
+  await enqueue(addPlayer(teamId, user, teamName.value))
 }
 
 /** The user plays on this team, by the saved roster. */
@@ -143,7 +224,7 @@ async function leave(): Promise<void> {
         </AppAlert>
         <RouterLink :to="{ name: 'home' }">Volver al inicio</RouterLink>
       </template>
-      <AppAlert v-else-if="notice" tone="success">{{ notice }}</AppAlert>
+      <AppAlert v-else-if="dropNotice" tone="success">{{ dropNotice }}</AppAlert>
       <ResourceBlock
         v-if="!hasLeft"
         :resource="members"
@@ -154,9 +235,16 @@ async function leave(): Promise<void> {
         <template v-else>
           <p class="muted">{{ playerCount }}</p>
           <ul class="list">
-            <li v-for="{ member, name } in players" :key="member.id" class="list__item">
+            <li
+              v-for="{ member, name, pending } in players"
+              :key="member.user_id"
+              class="list__item"
+            >
               <div class="player">
-                <span>{{ name }}</span>
+                <span class="player__who">
+                  <span class="player__name">{{ name }}</span>
+                  <span v-if="pending" class="muted player__pending">Por enviar</span>
+                </span>
                 <AppButton
                   v-if="isCaptain && member.user_id !== myId && confirming !== member.user_id"
                   variant="secondary"
@@ -198,6 +286,40 @@ async function leave(): Promise<void> {
         </div>
       </ResourceBlock>
     </section>
+
+    <section v-if="isCaptain && !hasLeft" class="card" aria-labelledby="add-title">
+      <h2 id="add-title" class="card__title">Agregar jugador</h2>
+      <AppAlert v-if="addNotice" tone="success">{{ addNotice }}</AppAlert>
+      <AppAlert v-if="!isOnline" tone="info"> Necesitas conexión para buscar jugadores. </AppAlert>
+      <form class="stack" novalidate @submit.prevent="search">
+        <AppTextField
+          v-model="email"
+          label="Correo del jugador"
+          type="email"
+          inputmode="email"
+          hint="El mismo con el que se registró en Montana."
+          required
+          :error="emailError"
+          @update:model-value="forgetSearch"
+        />
+        <AppAlert v-if="searchError" tone="error">{{ searchError }}</AppAlert>
+        <AppButton type="submit" block :loading="searching">
+          {{ searching ? 'Buscando…' : 'Buscar' }}
+        </AppButton>
+      </form>
+      <template v-if="found">
+        <AppAlert v-if="isListed(found.id)" tone="info">
+          {{ foundName }} ya está en el equipo.
+        </AppAlert>
+        <div v-else class="confirm">
+          <p>¿Agregar a {{ foundName }} {{ teamName ? `a ${teamName}` : 'al equipo' }}?</p>
+          <div class="confirm__actions">
+            <AppButton @click="add(found)">Sí, agregar</AppButton>
+            <AppButton variant="secondary" @click="found = null">Cancelar</AppButton>
+          </div>
+        </div>
+      </template>
+    </section>
   </section>
 </template>
 
@@ -213,6 +335,16 @@ async function leave(): Promise<void> {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+}
+
+.player__who {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.player__pending {
+  font-size: var(--font-size-sm);
 }
 
 .leave {
