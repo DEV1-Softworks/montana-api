@@ -58,6 +58,23 @@ class User extends Authenticatable
     }
 
     /**
+     * What other users may see of this user: their names, never their
+     * email, phone or other profile details. `first_name` and `last_name`
+     * come from the profile and are null until the user creates one.
+     *
+     * @return array{id: int, name: string, first_name: ?string, last_name: ?string}
+     */
+    public function toPublicArray(): array
+    {
+        return [
+            'id' => $this->id,
+            'name' => $this->name,
+            'first_name' => $this->profile?->first_name,
+            'last_name' => $this->profile?->last_name,
+        ];
+    }
+
+    /**
      * Teams this user captains.
      *
      * @return HasMany<Team, $this>

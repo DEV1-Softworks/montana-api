@@ -49,12 +49,7 @@ class TeamMemberController extends Controller
                 ...$member->attributesToArray(),
                 // Names only: teammates never see each other's email, phone
                 // or other profile details.
-                'user' => [
-                    'id' => $member->user->id,
-                    'name' => $member->user->name,
-                    'first_name' => $member->user->profile?->first_name,
-                    'last_name' => $member->user->profile?->last_name,
-                ],
+                'user' => $member->user->toPublicArray(),
             ]);
 
         return response()->json(['success' => true, 'members' => $members], $this->successStatus);
