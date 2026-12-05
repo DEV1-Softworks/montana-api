@@ -84,6 +84,13 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
       return jsonResponse(200, { success: true })
     }
 
+    if (path === '/teams/members/drop') {
+      return jsonResponse(200, {
+        success: true,
+        message: 'Usuario eliminado del equipo correctamente.',
+      })
+    }
+
     if (path === '/user/profile') {
       return ok(ana)
     }

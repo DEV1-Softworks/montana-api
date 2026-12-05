@@ -1,34 +1,80 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { fetchTeam, fetchTeamMembers, playerName, type TeamMember } from '@/api/teams'
+import {
+  dropPlayer,
+  droppedPlayers,
+  fetchMyTeams,
+  fetchTeam,
+  fetchTeamMembers,
+  playerName,
+  rosterCacheKey,
+  type TeamMember,
+} from '@/api/teams'
+import AppAlert from '@/components/AppAlert.vue'
+import AppButton from '@/components/AppButton.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { formatDate } from '@/lib/format'
+import { enqueue, pendingEntries } from '@/lib/outbox'
 
 const teamId = Number(useRoute().params.id)
 
 const team = useAccountResource(`team:${teamId}`, (token) => fetchTeam(token, teamId))
-const members = useAccountResource(`team-members:${teamId}`, (token) =>
+const members = useAccountResource(rosterCacheKey(teamId), (token) =>
   fetchTeamMembers(token, teamId),
 )
+// The teams the user captains: only their captain may drop players.
+const myTeams = useAccountResource('teams', fetchMyTeams)
 
 onMounted(() => {
   void team.load()
   void members.load()
+  void myTeams.load()
 })
+
+const isCaptain = computed(() => myTeams.data.value?.some((mine) => mine.id === teamId) ?? false)
 
 const collator = new Intl.Collator('es-MX', { sensitivity: 'base' })
 
-function roster(players: TeamMember[]): { id: number; name: string }[] {
-  return players
-    .map((member) => ({ id: member.id, name: playerName(member) }))
-    .sort((a, b) => collator.compare(a.name, b.name))
-}
+// Players being dropped are hidden right away, signal or not, while the
+// change waits in the outbox. Once the API accepts it they leave the saved
+// roster too (see forgetDroppedPlayer). If it refuses, they show again and
+// the app says why.
+const players = computed(() => {
+  const leaving = droppedPlayers(pendingEntries.value, teamId)
 
-function playerCount(players: TeamMember[]): string {
-  return players.length === 1 ? '1 jugador' : `${players.length} jugadores`
+  return (members.data.value ?? [])
+    .filter((member) => !leaving.has(member.user_id))
+    .map((member) => ({ member, name: playerName(member) }))
+    .sort((a, b) => collator.compare(a.name, b.name))
+})
+
+const playerCount = computed(() =>
+  players.value.length === 1 ? '1 jugador' : `${players.value.length} jugadores`,
+)
+
+/** The player whose removal is waiting for the captain to confirm. */
+const confirming = ref<number | null>(null)
+const lastDropped = ref<TeamMember | null>(null)
+
+// Said only while the player is off the list: if the API refuses the
+// change they come back, and the app explains why instead.
+const notice = computed(() => {
+  const dropped = lastDropped.value
+
+  if (!dropped || players.value.some(({ member }) => member.user_id === dropped.user_id)) {
+    return ''
+  }
+
+  return `Quitaste a ${playerName(dropped)} del equipo.`
+})
+
+async function drop(member: TeamMember): Promise<void> {
+  confirming.value = null
+  lastDropped.value = member
+  await enqueue(dropPlayer(teamId, member, team.data.value?.team_name))
 }
 </script>
 
@@ -52,20 +98,39 @@ function playerCount(players: TeamMember[]): string {
       </template>
     </ResourceBlock>
 
-    <DataFreshness :resources="[team, members]" />
+    <DataFreshness :resources="[team, members, myTeams]" />
 
     <section class="card" aria-labelledby="players-title">
       <h2 id="players-title" class="card__title">Jugadores</h2>
+      <AppAlert v-if="notice" tone="success">{{ notice }}</AppAlert>
       <ResourceBlock
         :resource="members"
         loading-text="Cargando los jugadores…"
         empty-text="Este equipo todavía no tiene jugadores."
       >
-        <template #default="{ data }">
-          <p class="muted">{{ playerCount(data) }}</p>
+        <p v-if="players.length === 0" class="muted">Este equipo todavía no tiene jugadores.</p>
+        <template v-else>
+          <p class="muted">{{ playerCount }}</p>
           <ul class="list">
-            <li v-for="player in roster(data)" :key="player.id" class="list__item">
-              {{ player.name }}
+            <li v-for="{ member, name } in players" :key="member.id" class="list__item">
+              <div class="player">
+                <span>{{ name }}</span>
+                <AppButton
+                  v-if="isCaptain && confirming !== member.user_id"
+                  variant="secondary"
+                  :aria-label="`Quitar a ${name}`"
+                  @click="confirming = member.user_id"
+                >
+                  Quitar
+                </AppButton>
+              </div>
+              <div v-if="confirming === member.user_id" class="confirm">
+                <p>¿Quitar a {{ name }} del equipo?</p>
+                <div class="confirm__actions">
+                  <AppButton @click="drop(member)">Sí, quitar</AppButton>
+                  <AppButton variant="secondary" @click="confirming = null">Cancelar</AppButton>
+                </div>
+              </div>
             </li>
           </ul>
         </template>
@@ -79,5 +144,24 @@ function playerCount(players: TeamMember[]): string {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+}
+
+.player {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.confirm__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 </style>
