@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { ligaNorte, ok, teamRex, torneoApertura } from '@/__tests__/api'
+import {
+  anaOnRex,
+  betoOnRex,
+  ligaNorte,
+  members,
+  ok,
+  teamRex,
+  torneoApertura,
+} from '@/__tests__/api'
 import { jsonResponse, mockFetch, sentHeaders } from '@/__tests__/helpers'
 import { ApiError } from '@/lib/http'
 import { login, register } from '../auth'
 import { fetchLeagueTournaments, fetchLeagues } from '../leagues'
 import { fetchCurrentUser } from '../profile'
-import { fetchMyTeams } from '../teams'
+import { fetchMyTeams, fetchTeam, fetchTeamMembers, playerName } from '../teams'
 
 describe('auth API', () => {
   it('logs in with the device id and returns the token', async () => {
@@ -77,6 +85,44 @@ describe('teams API', () => {
 
     expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/teams$/)
     expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|abc')
+  })
+
+  it('returns one team', async () => {
+    const fetchMock = mockFetch(() => ok(teamRex))
+
+    await expect(fetchTeam('1|abc', 7)).resolves.toEqual(teamRex)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/teams\/7$/)
+  })
+
+  it('returns null for a team that does not exist', async () => {
+    mockFetch(() => jsonResponse(404, { success: false, message: 'No se encontró el equipo.' }))
+
+    await expect(fetchTeam('1|abc', 7)).resolves.toBeNull()
+  })
+
+  it('passes other errors on', async () => {
+    mockFetch(() => jsonResponse(500))
+
+    await expect(fetchTeam('1|abc', 7)).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('returns the players, which the API sends under `members`', async () => {
+    const fetchMock = mockFetch(() => members([anaOnRex, betoOnRex]))
+
+    await expect(fetchTeamMembers('1|abc', 7)).resolves.toEqual([anaOnRex, betoOnRex])
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/teams\/7\/members$/)
+    expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|abc')
+  })
+
+  it('names a player by their profile, or by their account without one', () => {
+    expect(playerName(anaOnRex)).toBe('Ana López')
+    expect(playerName(betoOnRex)).toBe('beto99')
+    expect(
+      playerName({ ...anaOnRex, user: { ...anaOnRex.user, first_name: ' Ana ', last_name: null } }),
+    ).toBe('Ana')
+    expect(
+      playerName({ ...anaOnRex, user: { ...anaOnRex.user, first_name: ' ', last_name: '' } }),
+    ).toBe('Ana')
   })
 })
 

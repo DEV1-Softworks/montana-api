@@ -79,11 +79,15 @@ async function logout(): Promise<void> {
       >
         <template #default="{ data }">
           <ul class="list">
-            <li v-for="team in data" :key="team.id" class="list__item">
-              <strong>{{ team.team_name }}</strong>
-              <span v-if="foundedOn(team.foundation_date)" class="muted">
-                {{ foundedOn(team.foundation_date) }}
-              </span>
+            <li v-for="team in data" :key="team.id">
+              <RouterLink :to="{ name: 'team', params: { id: team.id } }" class="list__link">
+                <span class="intro">
+                  <strong>{{ team.team_name }}</strong>
+                  <span v-if="foundedOn(team.foundation_date)" class="muted">
+                    {{ foundedOn(team.foundation_date) }}
+                  </span>
+                </span>
+              </RouterLink>
             </li>
           </ul>
         </template>

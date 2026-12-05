@@ -52,14 +52,25 @@ describe('HomeView', () => {
     const { wrapper } = await mountApp('/', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('Team Rex'))
-    expect(card(wrapper, 'Equipos que capitaneas').text()).toContain(
-      'Fundado el 19 de agosto de 2023',
-    )
+    const teams = card(wrapper, 'Equipos que capitaneas')
+    expect(teams.text()).toContain('Fundado el 19 de agosto de 2023')
+    expect(teams.get('a').attributes('href')).toBe('/equipos/7')
 
     const leagues = card(wrapper, 'Ligas')
     expect(leagues.text()).toContain('Liga Norte')
     expect(leagues.text()).toContain('Av. Siempre Viva 742, Monterrey')
     expect(leagues.get('a').attributes('href')).toBe('/ligas/3')
+  })
+
+  it('opens a team from the list', async () => {
+    fakeApi({ '/teams': () => ok([teamRex]), '/teams/7': () => ok(teamRex) })
+    const { wrapper, router } = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Team Rex'))
+
+    await card(wrapper, 'Equipos que capitaneas').get('a').trigger('click')
+
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/equipos/7'))
+    await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Team Rex'))
   })
 
   it('opens a league from the list', async () => {

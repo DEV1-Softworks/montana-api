@@ -1,6 +1,6 @@
 import type { League, Tournament } from '@/api/leagues'
 import type { CurrentUser } from '@/api/profile'
-import type { Team } from '@/api/teams'
+import type { Team, TeamMember } from '@/api/teams'
 import { API_BASE_URL } from '@/lib/http'
 import { jsonResponse, mockFetch } from './helpers'
 
@@ -17,6 +17,22 @@ export const teamRex: Team = {
   team_logo: null,
   foundation_date: '2023-08-19 00:00:00',
   brochure: null,
+}
+
+/** Ana has a profile, so the API sends her full name. */
+export const anaOnRex: TeamMember = {
+  id: 21,
+  team_id: 7,
+  user_id: 1,
+  user: { id: 1, name: 'Ana', first_name: 'Ana', last_name: 'López' },
+}
+
+/** Beto has no profile yet: only his account name is known. */
+export const betoOnRex: TeamMember = {
+  id: 22,
+  team_id: 7,
+  user_id: 2,
+  user: { id: 2, name: 'beto99', first_name: null, last_name: null },
 }
 
 export const ligaNorte: League = {
@@ -37,6 +53,11 @@ export const torneoApertura: Tournament = {
 
 export function ok(data: unknown): Response {
   return jsonResponse(200, { success: true, data })
+}
+
+/** How the API answers the members list (under `members`, not `data`). */
+export function members(list: TeamMember[]): Response {
+  return jsonResponse(200, { success: true, members: list })
 }
 
 type Answer = (init: RequestInit) => Response | Promise<Response>
@@ -69,6 +90,10 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
 
     if (path === '/teams' || path === '/leagues' || /^\/leagues\/\d+\/tournaments$/.test(path)) {
       return ok([])
+    }
+
+    if (/^\/teams\/\d+\/members$/.test(path)) {
+      return members([])
     }
 
     return jsonResponse(404, { success: false, message: 'No encontrado.' })
