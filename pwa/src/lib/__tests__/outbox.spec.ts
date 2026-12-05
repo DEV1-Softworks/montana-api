@@ -283,6 +283,20 @@ describe('outbox', () => {
     expect(onSent.mock.calls.map(([entry]) => entry.label)).toEqual(['Crear Rex', 'Crear Halcones'])
   })
 
+  it('passes on what the API answered', async () => {
+    const onSent = vi.fn()
+    configureOutbox({ getToken: () => 'token-1', onUnauthorized: vi.fn(), onSent })
+    mockFetch(() => jsonResponse(200, { success: true, data: { id: 12 } }))
+
+    await enqueue(createTeam)
+    await flush()
+
+    expect(onSent).toHaveBeenCalledWith(expect.objectContaining({ label: createTeam.label }), {
+      success: true,
+      data: { id: 12 },
+    })
+  })
+
   it('counts a change as sent even if updating the app afterwards fails', async () => {
     const onSent = vi.fn().mockRejectedValueOnce(new Error('broken'))
     configureOutbox({ getToken: () => 'token-1', onUnauthorized: vi.fn(), onSent })
