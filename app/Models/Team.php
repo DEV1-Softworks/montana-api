@@ -49,4 +49,12 @@ class Team extends Model
     {
         return $this->captain_user_id === $user->id;
     }
+
+    /**
+     * Whether the user plays on this team (players who were dropped don't).
+     */
+    public function hasMember(User $user): bool
+    {
+        return $this->members()->where('user_id', $user->id)->exists();
+    }
 }

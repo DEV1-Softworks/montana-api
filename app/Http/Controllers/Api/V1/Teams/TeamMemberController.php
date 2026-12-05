@@ -3,20 +3,66 @@
 namespace App\Http\Controllers\Api\V1\Teams;
 
 use App\Http\Controllers\Controller;
+use App\Models\Team;
 use App\Models\TeamMember;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
 
 class TeamMemberController extends Controller
 {
+    private const TEAM_NOT_FOUND_MESSAGE = 'No se encontró el equipo.';
+
+    private const NOT_ON_TEAM_MESSAGE = 'Solo el capitán y los jugadores del equipo pueden ver a sus integrantes.';
+
+    private const ADD_NOT_CAPTAIN_MESSAGE = 'Solo el capitán puede agregar jugadores al equipo.';
+
+    private const DROP_NOT_CAPTAIN_MESSAGE = 'Solo el capitán puede quitar a otros jugadores del equipo.';
+
+    /**
+     * The team's players with their names. Only the captain and the team's
+     * own players may see them.
+     */
     public function getTeamMembers(int $id): JsonResponse
     {
-        $teamMembers = TeamMember::where('team_id', $id)->get();
+        $team = Team::find($id);
 
-        return response()->json(['success' => true, 'members' => $teamMembers], $this->successStatus);
+        if (null === $team) {
+            return response()->json(['success' => false, 'message' => self::TEAM_NOT_FOUND_MESSAGE], $this->notFoundStatus);
+        }
+
+        /** @var User $user */
+        $user = Auth::user();
+
+        if (! $team->isCaptainedBy($user) && ! $team->hasMember($user)) {
+            return response()->json(['success' => false, 'message' => self::NOT_ON_TEAM_MESSAGE], $this->forbiddenStatus);
+        }
+
+        $members = $team->members()
+            ->whereHas('user')
+            ->with('user.profile')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (TeamMember $member): array => [
+                ...$member->attributesToArray(),
+                // Names only: teammates never see each other's email, phone
+                // or other profile details.
+                'user' => [
+                    'id' => $member->user->id,
+                    'name' => $member->user->name,
+                    'first_name' => $member->user->profile?->first_name,
+                    'last_name' => $member->user->profile?->last_name,
+                ],
+            ]);
+
+        return response()->json(['success' => true, 'members' => $members], $this->successStatus);
     }
 
+    /**
+     * Only the captain adds players.
+     */
     public function addUserToTeam(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
@@ -28,11 +74,22 @@ class TeamMemberController extends Controller
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        TeamMember::firstOrCreate($request->only(['team_id', 'user_id']));
+        /** @var User $user */
+        $user = Auth::user();
+        $team = Team::findOrFail($request->integer('team_id'));
+
+        if (! $team->isCaptainedBy($user)) {
+            return response()->json(['success' => false, 'message' => self::ADD_NOT_CAPTAIN_MESSAGE], $this->forbiddenStatus);
+        }
+
+        $team->members()->firstOrCreate(['user_id' => $request->integer('user_id')]);
 
         return response()->json(['success' => true, 'message' => 'Usuario agregado al equipo correctamente.'], $this->successStatus);
     }
 
+    /**
+     * The captain drops any player; a player may also leave the team.
+     */
     public function dropUserFromTeam(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
@@ -44,7 +101,21 @@ class TeamMemberController extends Controller
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        $teamMember = TeamMember::where($request->only(['team_id', 'user_id']))->first();
+        $team = Team::find($request->integer('team_id'));
+
+        if (null === $team) {
+            return response()->json(['success' => false, 'message' => self::TEAM_NOT_FOUND_MESSAGE], $this->notFoundStatus);
+        }
+
+        /** @var User $user */
+        $user = Auth::user();
+        $playerId = $request->integer('user_id');
+
+        if ($playerId !== $user->id && ! $team->isCaptainedBy($user)) {
+            return response()->json(['success' => false, 'message' => self::DROP_NOT_CAPTAIN_MESSAGE], $this->forbiddenStatus);
+        }
+
+        $teamMember = $team->members()->where('user_id', $playerId)->first();
 
         if (null === $teamMember) {
             return response()->json(['success' => false, 'message' => 'El usuario no pertenece al equipo.'], $this->notFoundStatus);
