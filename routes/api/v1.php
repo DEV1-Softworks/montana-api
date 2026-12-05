@@ -27,6 +27,10 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::get('user', [UserController::class, 'currentUser'])->name('user.show');
     Route::get('user/profile', [UserController::class, 'profile'])->name('profile.show');
     Route::post('user/profile', [UserController::class, 'createProfile'])->name('profile.store');
+    // A POST, so the email travels in the body and stays out of URLs and logs.
+    Route::post('users/lookup', [UserController::class, 'lookupUser'])
+        ->middleware('throttle:user-lookup')
+        ->name('users.lookup');
 
     Route::post('teams', [TeamsController::class, 'createTeam'])->name('teams.store');
     Route::get('teams', [TeamsController::class, 'getTeamsByUser'])->name('teams.index');

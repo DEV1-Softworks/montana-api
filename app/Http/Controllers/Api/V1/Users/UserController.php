@@ -73,6 +73,35 @@ class UserController extends Controller
         return response()->json(['success' => true, 'data' => $user], $this->successStatus);
     }
 
+    /**
+     * Finds someone by their exact email, so a captain can add them to a
+     * team. Only their names are shared (see User::toPublicArray), and the
+     * email must match in full: there is no partial or name search to
+     * browse other users with. Rate limited by the `user-lookup` limiter.
+     */
+    public function lookupUser(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'email' => 'required|string|email',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
+        }
+
+        // Emails are kept as typed at sign-up, so "Ana@Example.com" finds
+        // "ana@example.com" too, whatever the database's collation.
+        $user = User::whereRaw('lower(email) = ?', [$request->string('email')->lower()->value()])
+            ->with('profile')
+            ->first();
+
+        if (null === $user) {
+            return response()->json(['success' => false, 'message' => 'No encontramos a nadie con ese correo.'], $this->notFoundStatus);
+        }
+
+        return response()->json(['success' => true, 'data' => $user->toPublicArray()], $this->successStatus);
+    }
+
     public function profile(): JsonResponse
     {
         $user = Auth::user();
