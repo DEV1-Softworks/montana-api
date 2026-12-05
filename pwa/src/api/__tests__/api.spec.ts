@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ana,
   anaOnRex,
   betoOnRex,
   ligaNorte,
@@ -65,22 +66,22 @@ describe('auth API', () => {
   })
 })
 
-describe('profile API', () => {
-  it('returns the signed-in user with their profile', async () => {
-    const user = { id: 1, name: 'Ana', email: 'ana@example.com', profile: null }
-    const fetchMock = mockFetch(() => jsonResponse(200, { success: true, data: user }))
+describe('current user API', () => {
+  it('returns the signed-in user, from GET /user', async () => {
+    const fetchMock = mockFetch(() => ok(ana))
 
-    await expect(fetchCurrentUser('1|abc')).resolves.toEqual(user)
+    await expect(fetchCurrentUser('1|abc')).resolves.toEqual(ana)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/user$/)
     expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|abc')
   })
 
-  it('returns null when the user has no profile yet', async () => {
-    mockFetch(() => jsonResponse(404, { success: false, message: 'Usuario no encontrado.' }))
+  it('returns the user before they create a profile', async () => {
+    mockFetch(() => ok({ ...ana, profile: null }))
 
-    await expect(fetchCurrentUser('1|abc')).resolves.toBeNull()
+    await expect(fetchCurrentUser('1|abc')).resolves.toEqual({ ...ana, profile: null })
   })
 
-  it('passes other errors on', async () => {
+  it('passes errors on', async () => {
     mockFetch(() => jsonResponse(500))
 
     await expect(fetchCurrentUser('1|abc')).rejects.toBeInstanceOf(ApiError)
