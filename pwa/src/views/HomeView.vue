@@ -3,7 +3,14 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { fetchLeagues } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
-import { droppedPlayers, fetchMyTeams, fetchPlayerTeams, PLAYER_TEAMS_KEY } from '@/api/teams'
+import {
+  droppedPlayers,
+  fetchMyTeams,
+  fetchPlayerTeams,
+  MY_TEAMS_KEY,
+  PLAYER_TEAMS_KEY,
+  teamsBeingCreated,
+} from '@/api/teams'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
@@ -17,7 +24,7 @@ const auth = useAuthStore()
 
 // Each shows its saved copy at once and refreshes in the background.
 const account = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
-const teams = useAccountResource('teams', fetchMyTeams)
+const teams = useAccountResource(MY_TEAMS_KEY, fetchMyTeams)
 const playerTeams = useAccountResource(PLAYER_TEAMS_KEY, fetchPlayerTeams)
 const leagues = useAccountResource('leagues', fetchLeagues)
 
@@ -41,6 +48,11 @@ const teamsIPlayOn = computed(() => {
     (team) => myId === undefined || !droppedPlayers(pendingEntries.value, team.id).has(myId),
   )
 })
+
+// Teams created on the device show at once, signal or not, until the API
+// creates them and they join the saved list (see rememberCreatedTeam).
+const newTeams = computed(() => teamsBeingCreated(pendingEntries.value))
+const hasSavedTeams = computed(() => (teams.data.value?.length ?? 0) > 0)
 
 const confirmingLogout = ref(false)
 const pendingText = computed(() =>
@@ -79,15 +91,18 @@ async function logout(): Promise<void> {
 
     <section class="card" aria-labelledby="teams-title">
       <h2 id="teams-title" class="card__title">Equipos que capitaneas</h2>
+      <TeamLinks v-if="newTeams.length > 0 && !hasSavedTeams" :teams="[]" :pending="newTeams" />
       <ResourceBlock
+        v-else
         :resource="teams"
         loading-text="Cargando tus equipos…"
         empty-text="Todavía no capitaneas ningún equipo."
       >
         <template #default="{ data }">
-          <TeamLinks :teams="data" />
+          <TeamLinks :teams="data" :pending="newTeams" />
         </template>
       </ResourceBlock>
+      <AppButton :to="{ name: 'team-new' }" variant="secondary" block>Crear equipo</AppButton>
     </section>
 
     <section class="card" aria-labelledby="player-teams-title">

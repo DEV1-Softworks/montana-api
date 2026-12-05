@@ -19,6 +19,7 @@ import { fetchLeagueTournaments, fetchLeagues } from '../leagues'
 import { fetchCurrentUser, lookUpUser, type PublicUser } from '../profile'
 import {
   addPlayer,
+  createTeam,
   dropPlayer,
   droppedPlayers,
   fetchMyTeams,
@@ -29,10 +30,21 @@ import {
   leaveTeam,
   playerName,
   rememberAddedPlayer,
+  rememberCreatedTeam,
   rosterWithPendingChanges,
+  teamsBeingCreated,
   updateSavedTeams,
   type TeamMember,
 } from '../teams'
+
+/** A team created on the device, and as the API answers once it creates it. */
+const nuevos = { team_name: 'Halcones', foundation_date: '2026-12-05' }
+const halconesCreated = {
+  ...teamRex,
+  id: 12,
+  team_name: 'Halcones',
+  foundation_date: '2026-12-05 00:00:00',
+}
 
 /** Someone the captain finds by email. */
 const dani: PublicUser = { id: 4, name: 'dani', first_name: 'Daniela', last_name: 'Soto' }
@@ -434,12 +446,77 @@ describe('adding a player', () => {
     await expect(readCache('player-teams')).resolves.toMatchObject({ data: [halcones] })
   })
 
-  it('updates the saved teams after both adding and dropping', async () => {
+  it('updates the saved teams after creating, adding and dropping', async () => {
+    const sent = { success: true, message: 'Listo.' }
+    await writeCache('teams', [])
     await writeCache('team-members:7', [anaOnRex])
 
-    await updateSavedTeams(queued(addPlayer(7, dani)))
-    await updateSavedTeams(queued(dropPlayer(7, anaOnRex)))
+    await updateSavedTeams(queued(createTeam(nuevos)), { success: true, data: halconesCreated })
+    await updateSavedTeams(queued(addPlayer(7, dani)), sent)
+    await updateSavedTeams(queued(dropPlayer(7, anaOnRex)), sent)
 
+    await expect(readCache('teams')).resolves.toMatchObject({ data: [halconesCreated] })
     await expect(readCache('team-members:7')).resolves.toMatchObject({ data: [daniOnRex] })
+  })
+})
+
+describe('creating a team', () => {
+  it('describes the change for the outbox', () => {
+    expect(createTeam(nuevos)).toEqual({
+      method: 'POST',
+      path: '/teams',
+      body: { team_name: 'Halcones', foundation_date: '2026-12-05' },
+      label: 'Crear el equipo Halcones',
+    })
+  })
+
+  it('finds the teams queued changes create, oldest first', () => {
+    const entries = [
+      queued({ ...createTeam(nuevos), id: 'a' }),
+      queued({ method: 'PUT', path: '/teams', body: nuevos }),
+      queued({ path: '/teams/7', body: nuevos }),
+      queued({ path: '/teams', body: { team_name: 'Sin fecha' } }),
+      queued({ path: '/teams', body: null }),
+      queued({ ...createTeam({ team_name: 'Águilas', foundation_date: '2020-01-01' }), id: 'b' }),
+    ]
+
+    expect(teamsBeingCreated(entries)).toEqual([
+      { key: 'a', team_name: 'Halcones', foundation_date: '2026-12-05' },
+      { key: 'b', team_name: 'Águilas', foundation_date: '2020-01-01' },
+    ])
+  })
+
+  it('adds the new team to the saved teams once the API creates it, and saves its page', async () => {
+    const saved = await writeCache('teams', [teamRex])
+
+    await rememberCreatedTeam(queued(createTeam(nuevos)), { success: true, data: halconesCreated })
+    // The same answer again (a retry the API replayed): still listed once.
+    await rememberCreatedTeam(queued(createTeam(nuevos)), { success: true, data: halconesCreated })
+
+    await expect(readCache('teams')).resolves.toEqual({
+      key: 'teams',
+      data: [teamRex, halconesCreated],
+      storedAt: saved.storedAt,
+    })
+    await expect(readCache('team:12')).resolves.toMatchObject({ data: halconesCreated })
+    await expect(readCache('team-members:12')).resolves.toMatchObject({ data: [] })
+  })
+
+  it('leaves the saved teams alone without a team in the answer, or for other changes', async () => {
+    await writeCache('teams', [teamRex])
+
+    await rememberCreatedTeam(queued(createTeam(nuevos)), { success: true, message: 'Creado.' })
+    await rememberCreatedTeam(queued(createTeam(nuevos)), {
+      data: { ...halconesCreated, id: '12' },
+    })
+    await rememberCreatedTeam(queued(createTeam(nuevos)), 'OK')
+    await rememberCreatedTeam(queued(createTeam(nuevos)), null)
+    await rememberCreatedTeam(queued({ method: 'PUT', path: '/teams', body: nuevos }), {
+      data: halconesCreated,
+    })
+    await rememberCreatedTeam(queued(addPlayer(7, dani)), { data: halconesCreated })
+
+    await expect(readCache('teams')).resolves.toMatchObject({ data: [teamRex] })
+    await expect(readCache('team:12')).resolves.toBeUndefined()
   })
 })

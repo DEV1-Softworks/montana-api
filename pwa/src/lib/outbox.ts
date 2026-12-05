@@ -34,8 +34,11 @@ interface OutboxOptions {
   getToken: () => string | null
   /** Called when the API rejects the session token (401). */
   onUnauthorized: () => void
-  /** Called once the API has accepted a change, e.g. to update saved data to match. */
-  onSent?: (entry: OutboxEntry) => void | Promise<void>
+  /**
+   * Called once the API has accepted a change, with the API's response,
+   * e.g. to update saved data to match.
+   */
+  onSent?: (entry: OutboxEntry, response: unknown) => void | Promise<void>
 }
 
 let options: OutboxOptions = { getToken: () => null, onUnauthorized: () => {} }
@@ -182,9 +185,9 @@ async function recordAttempt(entry: OutboxEntry): Promise<boolean> {
  * Let the app update its saved data to match a change the API accepted.
  * The change is already sent, so a problem here must not count against it.
  */
-async function afterSent(entry: OutboxEntry): Promise<void> {
+async function afterSent(entry: OutboxEntry, response: unknown): Promise<void> {
   try {
-    await options.onSent?.(entry)
+    await options.onSent?.(entry, response)
   } catch {
     // The saved data catches up on its next refresh from the API.
   }
@@ -213,8 +216,10 @@ async function send(): Promise<boolean> {
         continue
       }
 
+      let response: unknown
+
       try {
-        await request(entry.path, {
+        response = await request(entry.path, {
           method: entry.method,
           body: entry.body,
           token,
@@ -263,7 +268,7 @@ async function send(): Promise<boolean> {
       }
 
       await db.delete('outbox', entry.id)
-      await afterSent(entry)
+      await afterSent(entry, response)
     }
 
     return true

@@ -1,9 +1,10 @@
-import { readCache, updateCache } from '@/lib/cache'
+import { readCache, updateCache, writeCache } from '@/lib/cache'
 import type { OutboxEntry } from '@/lib/db'
 import { ApiError, request } from '@/lib/http'
 import type { NewChange } from '@/lib/outbox'
 import { CURRENT_USER_KEY, type CurrentUser, type PublicUser } from './profile'
 
+export const CREATE_TEAM_PATH = '/teams'
 export const ADD_PLAYER_PATH = '/teams/members/add'
 export const DROP_PLAYER_PATH = '/teams/members/drop'
 
@@ -25,6 +26,9 @@ export interface TeamMember {
   user_id: number
   user: PublicUser
 }
+
+/** Where the teams the user captains are saved on the device. */
+export const MY_TEAMS_KEY = 'teams'
 
 /** The teams the signed-in user captains. */
 export async function fetchMyTeams(token: string): Promise<Team[]> {
@@ -137,6 +141,53 @@ export function leaveTeam(teamId: number, userId: number, teamName?: string): Ne
     body: { team_id: teamId, user_id: userId },
     label: teamName ? `Salir de ${teamName}` : 'Salir del equipo',
   }
+}
+
+/** What it takes to create a team. */
+export interface NewTeam {
+  team_name: string
+  /** A calendar date, "2026-12-05". */
+  foundation_date: string
+}
+
+/**
+ * The change that creates a team captained by the signed-in user, for the
+ * outbox. The API answers with the new team (see rememberCreatedTeam).
+ */
+export function createTeam(team: NewTeam): NewChange {
+  return {
+    method: 'POST',
+    path: CREATE_TEAM_PATH,
+    body: { team_name: team.team_name, foundation_date: team.foundation_date },
+    label: `Crear el equipo ${team.team_name}`,
+  }
+}
+
+export interface TeamBeingCreated extends NewTeam {
+  /** The queued change's id: the team has none until the API creates it. */
+  key: string
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isCreateTeam(entry: OutboxEntry): boolean {
+  return entry.method === 'POST' && entry.path === CREATE_TEAM_PATH
+}
+
+/** The teams these outbox changes create, in the order they were made. */
+export function teamsBeingCreated(entries: OutboxEntry[]): TeamBeingCreated[] {
+  return entries.flatMap((entry) => {
+    const body = entry.body
+
+    return isCreateTeam(entry) &&
+      isRecord(body) &&
+      typeof body.team_name === 'string' &&
+      typeof body.foundation_date === 'string'
+      ? [{ key: entry.id, team_name: body.team_name, foundation_date: body.foundation_date }]
+      : []
+  })
 }
 
 interface MemberBody {
@@ -289,8 +340,39 @@ export async function rememberAddedPlayer(entry: OutboxEntry): Promise<void> {
   }
 }
 
+function isTeam(value: unknown): value is Team {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'number' &&
+    typeof value.team_name === 'string' &&
+    typeof value.foundation_date === 'string'
+  )
+}
+
+/**
+ * Once the API has created a team, add it to the user's saved teams, so it
+ * shows (and opens) at once, even without signal. Its page starts saved
+ * too: the team as the API sent it, with no players yet. Other changes are
+ * left alone, and so is an answer without the team (an older API's): the
+ * list catches up on its next refresh.
+ */
+export async function rememberCreatedTeam(entry: OutboxEntry, response: unknown): Promise<void> {
+  const team = isRecord(response) ? response.data : undefined
+
+  if (!isCreateTeam(entry) || !isTeam(team)) {
+    return
+  }
+
+  await updateCache<Team[]>(MY_TEAMS_KEY, (teams) =>
+    teams.some((each) => each.id === team.id) ? teams : [...teams, team],
+  )
+  await writeCache(teamCacheKey(team.id), team)
+  await writeCache<TeamMember[]>(rosterCacheKey(team.id), [])
+}
+
 /** Make the saved teams match a change the API accepted (the outbox's onSent). */
-export async function updateSavedTeams(entry: OutboxEntry): Promise<void> {
+export async function updateSavedTeams(entry: OutboxEntry, response: unknown): Promise<void> {
+  await rememberCreatedTeam(entry, response)
   await forgetDroppedPlayer(entry)
   await rememberAddedPlayer(entry)
 }

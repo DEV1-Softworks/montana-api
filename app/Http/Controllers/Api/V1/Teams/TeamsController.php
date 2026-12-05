@@ -15,12 +15,21 @@ class TeamsController extends Controller
 
     private const NOT_CAPTAIN_MESSAGE = 'Acceso denegado. No eres el capitán del equipo o un administrador.';
 
+    /**
+     * What a team needs, on create and update. The name fits its column.
+     */
+    private const TEAM_RULES = [
+        'team_name' => 'required|string|max:255',
+        'foundation_date' => 'required|date',
+    ];
+
+    /**
+     * Creates a team captained by the signed-in user, and returns it as
+     * GET /teams/{id} would, so clients learn its id.
+     */
     public function createTeam(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), [
-            'team_name' => 'required',
-            'foundation_date' => 'required|date',
-        ]);
+        $validator = Validator::make($request->all(), self::TEAM_RULES);
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
@@ -28,12 +37,18 @@ class TeamsController extends Controller
 
         // Workflow for uploading pictures
 
-        Team::create([
+        $team = Team::create([
             ...$request->only(['team_name', 'team_logo', 'foundation_date', 'brochure']),
             'captain_user_id' => Auth::id(),
         ]);
 
-        return response()->json(['success' => true, 'message' => 'Equipo creado correctamente.'], $this->successStatus);
+        return response()->json([
+            'success' => true,
+            'message' => 'Equipo creado correctamente.',
+            // Read back, so values come out as the database keeps them
+            // (e.g. the foundation date with its time).
+            'data' => $team->refresh(),
+        ], $this->successStatus);
     }
 
     public function getTeamsByUser(): JsonResponse
@@ -70,10 +85,7 @@ class TeamsController extends Controller
 
     public function updateTeam(int $id, Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), [
-            'team_name' => 'required',
-            'foundation_date' => 'required|date',
-        ]);
+        $validator = Validator::make($request->all(), self::TEAM_RULES);
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);

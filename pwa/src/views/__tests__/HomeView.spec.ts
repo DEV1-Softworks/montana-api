@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { ana, fakeApi, ligaNorte, ok, teamRex } from '@/__tests__/api'
 import { deferred, mountApp } from '@/__tests__/app'
-import { leaveTeam } from '@/api/teams'
-import { failingFetch, jsonResponse, mockFetch, sentHeaders } from '@/__tests__/helpers'
+import { createTeam, leaveTeam } from '@/api/teams'
+import { failingFetch, jsonResponse, mockFetch, sentHeaders, settle } from '@/__tests__/helpers'
 import { readCache, writeCache } from '@/lib/cache'
 import { enqueue, flush, pendingCount } from '@/lib/outbox'
 
@@ -151,6 +151,21 @@ describe('HomeView', () => {
         'Todavía no juegas en ningún equipo.',
       ),
     )
+  })
+
+  it('lists teams waiting to be created, even before the saved teams load', async () => {
+    const fetchMock = failingFetch()
+    await enqueue(createTeam({ team_name: 'Halcones', foundation_date: '2024-02-01' }))
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    const teams = card(wrapper, 'Equipos que capitaneas')
+    await vi.waitFor(() => expect(teams.text()).toContain('Halcones'))
+    // Every list tried to load and failed: nothing is saved to show instead.
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
+    await settle()
+    expect(teams.text()).toContain('Por enviar')
+    expect(teams.text()).not.toContain('Todavía no capitaneas')
+    expect(teams.findAll('a').map((link) => link.text())).toEqual(['Crear equipo'])
   })
 
   it('says it is loading the first time, while nothing is saved yet', async () => {

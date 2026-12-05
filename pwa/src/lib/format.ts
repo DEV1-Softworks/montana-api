@@ -24,6 +24,13 @@ export function formatDate(value: string): string | null {
   return dateFormat.format(date)
 }
 
+/** The calendar day of a moment in the phone's time zone, "2026-12-05", as date fields use. */
+export function calendarDate(moment: Date = new Date()): string {
+  const pad = (part: number) => String(part).padStart(2, '0')
+
+  return `${moment.getFullYear()}-${pad(moment.getMonth() + 1)}-${pad(moment.getDate())}`
+}
+
 /** A moment (ms since the epoch) in the phone's time zone, e.g. "4 dic 2026, 10:32". */
 export function formatDateTime(ms: number): string {
   return dateTimeFormat.format(new Date(ms))

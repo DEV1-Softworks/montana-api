@@ -35,6 +35,39 @@ class TeamsTest extends TestCase
         ]);
     }
 
+    public function test_create_returns_the_new_team_as_get_would(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+
+        $created = $this->postJson('/api/v1/teams', $this->teamPayload())
+            ->assertOk()
+            ->assertJsonPath('message', 'Equipo creado correctamente.')
+            ->assertJsonPath('data.team_name', 'Team Rex')
+            ->assertJsonPath('data.captain_user_id', $user->id)
+            ->json('data');
+
+        $team = Team::sole();
+        $this->assertSame($team->id, $created['id']);
+        $this->assertSame($this->getJson("/api/v1/teams/{$team->id}")->json('data'), $created);
+    }
+
+    public function test_team_names_fit_their_column(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->for($user, 'captain')->create();
+        $longName = str_repeat('a', 256);
+
+        $this->postJson('/api/v1/teams', $this->teamPayload(['team_name' => $longName]))
+            ->assertStatus(400)
+            ->assertJsonValidationErrors(['team_name'], 'error');
+        $this->putJson("/api/v1/teams/{$team->id}", $this->teamPayload(['team_name' => $longName]))
+            ->assertStatus(400)
+            ->assertJsonValidationErrors(['team_name'], 'error');
+
+        $this->postJson('/api/v1/teams', $this->teamPayload(['team_name' => str_repeat('a', 255)]))
+            ->assertOk();
+    }
+
     public function test_captain_cannot_be_spoofed_on_create(): void
     {
         $user = Sanctum::actingAs(User::factory()->create());

@@ -6,12 +6,14 @@ const model = defineModel<string>({ required: true })
 const props = withDefaults(
   defineProps<{
     label: string
-    type?: 'text' | 'email' | 'password' | 'tel'
+    type?: 'text' | 'email' | 'password' | 'tel' | 'date'
     autocomplete?: string
     inputmode?: 'text' | 'email' | 'tel' | 'numeric'
     error?: string
     hint?: string
     required?: boolean
+    /** Latest date a date field offers, "2026-12-05". */
+    max?: string
   }>(),
   {
     type: 'text',
@@ -20,6 +22,7 @@ const props = withDefaults(
     error: '',
     hint: '',
     required: false,
+    max: undefined,
   },
 )
 
@@ -50,6 +53,7 @@ const describedBy = computed(() => {
       :autocomplete="autocomplete"
       :inputmode="inputmode"
       :required="required"
+      :max="max"
       :aria-invalid="error ? 'true' : undefined"
       :aria-describedby="describedBy"
     />

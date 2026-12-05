@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
-import type { Team } from '@/api/teams'
+import type { Team, TeamBeingCreated } from '@/api/teams'
 import { formatDate } from '@/lib/format'
 
-/** A list of teams, each row opening the team's page. */
-defineProps<{ teams: Team[] }>()
+/**
+ * A list of teams, each row opening the team's page. Teams still waiting to
+ * be created follow, marked as such: they have no page until the API
+ * creates them.
+ */
+withDefaults(defineProps<{ teams: Team[]; pending?: TeamBeingCreated[] }>(), {
+  pending: () => [],
+})
 
 function foundedOn(date: string): string | null {
   const formatted = formatDate(date)
@@ -24,6 +30,12 @@ function foundedOn(date: string): string | null {
           </span>
         </span>
       </RouterLink>
+    </li>
+    <li v-for="team in pending" :key="team.key" class="list__item">
+      <span class="team">
+        <strong>{{ team.team_name }}</strong>
+        <span class="muted">Por enviar</span>
+      </span>
     </li>
   </ul>
 </template>
