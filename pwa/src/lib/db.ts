@@ -8,6 +8,12 @@ export interface OutboxEntry {
   method: MutationMethod
   path: string
   body?: unknown
+  /**
+   * Kept with the change on the device and never sent: what the app needs
+   * to show the change before the API has it, e.g. the name of a player
+   * being added.
+   */
+  details?: unknown
   /** Sent as the Idempotency-Key header; the same on every retry. */
   idempotencyKey: string
   /** Short description shown to the user, e.g. "Crear equipo". */
