@@ -15,6 +15,14 @@ class TeamMember extends Model
         'user_id',
     ];
 
+    protected function casts(): array
+    {
+        return [
+            'team_id' => 'integer',
+            'user_id' => 'integer',
+        ];
+    }
+
     /**
      * @return BelongsTo<Team, $this>
      */
