@@ -1,7 +1,8 @@
-import { updateCache } from '@/lib/cache'
+import { readCache, updateCache } from '@/lib/cache'
 import type { OutboxEntry } from '@/lib/db'
 import { ApiError, request } from '@/lib/http'
 import type { NewChange } from '@/lib/outbox'
+import { CURRENT_USER_KEY, type CurrentUser } from './profile'
 
 export const DROP_PLAYER_PATH = '/teams/members/drop'
 
@@ -31,6 +32,16 @@ export interface TeamMember {
 /** The teams the signed-in user captains. */
 export async function fetchMyTeams(token: string): Promise<Team[]> {
   const response = await request<{ data: Team[] }>('/teams', { token })
+
+  return response.data
+}
+
+/** Where the teams the user plays on are saved on the device. */
+export const PLAYER_TEAMS_KEY = 'player-teams'
+
+/** The teams the signed-in user plays on, by name. */
+export async function fetchPlayerTeams(token: string): Promise<Team[]> {
+  const response = await request<{ data: Team[] }>('/user/teams', { token })
 
   return response.data
 }
@@ -141,14 +152,23 @@ export function droppedPlayers(entries: OutboxEntry[], teamId: number): Set<numb
 /**
  * Once the API has dropped a player, take them off the saved roster too, so
  * the team shows without them even before its next refresh, or without
- * signal. Other changes are left alone.
+ * signal. When the player was the signed-in user (they left), the team also
+ * leaves their saved list of teams. Other changes are left alone.
  */
 export async function forgetDroppedPlayer(entry: OutboxEntry): Promise<void> {
   const body = dropBody(entry)
 
-  if (body) {
-    await updateCache<TeamMember[]>(rosterCacheKey(body.team_id), (players) =>
-      players.filter((player) => player.user_id !== body.user_id),
+  if (!body) {
+    return
+  }
+
+  await updateCache<TeamMember[]>(rosterCacheKey(body.team_id), (players) =>
+    players.filter((player) => player.user_id !== body.user_id),
+  )
+
+  if ((await readCache<CurrentUser>(CURRENT_USER_KEY))?.data.id === body.user_id) {
+    await updateCache<Team[]>(PLAYER_TEAMS_KEY, (teams) =>
+      teams.filter((team) => team.id !== body.team_id),
     )
   }
 }

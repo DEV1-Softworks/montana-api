@@ -3,14 +3,14 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { fetchLeagues } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
-import { fetchMyTeams } from '@/api/teams'
+import { droppedPlayers, fetchMyTeams, fetchPlayerTeams, PLAYER_TEAMS_KEY } from '@/api/teams'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
+import TeamLinks from '@/components/TeamLinks.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
-import { formatDate } from '@/lib/format'
-import { pendingCount } from '@/lib/outbox'
+import { pendingCount, pendingEntries } from '@/lib/outbox'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -18,22 +18,29 @@ const auth = useAuthStore()
 // Each shows its saved copy at once and refreshes in the background.
 const account = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 const teams = useAccountResource('teams', fetchMyTeams)
+const playerTeams = useAccountResource(PLAYER_TEAMS_KEY, fetchPlayerTeams)
 const leagues = useAccountResource('leagues', fetchLeagues)
 
 onMounted(() => {
   void account.load()
   void teams.load()
+  void playerTeams.load()
   void leagues.load()
 })
 
 const user = account.data
 const greeting = computed(() => (user.value ? `Hola, ${user.value.name}` : 'Hola'))
 
-function foundedOn(date: string): string | null {
-  const formatted = formatDate(date)
+// A team the user is leaving goes away at once, signal or not, while the
+// change waits in the outbox (see TeamView). Once the API accepts it, it
+// leaves the saved list too (see forgetDroppedPlayer).
+const teamsIPlayOn = computed(() => {
+  const myId = user.value?.id
 
-  return formatted ? `Fundado el ${formatted}` : null
-}
+  return (playerTeams.data.value ?? []).filter(
+    (team) => myId === undefined || !droppedPlayers(pendingEntries.value, team.id).has(myId),
+  )
+})
 
 const confirmingLogout = ref(false)
 const pendingText = computed(() =>
@@ -68,7 +75,7 @@ async function logout(): Promise<void> {
       Aún no completas tu perfil. Pronto podrás hacerlo desde aquí.
     </AppAlert>
 
-    <DataFreshness :resources="[account, teams, leagues]" />
+    <DataFreshness :resources="[account, teams, playerTeams, leagues]" />
 
     <section class="card" aria-labelledby="teams-title">
       <h2 id="teams-title" class="card__title">Equipos que capitaneas</h2>
@@ -78,19 +85,20 @@ async function logout(): Promise<void> {
         empty-text="Todavía no capitaneas ningún equipo."
       >
         <template #default="{ data }">
-          <ul class="list">
-            <li v-for="team in data" :key="team.id">
-              <RouterLink :to="{ name: 'team', params: { id: team.id } }" class="list__link">
-                <span class="intro">
-                  <strong>{{ team.team_name }}</strong>
-                  <span v-if="foundedOn(team.foundation_date)" class="muted">
-                    {{ foundedOn(team.foundation_date) }}
-                  </span>
-                </span>
-              </RouterLink>
-            </li>
-          </ul>
+          <TeamLinks :teams="data" />
         </template>
+      </ResourceBlock>
+    </section>
+
+    <section class="card" aria-labelledby="player-teams-title">
+      <h2 id="player-teams-title" class="card__title">Equipos en los que juegas</h2>
+      <ResourceBlock
+        :resource="playerTeams"
+        loading-text="Cargando los equipos en los que juegas…"
+        empty-text="Todavía no juegas en ningún equipo."
+      >
+        <TeamLinks v-if="teamsIPlayOn.length > 0" :teams="teamsIPlayOn" />
+        <p v-else class="muted">Todavía no juegas en ningún equipo.</p>
       </ResourceBlock>
     </section>
 

@@ -95,7 +95,12 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
       return ok(ana)
     }
 
-    if (path === '/teams' || path === '/leagues' || /^\/leagues\/\d+\/tournaments$/.test(path)) {
+    if (
+      path === '/teams' ||
+      path === '/user/teams' ||
+      path === '/leagues' ||
+      /^\/leagues\/\d+\/tournaments$/.test(path)
+    ) {
       return ok([])
     }
 
