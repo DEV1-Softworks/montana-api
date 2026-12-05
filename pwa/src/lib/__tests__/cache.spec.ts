@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { effectScope } from 'vue'
 import { NetworkError } from '../http'
-import { clearCache, readCache, useCachedResource, writeCache } from '../cache'
+import { clearCache, readCache, updateCache, useCachedResource, writeCache } from '../cache'
 
 describe('cache storage', () => {
   it('writes, reads and clears entries', async () => {
@@ -69,5 +70,47 @@ describe('useCachedResource', () => {
     await resource.refresh()
     expect(resource.error.value).toBeNull()
     expect(resource.data.value).toBe('ok')
+  })
+})
+
+describe('updateCache', () => {
+  it('changes the saved copy but keeps when it was fetched', async () => {
+    const saved = await writeCache('roster', ['Ana', 'Beto'])
+
+    await updateCache<string[]>('roster', (names) => names.filter((name) => name !== 'Beto'))
+
+    await expect(readCache('roster')).resolves.toEqual({
+      key: 'roster',
+      data: ['Ana'],
+      storedAt: saved.storedAt,
+    })
+  })
+
+  it('does nothing when nothing is saved', async () => {
+    const change = vi.fn()
+
+    await updateCache('roster', change)
+
+    expect(change).not.toHaveBeenCalled()
+    await expect(readCache('roster')).resolves.toBeUndefined()
+  })
+
+  it('updates the screens showing that copy, until they close', async () => {
+    await writeCache('roster', ['Ana', 'Beto'])
+    const scope = effectScope()
+    const resource = scope.run(() =>
+      useCachedResource('roster', () => Promise.reject(new NetworkError('offline'))),
+    )!
+    const other = scope.run(() => useCachedResource('other', async () => 'x'))!
+    await resource.load()
+    await other.load()
+
+    await updateCache<string[]>('roster', (names) => names.slice(0, 1))
+    expect(resource.data.value).toEqual(['Ana'])
+    expect(other.data.value).toBe('x')
+
+    scope.stop()
+    await updateCache<string[]>('roster', () => [])
+    expect(resource.data.value).toEqual(['Ana'])
   })
 })

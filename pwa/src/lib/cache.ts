@@ -1,5 +1,10 @@
-import { ref, shallowRef, type Ref, type ShallowRef } from 'vue'
+import { getCurrentScope, onScopeDispose, ref, shallowRef, type Ref, type ShallowRef } from 'vue'
 import { getDb, type CacheEntry } from './db'
+
+type CacheListener = (entry: CacheEntry) => void
+
+/** Resources on screen, by cache key, so a change to their saved copy shows at once. */
+const listeners = new Map<string, Set<CacheListener>>()
 
 export async function readCache<T>(key: string): Promise<CacheEntry<T> | undefined> {
   return (await (await getDb()).get('cache', key)) as CacheEntry<T> | undefined
@@ -10,6 +15,43 @@ export async function writeCache<T>(key: string, data: T): Promise<CacheEntry<T>
   await (await getDb()).put('cache', entry)
 
   return entry
+}
+
+/**
+ * Change a saved copy to match a change the API has accepted, e.g. drop a
+ * player from a saved roster once the API removed them. It keeps the time
+ * the copy was fetched, and screens showing it update at once. Nothing
+ * happens when nothing is saved under the key.
+ */
+export async function updateCache<T>(key: string, change: (data: T) => T): Promise<void> {
+  const tx = (await getDb()).transaction('cache', 'readwrite')
+  const saved = (await tx.store.get(key)) as CacheEntry<T> | undefined
+
+  if (!saved) {
+    await tx.done
+
+    return
+  }
+
+  const updated: CacheEntry<T> = { ...saved, data: change(saved.data) }
+  await tx.store.put(updated)
+  await tx.done
+
+  listeners.get(key)?.forEach((listener) => listener(updated))
+}
+
+function listen(key: string, listener: CacheListener): () => void {
+  const forKey = listeners.get(key) ?? new Set()
+  forKey.add(listener)
+  listeners.set(key, forKey)
+
+  return () => {
+    forKey.delete(listener)
+
+    if (forKey.size === 0) {
+      listeners.delete(key)
+    }
+  }
 }
 
 /** Forget every cached API response (on sign-out, so the next user starts clean). */
@@ -41,6 +83,16 @@ export function useCachedResource<T>(key: string, loader: () => Promise<T>): Cac
   const storedAt = ref<number | null>(null)
   const refreshing = ref(false)
   const error = shallowRef<unknown>(null)
+
+  // Follow changes made to the saved copy elsewhere (see updateCache) while
+  // the screen is open.
+  if (getCurrentScope()) {
+    onScopeDispose(
+      listen(key, (entry) => {
+        data.value = entry.data as T
+      }),
+    )
+  }
 
   async function refresh(): Promise<void> {
     refreshing.value = true
