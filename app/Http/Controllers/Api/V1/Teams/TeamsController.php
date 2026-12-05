@@ -43,6 +43,20 @@ class TeamsController extends Controller
         return response()->json(['success' => true, 'data' => $teams], $this->successStatus);
     }
 
+    /**
+     * The teams the signed-in user plays on (GET /teams lists the ones they
+     * captain). Teams they were dropped from, or that were deleted, are left
+     * out.
+     */
+    public function getTeamsPlayedByUser(): JsonResponse
+    {
+        $teams = Team::whereHas('members', fn ($members) => $members->where('user_id', Auth::id()))
+            ->orderBy('team_name')
+            ->get();
+
+        return response()->json(['success' => true, 'data' => $teams], $this->successStatus);
+    }
+
     public function getTeamById(int $id): JsonResponse
     {
         $team = Team::find($id);

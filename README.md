@@ -76,6 +76,7 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | POST   | `/api/v1/logout`                      | Yes  |
 | GET    | `/api/v1/user`                        | Yes  |
 | GET    | `/api/v1/user/profile`                | Yes  |
+| GET    | `/api/v1/user/teams`                  | Yes  |
 | POST   | `/api/v1/user/profile`                | Yes  |
 | GET    | `/api/v1/teams`                       | Yes  |
 | POST   | `/api/v1/teams`                       | Yes  |
@@ -94,6 +95,8 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 Run `php artisan route:list --path=api` for the full list.
 
 `GET /api/v1/user` returns the signed-in user with their profile, or `"profile": null` until they create one, so clients can always tell who is signed in. `GET /api/v1/user/profile` answers `404` until the user has a profile.
+
+`GET /api/v1/teams` lists the teams the signed-in user captains; `GET /api/v1/user/teams` lists the ones they play on, by name. Teams they were dropped from, and deleted teams, are left out.
 
 ### Team members
 
