@@ -179,7 +179,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/bienvenida`       | Visitors   | What Montana is, with links to create an account or sign in. Visitors opening `/app/` land here. |
 | `/app/login`            | Visitors   | Sign in                                                                                         |
 | `/app/registro`         | Visitors   | Create an account                                                                               |
-| `/app/`                 | Signed in  | Home: greeting (`GET /user`), the teams the user captains (`GET /teams`) and the leagues (`GET /leagues`) |
+| `/app/`                 | Signed in  | Home: greeting (`GET /user`), the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page |
 | `/app/equipos/{id}`     | Signed in  | A team: foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. The captain can remove a player, and a player can leave the team (`POST /teams/members/drop`), with or without signal |
 | `/app/ligas/{id}`       | Signed in  | A league: address, a map link, and its tournaments with their rules (`GET /leagues/{id}/tournaments`) |
 
