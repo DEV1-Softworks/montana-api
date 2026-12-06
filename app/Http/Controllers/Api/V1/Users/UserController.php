@@ -2,6 +2,10 @@
 
 namespace App\Http\Controllers\Api\V1\Users;
 
+use App\Enums\BloodType;
+use App\Enums\Country;
+use App\Enums\Gender;
+use App\Enums\MexicanState;
 use App\Http\Controllers\Controller;
 use App\Models\Profile;
 use App\Models\User;
@@ -12,6 +16,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class UserController extends Controller
 {
@@ -113,30 +118,43 @@ class UserController extends Controller
         return response()->json(['success' => true, 'data' => $user], $this->successStatus);
     }
 
+    /**
+     * Creates the signed-in user's profile, or replaces it. Blood type,
+     * gender, country and state are codes from App\Enums (listed in the
+     * README). Answers with the user as GET /user returns them, so clients
+     * can save it as is.
+     */
     public function createProfile(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
-            'first_name' => 'required',
-            'last_name' => 'required',
-            'birth_date' => 'required|date',
-            'bloodtype' => 'required|numeric',
-            'phone' => 'required',
-            'gender' => 'required|numeric',
-            'country' => 'required|numeric',
-            'state' => 'required|numeric',
+            'first_name' => 'required|string|max:255',
+            'last_name' => 'required|string|max:255',
+            'birth_date' => 'required|date|before_or_equal:today',
+            'bloodtype' => ['required', 'integer', Rule::enum(BloodType::class)],
+            'phone' => 'required|string|max:255',
+            'gender' => ['required', 'integer', Rule::enum(Gender::class)],
+            'country' => ['required', 'integer', Rule::enum(Country::class)],
+            'state' => ['required', 'integer', Rule::enum(MexicanState::class)],
         ]);
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
+        /** @var User $user */
+        $user = Auth::user();
+
         try {
             Profile::updateOrCreate(
-                ['user_id' => Auth::id()],
+                ['user_id' => $user->id],
                 $request->only(Profile::EDITABLE_FIELDS)
             );
 
-            return response()->json(['success' => true, 'message' => 'Perfil actualizado correctamente.'], $this->successStatus);
+            return response()->json([
+                'success' => true,
+                'message' => 'Perfil actualizado correctamente.',
+                'data' => $user->load('profile'),
+            ], $this->successStatus);
         } catch (QueryException $e) {
             Log::error('Error al actualizar el perfil', ['exception' => $e]);
 
