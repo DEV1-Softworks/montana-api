@@ -16,7 +16,16 @@ import type { OutboxEntry } from '@/lib/db'
 import { ApiError } from '@/lib/http'
 import { login, register } from '../auth'
 import { fetchLeagueTournaments, fetchLeagues } from '../leagues'
-import { fetchCurrentUser, lookUpUser, type PublicUser } from '../profile'
+import {
+  fetchCurrentUser,
+  lookUpUser,
+  profileBeingSaved,
+  rememberSavedProfile,
+  saveProfile,
+  type ProfileFields,
+  type PublicUser,
+} from '../profile'
+import { updateSavedData } from '../saved'
 import {
   addPlayer,
   createTeam,
@@ -518,5 +527,102 @@ describe('creating a team', () => {
 
     await expect(readCache('teams')).resolves.toMatchObject({ data: [teamRex] })
     await expect(readCache('team:12')).resolves.toBeUndefined()
+  })
+})
+
+/** Beto's profile as he fills it in: B+, Masculino, Mexico, Jalisco. */
+const betoProfile: ProfileFields = {
+  first_name: 'Beto',
+  last_name: 'Ruiz',
+  birth_date: '1995-05-20',
+  phone: '3312345678',
+  bloodtype: 3,
+  gender: 1,
+  country: 52,
+  state: 14,
+}
+
+describe('saving the profile', () => {
+  it('describes the change for the outbox, as a plain copy', () => {
+    const change = saveProfile(reactive({ ...betoProfile }))
+
+    expect(change).toEqual({
+      method: 'POST',
+      path: '/user/profile',
+      body: betoProfile,
+      label: 'Guardar tu perfil',
+    })
+    // IndexedDB can't store a reactive proxy.
+    expect(isProxy(change.body)).toBe(false)
+  })
+
+  it('finds the profile last saved on the device while it waits to be sent', () => {
+    const later = { ...betoProfile, first_name: 'Roberto' }
+
+    expect(profileBeingSaved([])).toBeNull()
+    expect(
+      profileBeingSaved([
+        queued(saveProfile(betoProfile)),
+        queued(createTeam(nuevos)),
+        queued(saveProfile(later)),
+        queued({ method: 'PUT', path: '/user/profile', body: betoProfile }),
+      ]),
+    ).toEqual(later)
+  })
+
+  it.each([
+    ['without a body', null],
+    ['with a code as text', { ...betoProfile, state: '14' }],
+    ['without a phone', { ...betoProfile, phone: undefined }],
+  ])('ignores a queued profile %s', (_case, body) => {
+    expect(profileBeingSaved([queued({ path: '/user/profile', body })])).toBeNull()
+  })
+
+  it('keeps the user as the API answers once it saves the profile', async () => {
+    const saved = await writeCache('me', { ...ana, profile: null })
+    const answer = { ...ana, profile: { ...betoProfile, first_name: 'Ana', last_name: 'López' } }
+
+    await rememberSavedProfile(queued(saveProfile(betoProfile)), {
+      success: true,
+      message: 'Perfil actualizado correctamente.',
+      data: answer,
+    })
+
+    await expect(readCache('me')).resolves.toEqual({
+      key: 'me',
+      data: answer,
+      storedAt: saved.storedAt,
+    })
+  })
+
+  it('leaves the saved user alone without a user in the answer, or for other changes', async () => {
+    const before = { ...ana, profile: null }
+    await writeCache('me', before)
+
+    await rememberSavedProfile(queued(saveProfile(betoProfile)), {
+      success: true,
+      message: 'Perfil actualizado correctamente.',
+    })
+    await rememberSavedProfile(queued(saveProfile(betoProfile)), { data: { ...ana, id: '1' } })
+    await rememberSavedProfile(queued(saveProfile(betoProfile)), {
+      data: { ...ana, profile: null },
+    })
+    await rememberSavedProfile(queued(saveProfile(betoProfile)), null)
+    await rememberSavedProfile(queued(createTeam(nuevos)), { data: ana })
+
+    await expect(readCache('me')).resolves.toMatchObject({ data: before })
+  })
+})
+
+describe('updating saved data', () => {
+  it('keeps both the saved profile and the saved teams up to date', async () => {
+    await writeCache('me', { ...ana, profile: null })
+    await writeCache('teams', [teamRex])
+
+    await updateSavedData(queued(saveProfile(betoProfile)), { data: ana })
+    await updateSavedData(queued(createTeam(nuevos)), { data: halconesCreated })
+
+    await expect(readCache('me')).resolves.toMatchObject({ data: ana })
+    await expect(readCache('teams')).resolves.toMatchObject({ data: [teamRex, halconesCreated] })
   })
 })

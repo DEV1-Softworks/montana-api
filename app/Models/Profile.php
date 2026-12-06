@@ -42,6 +42,8 @@ class Profile extends Model
     {
         return [
             'birth_date' => 'date:Y-m-d',
+            // A string column, but a code like the others (see App\Enums\BloodType).
+            'bloodtype' => 'integer',
         ];
     }
 

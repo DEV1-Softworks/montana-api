@@ -8,7 +8,17 @@ export const ana: CurrentUser = {
   id: 1,
   name: 'Ana',
   email: 'ana@example.com',
-  profile: { first_name: 'Ana', last_name: 'López', birth_date: '1990-01-01', phone: '5555555555' },
+  profile: {
+    first_name: 'Ana',
+    last_name: 'López',
+    birth_date: '1990-01-01',
+    phone: '5555555555',
+    // O+, Femenino, Mexico, Nuevo León.
+    bloodtype: 7,
+    gender: 2,
+    country: 52,
+    state: 19,
+  },
 }
 
 export const teamRex: Team = {
@@ -98,6 +108,14 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
 
     if (path === '/user') {
       return ok(ana)
+    }
+
+    if (path === '/user/profile' && init.method === 'POST') {
+      return jsonResponse(200, {
+        success: true,
+        message: 'Perfil actualizado correctamente.',
+        data: { ...ana, profile: JSON.parse(String(init.body)) },
+      })
     }
 
     if (

@@ -20,6 +20,16 @@ function button(wrapper: VueWrapper, text: string) {
   return found
 }
 
+function link(wrapper: VueWrapper, text: string) {
+  const found = wrapper.findAll('a').find((candidate) => candidate.text() === text)
+
+  if (!found) {
+    throw new Error(`No link "${text}" in: ${wrapper.text()}`)
+  }
+
+  return found
+}
+
 function card(wrapper: VueWrapper, title: string) {
   const found = wrapper
     .findAll('section.card')
@@ -40,7 +50,8 @@ describe('HomeView', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('Hola, Ana'))
     expect(wrapper.text()).toContain('ana@example.com')
     expect(wrapper.text()).toContain('Ana López')
-    expect(wrapper.text()).not.toContain('Aún no completas tu perfil.')
+    expect(wrapper.text()).not.toContain('Completa tu perfil')
+    expect(link(wrapper, 'Editar perfil').attributes('href')).toBe('/perfil')
     await vi.waitFor(() => expect(wrapper.text()).toContain('Actualizado:'))
     expect(fetchMock).toHaveBeenCalledTimes(4)
     fetchMock.mock.calls.forEach((_call, index) =>
@@ -185,9 +196,22 @@ describe('HomeView', () => {
     fakeApi({ '/user': () => ok({ ...ana, profile: null }) })
     const { wrapper } = await mountApp('/', { token: '1|abc' })
 
-    await vi.waitFor(() => expect(wrapper.text()).toContain('Aún no completas tu perfil.'))
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Completa tu perfil'))
+    expect(card(wrapper, 'Completa tu perfil').get('a').attributes('href')).toBe('/perfil')
+    expect(card(wrapper, 'Completa tu perfil').get('a').text()).toBe('Completar perfil')
+    expect(wrapper.text()).not.toContain('Editar perfil')
     expect(wrapper.get('h1').text()).toBe('Hola, Ana')
     expect(wrapper.text()).toContain('ana@example.com')
+  })
+
+  it('asks for nothing before it knows who is signed in', async () => {
+    const fetchMock = failingFetch()
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
+    await settle()
+
+    expect(wrapper.text()).not.toContain('Completa tu perfil')
+    expect(wrapper.text()).not.toContain('Editar perfil')
   })
 
   it('keeps showing the saved information without signal', async () => {

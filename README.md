@@ -101,6 +101,25 @@ Run `php artisan route:list --path=api` for the full list.
 
 `POST /api/v1/teams` creates a team captained by the signed-in user. It needs `team_name` (up to 255 characters) and `foundation_date`, and answers with the new team under `data`, as `GET /api/v1/teams/{id}` returns it, so clients learn its id.
 
+### Profile
+
+`POST /api/v1/user/profile` creates the signed-in user's profile, or replaces it. Every field is required:
+
+| Field        | Value                                                                  |
+|--------------|------------------------------------------------------------------------|
+| `first_name` | Up to 255 characters                                                   |
+| `last_name`  | Up to 255 characters                                                   |
+| `birth_date` | A date, not in the future                                              |
+| `phone`      | Text, up to 255 characters. The web app sends 10 digits, `5512345678`  |
+| `bloodtype`  | `1` A+, `2` A−, `3` B+, `4` B−, `5` AB+, `6` AB−, `7` O+, `8` O−        |
+| `gender`     | `1` male (Masculino), `2` female (Femenino)                            |
+| `country`    | `52`, Mexico by its calling code: the only country for now             |
+| `state`      | The state's INEGI code, `1` to `32`: `9` is Ciudad de México, `19` Nuevo León |
+
+Any other code gets `400`. The answer holds the user with their new profile under `data`, as `GET /api/v1/user` returns them. The codes come back as numbers, `bloodtype` included.
+
+The codes are defined in `App\Enums` (`BloodType`, `Gender`, `Country` and `MexicanState`, which lists every state). The web app keeps the same lists in `pwa/src/api/profileCodes.ts`: change both together, and never renumber a code, because saved profiles keep theirs.
+
 ### Team members
 
 | Endpoint                          | Who may call it                                                   |
@@ -203,7 +222,8 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/bienvenida`       | Visitors   | What Montana is, with links to create an account or sign in. Visitors opening `/app/` land here. |
 | `/app/login`            | Visitors   | Sign in                                                                                         |
 | `/app/registro`         | Visitors   | Create an account                                                                               |
-| `/app/`                 | Signed in  | Home: greeting (`GET /user`), the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team being created shows as "Por enviar" until the API has it |
+| `/app/`                 | Signed in  | Home: greeting (`GET /user`), the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team being created shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
+| `/app/perfil`           | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
 | `/app/equipos/nuevo`    | Signed in  | Create a team, which the user captains: its name and foundation date (`POST /teams`), with or without signal |
 | `/app/equipos/{id}`     | Signed in  | A team: foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar" |
 | `/app/ligas/{id}`       | Signed in  | A league: address, a map link, and its tournaments with their rules (`GET /leagues/{id}/tournaments`) |

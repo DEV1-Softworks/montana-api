@@ -2,6 +2,7 @@ import { readCache, updateCache, writeCache } from '@/lib/cache'
 import type { OutboxEntry } from '@/lib/db'
 import { ApiError, request } from '@/lib/http'
 import type { NewChange } from '@/lib/outbox'
+import { isRecord } from '@/lib/records'
 import { CURRENT_USER_KEY, type CurrentUser, type PublicUser } from './profile'
 
 export const CREATE_TEAM_PATH = '/teams'
@@ -166,10 +167,6 @@ export function createTeam(team: NewTeam): NewChange {
 export interface TeamBeingCreated extends NewTeam {
   /** The queued change's id: the team has none until the API creates it. */
   key: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
 }
 
 function isCreateTeam(entry: OutboxEntry): boolean {
@@ -370,7 +367,7 @@ export async function rememberCreatedTeam(entry: OutboxEntry, response: unknown)
   await writeCache<TeamMember[]>(rosterCacheKey(team.id), [])
 }
 
-/** Make the saved teams match a change the API accepted (the outbox's onSent). */
+/** Make the saved teams match a change the API accepted (see updateSavedData). */
 export async function updateSavedTeams(entry: OutboxEntry, response: unknown): Promise<void> {
   await rememberCreatedTeam(entry, response)
   await forgetDroppedPlayer(entry)
