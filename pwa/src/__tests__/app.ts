@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory } from 'vue-router'
-import { updateSavedTeams } from '@/api/teams'
+import { updateSavedData } from '@/api/saved'
 import App from '@/App.vue'
 import { configureOutbox } from '@/lib/outbox'
 import { createAppRouter } from '@/router'
@@ -18,7 +18,7 @@ export async function mountApp(path: string, { token = null }: { token?: string 
   configureOutbox({
     getToken: () => auth.token,
     onUnauthorized: () => void auth.expireSession(),
-    onSent: updateSavedTeams,
+    onSent: updateSavedData,
   })
 
   const router = createAppRouter(createMemoryHistory())

@@ -6,7 +6,7 @@ import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppTextField from '@/components/AppTextField.vue'
 import { isOnline } from '@/lib/connectivity'
-import { calendarDate, formatDate } from '@/lib/format'
+import { calendarDate, isCalendarDate } from '@/lib/format'
 import { enqueue } from '@/lib/outbox'
 
 /** The longest name the API takes. */
@@ -29,7 +29,7 @@ function validate(): boolean {
     errors.teamName = `El nombre puede tener hasta ${MAX_NAME_LENGTH} caracteres.`
   }
 
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(form.foundationDate) || !formatDate(form.foundationDate)) {
+  if (!isCalendarDate(form.foundationDate)) {
     errors.foundationDate = 'Elige la fecha de fundación.'
   } else if (form.foundationDate > today) {
     errors.foundationDate = 'La fecha de fundación no puede ser futura.'

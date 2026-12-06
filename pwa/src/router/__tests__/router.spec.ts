@@ -24,7 +24,7 @@ describe('router', () => {
     expect(route.query).toEqual({})
   })
 
-  it.each(['/?tab=equipos', '/ligas/5', '/equipos/7', '/equipos/nuevo'])(
+  it.each(['/?tab=equipos', '/ligas/5', '/equipos/7', '/equipos/nuevo', '/perfil'])(
     'asks visitors to sign in before opening %s',
     async (path) => {
       const route = await visit(path)
@@ -43,6 +43,10 @@ describe('router', () => {
 
   it('opens the form to create a team for signed-in users', async () => {
     expect((await visit('/equipos/nuevo', '1|abc')).name).toBe('team-new')
+  })
+
+  it('opens the profile form for signed-in users', async () => {
+    expect((await visit('/perfil', '1|abc')).name).toBe('profile')
   })
 
   it('opens a league for signed-in users', async () => {

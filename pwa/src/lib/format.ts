@@ -24,11 +24,27 @@ export function formatDate(value: string): string | null {
   return dateFormat.format(date)
 }
 
+/** A date field's value that is a real day, "2026-12-05": not empty, not "2026-02-30". */
+export function isCalendarDate(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && formatDate(value) !== null
+}
+
 /** The calendar day of a moment in the phone's time zone, "2026-12-05", as date fields use. */
 export function calendarDate(moment: Date = new Date()): string {
   const pad = (part: number) => String(part).padStart(2, '0')
 
   return `${moment.getFullYear()}-${pad(moment.getMonth() + 1)}-${pad(moment.getDate())}`
+}
+
+/**
+ * The ten digits of a Mexican phone number as people write it: "55 1234
+ * 5678", "(55) 1234-5678" or "+52 55 1234 5678" all give "5512345678".
+ * Null when it isn't ten digits.
+ */
+export function mexicanPhone(text: string): string | null {
+  const digits = text.replace(/[\s().-]/g, '').replace(/^\+52/, '')
+
+  return /^\d{10}$/.test(digits) ? digits : null
 }
 
 /** A moment (ms since the epoch) in the phone's time zone, e.g. "4 dic 2026, 10:32". */

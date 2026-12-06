@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { fetchLeagues } from '@/api/leagues'
-import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
+import { CURRENT_USER_KEY, fetchCurrentUser, profileBeingSaved } from '@/api/profile'
 import {
   droppedPlayers,
   fetchMyTeams,
@@ -37,6 +37,12 @@ onMounted(() => {
 
 const user = account.data
 const greeting = computed(() => (user.value ? `Hola, ${user.value.name}` : 'Hola'))
+
+// A profile saved on the device shows at once, signal or not, until the
+// API has it and the saved user changes too (see rememberSavedProfile).
+const profileToSend = computed(() => profileBeingSaved(pendingEntries.value))
+const profile = computed(() => profileToSend.value ?? user.value?.profile ?? null)
+const needsProfile = computed(() => user.value !== undefined && profile.value === null)
 
 // A team the user is leaving goes away at once, signal or not, while the
 // change waits in the outbox (see TeamView). Once the API accepts it, it
@@ -77,15 +83,16 @@ async function logout(): Promise<void> {
       <h1 class="page__title">{{ greeting }}</h1>
       <p v-if="user" class="muted">
         {{ user.email }}
-        <template v-if="user.profile">
-          · {{ user.profile.first_name }} {{ user.profile.last_name }}
-        </template>
+        <template v-if="profile"> · {{ profile.first_name }} {{ profile.last_name }} </template>
+        <template v-if="profileToSend"> · Por enviar</template>
       </p>
     </header>
 
-    <AppAlert v-if="user && user.profile === null" tone="info">
-      Aún no completas tu perfil. Pronto podrás hacerlo desde aquí.
-    </AppAlert>
+    <section v-if="needsProfile" class="card" aria-labelledby="profile-title">
+      <h2 id="profile-title" class="card__title">Completa tu perfil</h2>
+      <p class="muted">Así tus equipos verán tu nombre completo.</p>
+      <AppButton :to="{ name: 'profile' }" block>Completar perfil</AppButton>
+    </section>
 
     <DataFreshness :resources="[account, teams, playerTeams, leagues]" />
 
@@ -140,6 +147,9 @@ async function logout(): Promise<void> {
     </section>
 
     <div class="stack">
+      <AppButton v-if="profile" :to="{ name: 'profile' }" variant="secondary" block>
+        Editar perfil
+      </AppButton>
       <AppAlert v-if="confirmingLogout" tone="warning">
         Tienes {{ pendingText }} sin enviar. Si cierras sesión ahora se perderán.
       </AppAlert>

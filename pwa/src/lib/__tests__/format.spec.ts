@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { calendarDate, formatDate, formatDateTime, mapUrl, safeExternalUrl } from '../format'
+import {
+  calendarDate,
+  formatDate,
+  formatDateTime,
+  isCalendarDate,
+  mapUrl,
+  mexicanPhone,
+  safeExternalUrl,
+} from '../format'
 
 describe('formatDate', () => {
   it.each(['2023-08-19', '2023-08-19 00:00:00', '2023-08-19T23:59:59Z'])(
@@ -71,4 +79,33 @@ describe('mapUrl', () => {
   ])('gives nothing for %j, %j', (latitude, longitude) => {
     expect(mapUrl(latitude, longitude)).toBeNull()
   })
+})
+
+describe('isCalendarDate', () => {
+  it('takes a day that exists, as date fields give it', () => {
+    expect(isCalendarDate('2024-02-29')).toBe(true)
+  })
+
+  it.each(['', '2023-02-29', '2023-13-01', '2023-08-19 00:00:00', '19/08/2023'])(
+    'refuses %j',
+    (value) => {
+      expect(isCalendarDate(value)).toBe(false)
+    },
+  )
+})
+
+describe('mexicanPhone', () => {
+  it.each(['5512345678', '55 1234 5678', '(55) 1234-5678', '55.1234.5678', '+52 55 1234 5678'])(
+    'reads %j as ten digits',
+    (text) => {
+      expect(mexicanPhone(text)).toBe('5512345678')
+    },
+  )
+
+  it.each(['', '55 1234 567', '55 1234 56789', '+1 555 123 4567', '55-1234-567a', '+5255123456'])(
+    'refuses %j',
+    (text) => {
+      expect(mexicanPhone(text)).toBeNull()
+    },
+  )
 })

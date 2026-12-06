@@ -1,7 +1,7 @@
 import { createPinia } from 'pinia'
 import { createApp } from 'vue'
 import App from './App.vue'
-import { updateSavedTeams } from './api/teams'
+import { updateSavedData } from './api/saved'
 import { startConnectivityMonitor } from './lib/connectivity'
 import { configureOutbox, startOutbox } from './lib/outbox'
 import { createAppRouter } from './router'
@@ -21,7 +21,7 @@ async function bootstrap(): Promise<void> {
   configureOutbox({
     getToken: () => auth.token,
     onUnauthorized: () => void auth.expireSession(),
-    onSent: updateSavedTeams,
+    onSent: updateSavedData,
   })
   startConnectivityMonitor()
   startOutbox()

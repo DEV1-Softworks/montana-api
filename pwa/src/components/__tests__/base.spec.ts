@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import AppAlert from '../AppAlert.vue'
 import AppButton from '../AppButton.vue'
+import AppSelectField from '../AppSelectField.vue'
 import AppTextField from '../AppTextField.vue'
 
 describe('AppButton', () => {
@@ -91,6 +92,64 @@ describe('AppTextField', () => {
 
   it('describes nothing when there is no hint or error', () => {
     expect(mountField().get('input').attributes('aria-describedby')).toBeUndefined()
+  })
+})
+
+describe('AppSelectField', () => {
+  const options = [
+    { value: 1, label: 'Masculino' },
+    { value: 2, label: 'Femenino' },
+  ]
+
+  function mountSelect(props: { modelValue?: number | null; hint?: string; error?: string } = {}) {
+    return mount(AppSelectField, {
+      props: { label: 'Género', options, modelValue: null, ...props },
+    })
+  }
+
+  it('labels the list and asks for a choice until one is made', () => {
+    const wrapper = mountSelect()
+    const select = wrapper.get('select')
+    const [placeholder] = wrapper.findAll('option')
+
+    expect(wrapper.get('label').attributes('for')).toBe(select.attributes('id'))
+    expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
+      'Elige una opción',
+      'Masculino',
+      'Femenino',
+    ])
+    expect(placeholder!.element.selected).toBe(true)
+    expect(placeholder!.attributes('disabled')).toBeDefined()
+  })
+
+  it('shows the choice made and gives back its code as a number', async () => {
+    const wrapper = mountSelect({ modelValue: 2 })
+
+    expect(wrapper.get('select').element.value).toBe('2')
+
+    await wrapper.get('select').setValue('1')
+
+    expect(wrapper.emitted('update:modelValue')).toEqual([[1]])
+  })
+
+  it('points screen readers to the hint, or to the error instead', async () => {
+    const wrapper = mountSelect({ hint: 'Como aparece en tu INE.' })
+    const hint = wrapper.get('.field__hint')
+
+    expect(wrapper.get('select').attributes('aria-describedby')).toBe(hint.attributes('id'))
+    expect(wrapper.get('select').attributes('aria-invalid')).toBeUndefined()
+
+    await wrapper.setProps({ error: 'Elige tu género.' })
+    const error = wrapper.get('.field__error')
+
+    expect(error.text()).toBe('Elige tu género.')
+    expect(wrapper.find('.field__hint').exists()).toBe(false)
+    expect(wrapper.get('select').attributes('aria-invalid')).toBe('true')
+    expect(wrapper.get('select').attributes('aria-describedby')).toBe(error.attributes('id'))
+  })
+
+  it('describes nothing when there is no hint or error', () => {
+    expect(mountSelect().get('select').attributes('aria-describedby')).toBeUndefined()
   })
 })
 
