@@ -1,0 +1,150 @@
+<?php
+
+namespace Tests\Feature\Api\V1;
+
+use App\Models\Team;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+/**
+ * The app shows the API's validation messages to people as they are, so
+ * they must be in Spanish and name each field in Spanish too.
+ */
+class ValidationMessagesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_the_api_speaks_spanish(): void
+    {
+        $this->assertSame('es', app()->getLocale());
+    }
+
+    /**
+     * Every endpoint that validates its input, with the message each
+     * missing field gets.
+     *
+     * @return array<string, array{0: string, 1: string, 2: array<string, string>}>
+     */
+    public static function endpoints(): array
+    {
+        return [
+            'register' => ['POST', '/api/v1/register', [
+                'name' => 'El campo nombre es obligatorio.',
+                'email' => 'El campo correo electrónico es obligatorio.',
+                'password' => 'El campo contraseña es obligatorio.',
+                'c_password' => 'El campo confirmación de contraseña es obligatorio.',
+                'device_id' => 'El campo dispositivo es obligatorio.',
+            ]],
+            'login' => ['POST', '/api/v1/login', [
+                'email' => 'El campo correo electrónico es obligatorio.',
+                'password' => 'El campo contraseña es obligatorio.',
+                'device_id' => 'El campo dispositivo es obligatorio.',
+            ]],
+            'user lookup' => ['POST', '/api/v1/users/lookup', [
+                'email' => 'El campo correo electrónico es obligatorio.',
+            ]],
+            'profile' => ['POST', '/api/v1/user/profile', [
+                'first_name' => 'El campo nombre es obligatorio.',
+                'last_name' => 'El campo apellidos es obligatorio.',
+                'birth_date' => 'El campo fecha de nacimiento es obligatorio.',
+                'bloodtype' => 'El campo tipo de sangre es obligatorio.',
+                'phone' => 'El campo teléfono es obligatorio.',
+                'gender' => 'El campo género es obligatorio.',
+                'country' => 'El campo país es obligatorio.',
+                'state' => 'El campo estado es obligatorio.',
+            ]],
+            'create team' => ['POST', '/api/v1/teams', [
+                'team_name' => 'El campo nombre del equipo es obligatorio.',
+                'foundation_date' => 'El campo fecha de fundación es obligatorio.',
+            ]],
+            'add player' => ['POST', '/api/v1/teams/members/add', [
+                'team_id' => 'El campo equipo es obligatorio.',
+                'user_id' => 'El campo usuario es obligatorio.',
+            ]],
+            'drop player' => ['POST', '/api/v1/teams/members/drop', [
+                'team_id' => 'El campo equipo es obligatorio.',
+                'user_id' => 'El campo usuario es obligatorio.',
+            ]],
+            'create league' => ['POST', '/api/v1/leagues', [
+                'responsible_user_id' => 'El campo responsable es obligatorio.',
+                'league_name' => 'El campo nombre de la liga es obligatorio.',
+                'address' => 'El campo dirección es obligatorio.',
+                'latitude' => 'El campo latitud es obligatorio.',
+                'longitude' => 'El campo longitud es obligatorio.',
+            ]],
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $expected
+     */
+    #[DataProvider('endpoints')]
+    public function test_missing_fields_are_named_in_spanish(string $method, string $uri, array $expected): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $errors = $this->json($method, $uri, [])->assertStatus(400)->json('error');
+
+        $this->assertSame($expected, array_map(fn (array $messages) => $messages[0], $errors));
+    }
+
+    public function test_updating_a_team_names_its_fields_in_spanish(): void
+    {
+        $captain = Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->create(['captain_user_id' => $captain->id]);
+
+        $this->putJson("/api/v1/teams/{$team->id}", ['foundation_date' => 'ayer'])
+            ->assertStatus(400)
+            ->assertJsonPath('error.team_name.0', 'El campo nombre del equipo es obligatorio.')
+            ->assertJsonPath('error.foundation_date.0', 'El campo fecha de fundación debe ser una fecha válida.');
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: array<string, mixed>, 2: string, 3: string}>
+     */
+    public static function invalidValues(): array
+    {
+        return [
+            'email that is not one' => ['/api/v1/register', ['email' => 'ana@'], 'email', 'Escribe un correo electrónico válido.'],
+            'passwords that differ' => ['/api/v1/register', ['password' => 'uno', 'c_password' => 'dos'], 'c_password', 'Las contraseñas no coinciden.'],
+            'name too long' => ['/api/v1/register', ['name' => str_repeat('a', 256)], 'name', 'El campo nombre no debe tener más de 255 caracteres.'],
+            'born in the future' => ['/api/v1/user/profile', ['birth_date' => '2999-01-01'], 'birth_date', 'La fecha de nacimiento no puede ser futura.'],
+            'unknown blood type' => ['/api/v1/user/profile', ['bloodtype' => 9], 'bloodtype', 'El valor del campo tipo de sangre no es válido.'],
+            'state as text' => ['/api/v1/user/profile', ['state' => 'Jalisco'], 'state', 'El campo estado debe ser un número entero.'],
+            'phone as a number' => ['/api/v1/user/profile', ['phone' => 5512345678], 'phone', 'El campo teléfono debe ser texto.'],
+            'team that does not exist' => ['/api/v1/teams/members/add', ['team_id' => 999], 'team_id', 'No se encontró el valor del campo equipo.'],
+            'latitude off the map' => ['/api/v1/leagues', ['latitude' => 100], 'latitude', 'El campo latitud debe estar entre -90 y 90.'],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    #[DataProvider('invalidValues')]
+    public function test_invalid_values_are_explained_in_spanish(string $uri, array $payload, string $field, string $message): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson($uri, $payload)
+            ->assertStatus(400)
+            ->assertJsonPath("error.{$field}.0", $message);
+    }
+
+    public function test_an_email_already_registered_is_explained_in_spanish(): void
+    {
+        User::factory()->create(['email' => 'ana@example.com']);
+
+        $this->postJson('/api/v1/register', [
+            'name' => 'Ana',
+            'email' => 'ana@example.com',
+            'password' => 'secret-password',
+            'c_password' => 'secret-password',
+            'device_id' => 'pixel-9',
+        ])
+            ->assertStatus(400)
+            ->assertJsonPath('error.email.0', 'Ya hay una cuenta con este correo electrónico.');
+    }
+}

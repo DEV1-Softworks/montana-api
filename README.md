@@ -44,6 +44,22 @@ Authorization: Bearer <access_token>
 
 `POST /api/v1/logout` revokes the token used for the request. Unauthenticated requests get a `401` JSON response.
 
+### Validation errors
+
+Invalid input gets `400`, with one or more messages per field under `error`. The messages are in Spanish and name each field in Spanish, so clients can show them as they are:
+
+```json
+{
+  "success": false,
+  "error": {
+    "birth_date": ["La fecha de nacimiento no puede ser futura."],
+    "bloodtype": ["El campo tipo de sangre es obligatorio."]
+  }
+}
+```
+
+They come from `resources/lang/es/validation.php` (`APP_LOCALE=es`, the default). When a new endpoint validates a new field, add the field's Spanish name under `attributes`, or its messages will name it as sent, `birth_date`. The file has a message for every rule Laravel has, and a test fails if a Laravel update adds a rule without one.
+
 ### Retrying writes safely (`Idempotency-Key`)
 
 On a weak mobile signal a client can lose the response to a request the API did process, then send it again. To make that retry harmless, authenticated `POST`, `PUT` and `DELETE` requests accept an `Idempotency-Key` header: a unique value per change, such as a UUID, that stays the same on every retry of that change.
