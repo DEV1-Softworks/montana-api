@@ -84,6 +84,11 @@ class TeamMemberController extends Controller
 
     /**
      * The captain drops any player; a player may also leave the team.
+     *
+     * Dropping someone who isn't on the team succeeds without changing
+     * anything: what the caller asked for already holds. So a player
+     * dropped from two phones, or who left while the captain's drop waited
+     * for signal, never shows an error.
      */
     public function dropUserFromTeam(Request $request): JsonResponse
     {
@@ -113,7 +118,7 @@ class TeamMemberController extends Controller
         $teamMember = $team->members()->where('user_id', $playerId)->first();
 
         if (null === $teamMember) {
-            return response()->json(['success' => false, 'message' => 'El usuario no pertenece al equipo.'], $this->notFoundStatus);
+            return response()->json(['success' => true, 'message' => 'El usuario no estaba en el equipo.'], $this->successStatus);
         }
 
         $teamMember->delete();
