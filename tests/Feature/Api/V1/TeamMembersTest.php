@@ -346,6 +346,71 @@ class TeamMembersTest extends TestCase
             ->assertExactJson(['success' => false, 'message' => 'No se encontró el equipo.']);
     }
 
+    public function test_players_can_leave_a_deleted_team(): void
+    {
+        $player = $this->playerOn($this->team);
+        $member = $this->membership($player);
+        $this->team->delete();
+        Sanctum::actingAs($player);
+
+        // Their "leave" waited for signal while the captain deleted the team.
+        $this->postJson('/api/v1/teams/members/drop', ['team_id' => $this->team->id, 'user_id' => $player->id])
+            ->assertOk()
+            ->assertExactJson(['success' => true, 'message' => 'Usuario eliminado del equipo correctamente.']);
+        // From another phone.
+        $this->postJson('/api/v1/teams/members/drop', ['team_id' => $this->team->id, 'user_id' => $player->id])
+            ->assertOk()
+            ->assertExactJson(['success' => true, 'message' => 'El usuario no estaba en el equipo.']);
+
+        $this->assertSoftDeleted($member);
+        $this->assertSoftDeleted($this->team);
+    }
+
+    public function test_players_who_left_a_deleted_team_stay_off_it_if_it_comes_back(): void
+    {
+        $leaving = $this->playerOn($this->team);
+        $staying = $this->playerOn($this->team);
+        $this->team->delete();
+
+        Sanctum::actingAs($leaving);
+        $this->postJson('/api/v1/teams/members/drop', ['team_id' => $this->team->id, 'user_id' => $leaving->id])
+            ->assertOk();
+        $this->team->restore();
+
+        $this->assertFalse($this->team->hasMember($leaving));
+        $this->assertTrue($this->team->hasMember($staying));
+    }
+
+    public function test_the_captain_can_still_drop_players_from_a_deleted_team(): void
+    {
+        $player = $this->playerOn($this->team);
+        $member = $this->membership($player);
+        $this->team->delete();
+        Sanctum::actingAs($this->captain);
+
+        $this->postJson('/api/v1/teams/members/drop', ['team_id' => $this->team->id, 'user_id' => $player->id])
+            ->assertOk()
+            ->assertJson(['success' => true]);
+
+        $this->assertSoftDeleted($member);
+    }
+
+    public function test_only_the_captain_drops_others_from_a_deleted_team(): void
+    {
+        $player = $this->playerOn($this->team);
+        $teammate = $this->playerOn($this->team);
+        $this->team->delete();
+
+        foreach ([$teammate, User::factory()->create()] as $user) {
+            Sanctum::actingAs($user);
+
+            $this->postJson('/api/v1/teams/members/drop', ['team_id' => $this->team->id, 'user_id' => $player->id])
+                ->assertForbidden();
+        }
+
+        $this->assertNotNull($this->membership($player));
+    }
+
     public function test_drop_validates_input(): void
     {
         Sanctum::actingAs($this->captain);

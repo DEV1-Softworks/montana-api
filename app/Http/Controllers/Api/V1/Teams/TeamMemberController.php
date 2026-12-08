@@ -89,6 +89,11 @@ class TeamMemberController extends Controller
      * anything: what the caller asked for already holds. So a player
      * dropped from two phones, or who left while the captain's drop waited
      * for signal, never shows an error.
+     *
+     * Deleted teams count too: a player can still leave one, and its
+     * captain can still drop its players. A team deleted while a player's
+     * "leave" waited for signal then never shows an error either, and if
+     * the team is ever restored, the people who left stay off it.
      */
     public function dropUserFromTeam(Request $request): JsonResponse
     {
@@ -101,7 +106,7 @@ class TeamMemberController extends Controller
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        $team = Team::find($request->integer('team_id'));
+        $team = Team::withTrashed()->find($request->integer('team_id'));
 
         if (null === $team) {
             return response()->json(['success' => false, 'message' => self::TEAM_NOT_FOUND_MESSAGE], $this->notFoundStatus);
