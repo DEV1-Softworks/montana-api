@@ -144,7 +144,7 @@ The codes are defined in `App\Enums` (`BloodType`, `Gender`, `Country` and `Mexi
 | `POST /api/v1/teams/members/add`  | The team's captain                                                |
 | `POST /api/v1/teams/members/drop` | The team's captain, or a player removing themselves (leaving the team) |
 
-Anyone else gets `403`. An unknown or deleted team gets `404`.
+Anyone else gets `403`. An unknown team gets `404`, and so does a deleted one, except when dropping: a player can still leave a deleted team, and its captain can still drop its players. So a team deleted while a player's "leave" waited for signal never causes an error, and if the team is ever restored, the people who left stay off it.
 
 Dropping someone who isn't on the team, because they were already dropped, left, or never played on it, answers `200` with `"message": "El usuario no estaba en el equipo."` and changes nothing. So a player dropped from two phones, or who left while the captain's drop waited for signal, never causes an error. Only the captain may drop someone else, even then.
 
