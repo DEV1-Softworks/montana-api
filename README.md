@@ -146,6 +146,8 @@ The codes are defined in `App\Enums` (`BloodType`, `Gender`, `Country` and `Mexi
 
 Anyone else gets `403`. An unknown or deleted team gets `404`.
 
+Dropping someone who isn't on the team, because they were already dropped, left, or never played on it, answers `200` with `"message": "El usuario no estaba en el equipo."` and changes nothing. So a player dropped from two phones, or who left while the captain's drop waited for signal, never causes an error. Only the captain may drop someone else, even then.
+
 The list returns each player's membership with a `user` holding only their names, never their email, phone or other profile details:
 
 ```json
