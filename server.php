@@ -2,7 +2,7 @@
 
 /*
 | Router for `php artisan serve` (PHP's built-in web server), used instead of
-| Laravel's default one so the built PWA behaves as it will in production:
+| Laravel's default one so the built web app behaves as it will in production:
 |
 | - Only real files are served directly. Directories such as public/app go
 |   to Laravel, which adds the trailing slash the service worker needs.

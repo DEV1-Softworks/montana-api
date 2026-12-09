@@ -1,6 +1,6 @@
 # Montana API
 
-REST API for Montana, built with Laravel 13 and authenticated with Laravel Sanctum personal access tokens. The repository also holds Montana's web app, a PWA in [`pwa/`](#web-app-pwa) served at `/app/`.
+REST API for Montana, built with Laravel 13 and authenticated with Laravel Sanctum personal access tokens. The repository also holds Montana's [web app](#web-app), in `pwa/` and served at `/app/`.
 
 ## Requirements
 
@@ -202,9 +202,11 @@ composer test:coverage   # run it with coverage; fails below 80% (needs pcov or 
 - `tests/Unit`: unit tests (models and other isolated classes)
 - `tests/Feature`: HTTP tests of the API
 
-## Web app (PWA)
+## Web app
 
-`pwa/` is Montana's web app: Vue 3, Vue Router, Pinia and Vite, installable as a PWA. It is built for phones first and for the weak mobile signal found at most league venues, so it keeps working when the connection is slow or gone.
+`pwa/` is Montana's web app: Vue 3, Vue Router, Pinia and Vite. It is built for phones first and for the weak mobile signal found at most league venues, so it keeps working when the connection is slow or gone.
+
+It runs in the browser and is not meant to be installed: Montana will have its own iOS and Android apps. It has no web app manifest, so browsers don't offer to install it; don't add one, or an install prompt. Its service worker only keeps it working without signal. The `pwa/` folder and the **PWA** CI check keep their original names.
 
 ### Development
 
@@ -265,9 +267,9 @@ Signing in and creating an account need a connection.
 The build must run on deploy (`cd pwa && npm ci && npm run build`), since `public/app` is not committed. For the web server:
 
 - Serve over HTTPS: browsers only run service workers on secure origins (and `localhost`).
-- Send `Cache-Control: no-cache` for `/app/`, `/app/index.html`, `/app/sw.js` and `/app/manifest.webmanifest`, so new versions are picked up. Laravel sends it for deep links such as `/app/registro`, but the web server answers `/app/` and the other files itself.
+- Send `Cache-Control: no-cache` for `/app/`, `/app/index.html` and `/app/sw.js`, so new versions are picked up. Laravel sends it for deep links such as `/app/registro`, but the web server answers `/app/` and the other files itself.
 - Files in `/app/assets/` have hashed names and can be cached for a year (`Cache-Control: public, max-age=31536000, immutable`).
-- Enable gzip or Brotli for `.js`, `.css`, `.html`, `.svg` and `.webmanifest`.
+- Enable gzip or Brotli for `.js`, `.css`, `.html` and `.svg`.
 
 ## Continuous integration
 
