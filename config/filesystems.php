@@ -33,7 +33,9 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            // No /storage/{path} routes for reading or uploading these files
+            // with signed links: nothing uses them, so they stay closed.
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],

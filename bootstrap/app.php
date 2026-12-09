@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\HandleIdempotencyKey;
+use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -15,6 +16,10 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // First, so its headers reach every response, those of the other
+        // middleware included (e.g. maintenance mode).
+        $middleware->prepend(SecurityHeaders::class);
+
         $middleware->throttleApi();
 
         $middleware->alias([

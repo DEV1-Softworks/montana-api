@@ -3,6 +3,7 @@ import { fileURLToPath, URL } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, loadEnv } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import { contentSecurityPolicy } from './build/contentSecurityPolicy'
 
 // The web app is served by Laravel under /app/ (see routes/web.php), next
 // to the API, so requests stay on the same origin and need no CORS.
@@ -16,6 +17,8 @@ export default defineConfig(({ mode }) => {
     base: BASE,
     plugins: [
       vue(),
+      // The same defaults as src/lib/http.ts and src/lib/connectivity.ts.
+      contentSecurityPolicy([env.VITE_API_BASE_URL ?? '/api/v1', env.VITE_HEALTH_URL ?? '/up']),
       // Only for the service worker, which keeps the app working without
       // signal. There is no web app manifest, so browsers don't offer to
       // install the app: Montana will have its own iOS and Android apps.
@@ -54,7 +57,7 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: 'happy-dom',
       setupFiles: ['./src/__tests__/setup.ts'],
-      include: ['src/**/*.spec.ts'],
+      include: ['src/**/*.spec.ts', 'build/**/*.spec.ts'],
       alias: {
         'virtual:pwa-register/vue': fileURLToPath(
           new URL('./src/__tests__/stubs/pwa-register.ts', import.meta.url),
