@@ -16,11 +16,14 @@ class TeamsController extends Controller
     private const NOT_CAPTAIN_MESSAGE = 'Acceso denegado. No eres el capitán del equipo o un administrador.';
 
     /**
-     * What a team needs, on create and update. The name fits its column.
+     * What a team needs, on create and update. Text fits its column, and
+     * the logo is an https link, so it can't be a `javascript:` one.
      */
     private const TEAM_RULES = [
         'team_name' => 'required|string|max:255',
         'foundation_date' => 'required|date',
+        'team_logo' => 'nullable|string|max:255|url:https',
+        'brochure' => 'nullable|string|max:255',
     ];
 
     /**

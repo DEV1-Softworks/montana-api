@@ -163,6 +163,24 @@ class ProfileTest extends TestCase
             'last name too long' => [['last_name' => str_repeat('a', 256)], 'last_name'],
             'phone too long' => [['phone' => str_repeat('5', 256)], 'phone'],
             'phone as a number' => [['phone' => 5512345678], 'phone'],
+            'about me too long' => [['about_me' => str_repeat('a', 256)], 'about_me'],
+            'about me as a list' => [['about_me' => ['hola']], 'about_me'],
+            'picture over http' => [['url_profile_picture' => 'http://example.com/ana.jpg'], 'url_profile_picture'],
+            'picture as a script' => [['url_profile_picture' => 'javascript:alert(1)'], 'url_profile_picture'],
+            'picture link too long' => [['url_profile_picture' => 'https://example.com/'.str_repeat('a', 236)], 'url_profile_picture'],
+            'WhatsApp with 9 digits' => [['whatsapp_number' => '551234567'], 'whatsapp_number'],
+            'WhatsApp with 11 digits' => [['whatsapp_number' => '55123456789'], 'whatsapp_number'],
+            'WhatsApp with dashes' => [['whatsapp_number' => '55-1234-5678'], 'whatsapp_number'],
+            'WhatsApp as a number' => [['whatsapp_number' => 5512345678], 'whatsapp_number'],
+            'Instagram without https' => [['instagram_url' => 'instagram.com/ana'], 'instagram_url'],
+            'Instagram over http' => [['instagram_url' => 'http://www.instagram.com/ana'], 'instagram_url'],
+            'Instagram on another site' => [['instagram_url' => 'https://example.com/ana'], 'instagram_url'],
+            'Instagram look-alike' => [['instagram_url' => 'https://notinstagram.com/ana'], 'instagram_url'],
+            'Instagram inside another site' => [['instagram_url' => 'https://instagram.com.example.com/ana'], 'instagram_url'],
+            'Instagram as a script' => [['instagram_url' => 'javascript://instagram.com/%0aalert(1)'], 'instagram_url'],
+            'TikTok on another site' => [['tiktok_url' => 'https://example.com/@ana'], 'tiktok_url'],
+            'TikTok without https' => [['tiktok_url' => 'tiktok.com/@ana'], 'tiktok_url'],
+            'TikTok as a list' => [['tiktok_url' => ['https://www.tiktok.com/@ana']], 'tiktok_url'],
         ];
     }
 
@@ -186,6 +204,51 @@ class ProfileTest extends TestCase
             'first_name' => str_repeat('a', 255),
             'last_name' => str_repeat('b', 255),
         ]))->assertOk();
+    }
+
+    public function test_optional_fields_are_saved_and_null_clears_them(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+        $optional = [
+            'about_me' => str_repeat('a', 255),
+            'url_profile_picture' => 'https://example.com/fotos/ana.jpg',
+            'whatsapp_number' => '5512345678',
+            'instagram_url' => 'https://www.instagram.com/ana',
+            'tiktok_url' => 'https://www.tiktok.com/@ana',
+        ];
+
+        $this->postJson('/api/v1/user/profile', $this->profilePayload($optional))
+            ->assertOk()
+            ->assertJsonPath('data.profile.whatsapp_number', '5512345678');
+        $this->assertDatabaseHas('profile', ['user_id' => $user->id, ...$optional]);
+
+        $cleared = array_map(fn () => null, $optional);
+
+        $this->postJson('/api/v1/user/profile', $this->profilePayload($cleared))->assertOk();
+        $this->assertDatabaseHas('profile', ['user_id' => $user->id, ...$cleared]);
+    }
+
+    public function test_saving_without_the_optional_fields_keeps_them(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+        Profile::factory()->for($user)->create(['whatsapp_number' => '5512345678']);
+
+        $this->postJson('/api/v1/user/profile', $this->profilePayload())->assertOk();
+
+        $this->assertDatabaseHas('profile', ['user_id' => $user->id, 'whatsapp_number' => '5512345678']);
+    }
+
+    public function test_instagram_and_tiktok_links_may_use_their_subdomains(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        foreach ([
+            ['instagram_url' => 'https://instagram.com/ana', 'tiktok_url' => 'https://tiktok.com/@ana'],
+            ['instagram_url' => 'https://WWW.Instagram.com/ana/', 'tiktok_url' => 'https://vm.tiktok.com/ZMabc123/'],
+            ['instagram_url' => 'https://www.instagram.com/ana?igsh=abc', 'tiktok_url' => 'https://m.tiktok.com/@ana'],
+        ] as $links) {
+            $this->postJson('/api/v1/user/profile', $this->profilePayload($links))->assertOk();
+        }
     }
 
     public function test_profile_validation_fails_with_empty_payload(): void
