@@ -53,6 +53,23 @@ Authorization: Bearer <access_token>
 - The minimum (`User::MIN_PASSWORD_LENGTH`) counts characters, so an emoji is one. Only registration checks it: accounts created with a shorter password before it existed still sign in. The web app checks it too, before sending.
 - The sign-in limit (`AppServiceProvider::LOGIN_ATTEMPTS_PER_MINUTE`) counts every attempt, right password or not, and ignores upper and lower case in the email. Someone guessing one account's password from one address gets 5 tries a minute; that email from other addresses, and other emails from that address, are not held back. On top of it, every API route allows 60 requests a minute per user or IP address.
 
+### Security headers
+
+Every response Laravel sends carries these (`App\Http\Middleware\SecurityHeaders`), errors and the maintenance page included. A response that already has one of them keeps its own.
+
+| Header                      | Value                                                  | So that                                                        |
+|-----------------------------|--------------------------------------------------------|----------------------------------------------------------------|
+| `X-Content-Type-Options`    | `nosniff`                                              | Browsers go by the `Content-Type`: JSON never runs as a page   |
+| `Referrer-Policy`           | `no-referrer`                                          | Links out, such as to Google Maps, don't reveal the page they came from |
+| `X-Frame-Options`           | `DENY`                                                 | No other site can show Montana in a frame (older browsers)     |
+| `Content-Security-Policy`   | `default-src 'none'; frame-ancestors 'none'`; on HTML pages only `frame-ancestors 'none'` | JSON loads nothing, and nothing can be framed |
+| `Permissions-Policy`        | `camera=(), microphone=(), geolocation=(), payment=()` | Features Montana doesn't use stay off                          |
+| `Strict-Transport-Security` | `max-age=31536000`, only over HTTPS                    | Browsers keep using HTTPS for a year                           |
+
+HTML pages get only `frame-ancestors` because Laravel's error pages have inline styles, and the web app brings its own policy: a `<meta>` tag added to its `index.html` when it is built (`pwa/build/contentSecurityPolicy.ts`). Being in the page, it applies however the page arrives: from Laravel, from the web server, or from the service worker without signal. It lets the page load only the app's own files and connect only to the API, so injected HTML can't run a script or send data to another site. The inline style that shows "Cargando Montana…" is allowed by its hash, worked out from the built page, and the build fails if an inline script appears. If `VITE_API_BASE_URL` points to another domain, the build adds that domain to the policy.
+
+The `local` disk doesn't serve files (`'serve' => false` in `config/filesystems.php`), so there are no `/storage/{path}` routes for reading or uploading with signed links.
+
 ### Validation errors
 
 Invalid input gets `400`, with one or more messages per field under `error`. The messages are in Spanish and name each field in Spanish, so clients can show them as they are:
@@ -302,6 +319,8 @@ The build must run on deploy (`cd pwa && npm ci && npm run build`), since `publi
 - Send `Cache-Control: no-cache` for `/app/`, `/app/index.html` and `/app/sw.js`, so new versions are picked up. Laravel sends it for deep links such as `/app/registro`, but the web server answers `/app/` and the other files itself.
 - Files in `/app/assets/` have hashed names and can be cached for a year (`Cache-Control: public, max-age=31536000, immutable`).
 - Enable gzip or Brotli for `.js`, `.css`, `.html` and `.svg`.
+- Send `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` with the files the web server answers itself, such as `/app/`. Laravel adds them only to what it answers (see [Security headers](#security-headers)). The web app's own policy is inside `index.html`, so it needs nothing here.
+- If a proxy or load balancer handles HTTPS in front of Laravel, list it as a trusted proxy (`$middleware->trustProxies(...)` in `bootstrap/app.php`). Otherwise Laravel sees plain HTTP and leaves out `Strict-Transport-Security`.
 
 ## Continuous integration
 
