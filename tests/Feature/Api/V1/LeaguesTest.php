@@ -15,12 +15,23 @@ class LeaguesTest extends TestCase
     private function leaguePayload(array $overrides = []): array
     {
         return array_merge([
-            'responsible_user_id' => User::factory()->create()->id,
             'league_name' => 'Liga Montana',
             'address' => 'Av. Reforma 222, CDMX',
             'latitude' => 19.4326,
             'longitude' => -99.1332,
         ], $overrides);
+    }
+
+    /**
+     * A league and the user responsible for it.
+     *
+     * @return array{0: League, 1: User}
+     */
+    private function managedLeague(): array
+    {
+        $responsible = User::factory()->create();
+
+        return [League::factory()->for($responsible, 'responsible')->create(), $responsible];
     }
 
     public function test_list_leagues(): void
@@ -34,9 +45,11 @@ class LeaguesTest extends TestCase
             ->assertJsonCount(3, 'data');
     }
 
+    // Creating
+
     public function test_create_league(): void
     {
-        Sanctum::actingAs(User::factory()->create());
+        $user = Sanctum::actingAs(User::factory()->create());
 
         $this->postJson('/api/v1/leagues', $this->leaguePayload())
             ->assertOk()
@@ -45,7 +58,19 @@ class LeaguesTest extends TestCase
         $this->assertDatabaseHas('leagues', [
             'league_name' => 'Liga Montana',
             'address' => 'Av. Reforma 222, CDMX',
+            'responsible_user_id' => $user->id,
         ]);
+    }
+
+    public function test_a_league_cannot_be_created_in_someone_elses_name(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+        $someoneElse = User::factory()->create();
+
+        $this->postJson('/api/v1/leagues', $this->leaguePayload(['responsible_user_id' => $someoneElse->id]))
+            ->assertOk();
+
+        $this->assertSame($user->id, League::sole()->responsible_user_id);
     }
 
     public function test_create_league_validates_input(): void
@@ -54,16 +79,16 @@ class LeaguesTest extends TestCase
 
         $this->postJson('/api/v1/leagues', ['latitude' => 120])
             ->assertStatus(400)
-            ->assertJsonValidationErrors(
-                ['responsible_user_id', 'league_name', 'address', 'latitude', 'longitude'],
-                'error'
-            );
+            ->assertJsonValidationErrors(['league_name', 'address', 'latitude', 'longitude'], 'error')
+            ->assertJsonMissingValidationErrors(['responsible_user_id'], 'error');
     }
 
-    public function test_update_league(): void
+    // Updating
+
+    public function test_the_responsible_user_updates_the_league(): void
     {
-        Sanctum::actingAs(User::factory()->create());
-        $league = League::factory()->create();
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
 
         $this->putJson("/api/v1/leagues/{$league->id}", $this->leaguePayload(['league_name' => 'Liga Renombrada']))
             ->assertOk()
@@ -72,10 +97,42 @@ class LeaguesTest extends TestCase
         $this->assertSame('Liga Renombrada', $league->fresh()->league_name);
     }
 
+    public function test_nobody_else_updates_the_league(): void
+    {
+        [$league] = $this->managedLeague();
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->putJson("/api/v1/leagues/{$league->id}", $this->leaguePayload(['league_name' => 'Liga Robada']))
+            ->assertForbidden()
+            ->assertExactJson(['success' => false, 'message' => 'Solo el responsable de la liga puede modificarla.']);
+
+        $this->assertSame($league->league_name, $league->fresh()->league_name);
+    }
+
+    public function test_others_are_turned_away_before_their_input_is_checked(): void
+    {
+        [$league] = $this->managedLeague();
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->putJson("/api/v1/leagues/{$league->id}", [])->assertForbidden();
+    }
+
+    public function test_updating_never_changes_who_is_responsible(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+
+        $this->putJson("/api/v1/leagues/{$league->id}", $this->leaguePayload([
+            'responsible_user_id' => User::factory()->create()->id,
+        ]))->assertOk();
+
+        $this->assertSame($responsible->id, $league->fresh()->responsible_user_id);
+    }
+
     public function test_update_league_validates_input(): void
     {
-        Sanctum::actingAs(User::factory()->create());
-        $league = League::factory()->create();
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
 
         $this->putJson("/api/v1/leagues/{$league->id}", [])
             ->assertStatus(400)
@@ -91,16 +148,30 @@ class LeaguesTest extends TestCase
             ->assertJson(['success' => false]);
     }
 
-    public function test_delete_league(): void
+    // Deleting
+
+    public function test_the_responsible_user_deletes_the_league(): void
     {
-        Sanctum::actingAs(User::factory()->create());
-        $league = League::factory()->create();
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
 
         $this->deleteJson("/api/v1/leagues/{$league->id}")
             ->assertOk()
             ->assertJson(['success' => true]);
 
         $this->assertSoftDeleted($league);
+    }
+
+    public function test_nobody_else_deletes_the_league(): void
+    {
+        [$league] = $this->managedLeague();
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->deleteJson("/api/v1/leagues/{$league->id}")
+            ->assertForbidden()
+            ->assertExactJson(['success' => false, 'message' => 'Solo el responsable de la liga puede eliminarla.']);
+
+        $this->assertNotSoftDeleted($league);
     }
 
     public function test_delete_unknown_league_returns_404(): void
