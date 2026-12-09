@@ -9,9 +9,9 @@ use Illuminate\Support\Facades\Route;
 | Web Routes
 |--------------------------------------------------------------------------
 |
-| The web front end is the PWA in pwa/, built into public/app. Its assets
-| are served as static files; every other address under /app gets the
-| app's index.html so the PWA's own router can handle it.
+| The web front end is the web app in pwa/, built into public/app. Its
+| assets are served as static files; every other address under /app gets
+| the app's index.html so the app's own router can handle it.
 |
 */
 

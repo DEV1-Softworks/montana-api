@@ -4,10 +4,9 @@ import vue from '@vitejs/plugin-vue'
 import { defineConfig, loadEnv } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
-// The PWA is served by Laravel under /app/ (see routes/web.php), next to
-// the API, so requests stay on the same origin and need no CORS.
+// The web app is served by Laravel under /app/ (see routes/web.php), next
+// to the API, so requests stay on the same origin and need no CORS.
 const BASE = '/app/'
-const THEME_COLOR = '#0b6e4f'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -17,37 +16,19 @@ export default defineConfig(({ mode }) => {
     base: BASE,
     plugins: [
       vue(),
+      // Only for the service worker, which keeps the app working without
+      // signal. There is no web app manifest, so browsers don't offer to
+      // install the app: Montana will have its own iOS and Android apps.
       VitePWA({
         // Never reload the page by surprise while someone is filling a form
         // at the field: the app asks before switching to a new version.
         registerType: 'prompt',
         injectRegister: false,
-        manifest: {
-          name: 'Montana',
-          short_name: 'Montana',
-          description: 'Ligas de flag football: equipos, ligas y torneos.',
-          lang: 'es-MX',
-          start_url: BASE,
-          scope: BASE,
-          display: 'standalone',
-          orientation: 'portrait',
-          theme_color: THEME_COLOR,
-          background_color: '#ffffff',
-          icons: [
-            { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
-            { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
-            {
-              src: 'icon-maskable-512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
+        manifest: false,
         workbox: {
           // Precache the whole app shell so it opens instantly, with or
           // without signal. API data is cached by the app itself (IndexedDB).
-          globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+          globPatterns: ['**/*.{js,css,html,svg,png}'],
           navigateFallback: 'index.html',
           navigateFallbackAllowlist: [/^\/app\//],
           cleanupOutdatedCaches: true,

@@ -6,6 +6,6 @@ php:
     not-name:
       - index.php
       - server.php
-# The PWA in pwa/ is linted and formatted by its own ESLint and Prettier setup.
+# The web app in pwa/ is linted and formatted by its own ESLint and Prettier setup.
 js: false
 css: false
