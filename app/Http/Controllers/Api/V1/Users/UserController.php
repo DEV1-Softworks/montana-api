@@ -135,6 +135,13 @@ class UserController extends Controller
             'gender' => ['required', 'integer', Rule::enum(Gender::class)],
             'country' => ['required', 'integer', Rule::enum(Country::class)],
             'state' => ['required', 'integer', Rule::enum(MexicanState::class)],
+            // Optional, and null clears them. Text fits its column.
+            'about_me' => 'nullable|string|max:255',
+            'url_profile_picture' => 'nullable|string|max:255|url:https',
+            // Mexican, as the profile is: 10 digits, as the app saves the phone.
+            'whatsapp_number' => 'nullable|string|digits:10',
+            'instagram_url' => ['bail', 'nullable', 'string', 'max:255', 'url:https', 'regex:'.self::linkTo('instagram.com')],
+            'tiktok_url' => ['bail', 'nullable', 'string', 'max:255', 'url:https', 'regex:'.self::linkTo('tiktok.com')],
         ]);
 
         if ($validator->fails()) {
@@ -160,6 +167,16 @@ class UserController extends Controller
 
             return response()->json(['success' => false, 'message' => 'Error al actualizar el perfil.'], $this->internalServerErrorStatus);
         }
+    }
+
+    /**
+     * A pattern for https links to $site or its subdomains (www., vm.), so a
+     * link shown as someone's Instagram can't lead to another site, such as
+     * instagram.com.example.com.
+     */
+    private static function linkTo(string $site): string
+    {
+        return '#^https://([a-z0-9-]+\.)*'.preg_quote($site, '#').'(/|$)#i';
     }
 
     public function logout(Request $request): JsonResponse

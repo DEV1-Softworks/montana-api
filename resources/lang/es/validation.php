@@ -195,6 +195,23 @@ return [
         'birth_date' => [
             'before_or_equal' => 'La fecha de nacimiento no puede ser futura.',
         ],
+        'url_profile_picture' => [
+            'url' => 'La foto de perfil debe ser un enlace que empiece con https://.',
+        ],
+        'whatsapp_number' => [
+            'digits' => 'Escribe el número de WhatsApp a 10 dígitos.',
+        ],
+        'instagram_url' => [
+            'url' => 'Escribe el enlace a tu perfil de Instagram, como https://www.instagram.com/tu_usuario.',
+            'regex' => 'Escribe el enlace a tu perfil de Instagram, como https://www.instagram.com/tu_usuario.',
+        ],
+        'tiktok_url' => [
+            'url' => 'Escribe el enlace a tu perfil de TikTok, como https://www.tiktok.com/@tu_usuario.',
+            'regex' => 'Escribe el enlace a tu perfil de TikTok, como https://www.tiktok.com/@tu_usuario.',
+        ],
+        'team_logo' => [
+            'url' => 'El logotipo del equipo debe ser un enlace que empiece con https://.',
+        ],
     ],
 
     /*
@@ -224,10 +241,17 @@ return [
         'gender' => 'género',
         'country' => 'país',
         'state' => 'estado',
+        'about_me' => 'acerca de mí',
+        'url_profile_picture' => 'foto de perfil',
+        'whatsapp_number' => 'número de WhatsApp',
+        'instagram_url' => 'enlace de Instagram',
+        'tiktok_url' => 'enlace de TikTok',
 
         // Teams
         'team_name' => 'nombre del equipo',
         'foundation_date' => 'fecha de fundación',
+        'team_logo' => 'logotipo del equipo',
+        'brochure' => 'folleto',
         'team_id' => 'equipo',
         'user_id' => 'usuario',
 

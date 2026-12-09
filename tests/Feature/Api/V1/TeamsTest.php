@@ -68,6 +68,49 @@ class TeamsTest extends TestCase
             ->assertOk();
     }
 
+    public function test_the_logo_and_brochure_are_checked(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->for($user, 'captain')->create(['brochure' => 'Antes']);
+
+        foreach ([
+            'team_logo' => ['http://example.com/logo.png', 'javascript:alert(1)', 'logo.png', 'https://example.com/'.str_repeat('a', 236)],
+            'brochure' => [str_repeat('a', 256), ['Lorem ipsum']],
+        ] as $field => $values) {
+            foreach ($values as $value) {
+                $this->postJson('/api/v1/teams', $this->teamPayload([$field => $value]))
+                    ->assertStatus(400)
+                    ->assertJsonValidationErrors([$field], 'error');
+                $this->putJson("/api/v1/teams/{$team->id}", $this->teamPayload([$field => $value]))
+                    ->assertStatus(400)
+                    ->assertJsonValidationErrors([$field], 'error');
+            }
+        }
+
+        $this->assertSame(1, Team::count());
+        $this->assertSame('Antes', $team->fresh()->brochure);
+    }
+
+    public function test_a_logo_link_and_a_brochure_that_fit_are_saved(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/v1/teams', $this->teamPayload([
+            'team_logo' => 'https://example.com/logos/rex.png',
+            'brochure' => str_repeat('a', 255),
+        ]))->assertOk();
+
+        $this->assertDatabaseHas('teams', [
+            'team_logo' => 'https://example.com/logos/rex.png',
+            'brochure' => str_repeat('a', 255),
+        ]);
+
+        $this->postJson('/api/v1/teams', $this->teamPayload(['team_logo' => null, 'brochure' => null]))
+            ->assertOk()
+            ->assertJsonPath('data.team_logo', null)
+            ->assertJsonPath('data.brochure', null);
+    }
+
     public function test_captain_cannot_be_spoofed_on_create(): void
     {
         $user = Sanctum::actingAs(User::factory()->create());
