@@ -190,6 +190,17 @@ To add a player, a captain needs their user id. `POST /api/v1/users/lookup` with
 - It is a `POST` so the email travels in the body, not in URLs that end up in logs.
 - Any signed-in user may look someone up. The limit (per user, `AppServiceProvider::USER_LOOKUPS_PER_MINUTE`) is there because the answer tells whether an email has an account.
 
+### Leagues
+
+| Endpoint                        | Who may call it                              |
+|---------------------------------|----------------------------------------------|
+| `GET /api/v1/leagues`           | Any signed-in user                           |
+| `POST /api/v1/leagues`          | Any signed-in user, who becomes responsible for the league |
+| `PUT /api/v1/leagues/{id}`      | The league's responsible user                |
+| `DELETE /api/v1/leagues/{id}`   | The league's responsible user                |
+
+Creating and updating take `league_name` and `address` (up to 255 characters each), `latitude` and `longitude`. The API sets `responsible_user_id` itself and ignores it in requests: a league can't be created in someone else's name or handed to someone else. Anyone else gets `403` ("Solo el responsable de la liga puede modificarla." or "… eliminarla."), before their input is checked. An unknown or deleted league gets `404`.
+
 ## Tests
 
 The suite runs against an in-memory SQLite database (see `phpunit.xml`).

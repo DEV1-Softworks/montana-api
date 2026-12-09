@@ -22,12 +22,28 @@ class League extends Model
         'longitude',
     ];
 
+    protected function casts(): array
+    {
+        return [
+            'responsible_user_id' => 'integer',
+        ];
+    }
+
     /**
      * @return BelongsTo<User, $this>
      */
     public function responsible(): BelongsTo
     {
         return $this->belongsTo(User::class, 'responsible_user_id');
+    }
+
+    /**
+     * Whether the user is responsible for the league: the only one who may
+     * change or delete it.
+     */
+    public function isManagedBy(User $user): bool
+    {
+        return $this->responsible_user_id === $user->id;
     }
 
     /**

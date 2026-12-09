@@ -230,7 +230,6 @@ return [
 
         // Leagues
         'league_name' => 'nombre de la liga',
-        'responsible_user_id' => 'responsable',
         'address' => 'dirección',
         'latitude' => 'latitud',
         'longitude' => 'longitud',

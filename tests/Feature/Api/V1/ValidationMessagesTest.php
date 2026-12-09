@@ -69,7 +69,6 @@ class ValidationMessagesTest extends TestCase
                 'user_id' => 'El campo usuario es obligatorio.',
             ]],
             'create league' => ['POST', '/api/v1/leagues', [
-                'responsible_user_id' => 'El campo responsable es obligatorio.',
                 'league_name' => 'El campo nombre de la liga es obligatorio.',
                 'address' => 'El campo dirección es obligatorio.',
                 'latitude' => 'El campo latitud es obligatorio.',
