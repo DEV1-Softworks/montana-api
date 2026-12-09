@@ -124,11 +124,11 @@ Run `php artisan route:list --path=api` for the full list.
 
 `GET /api/v1/teams` lists the teams the signed-in user captains; `GET /api/v1/user/teams` lists the ones they play on, by name. Teams they were dropped from, and deleted teams, are left out.
 
-`POST /api/v1/teams` creates a team captained by the signed-in user. It needs `team_name` (up to 255 characters) and `foundation_date`, and answers with the new team under `data`, as `GET /api/v1/teams/{id}` returns it, so clients learn its id.
+`POST /api/v1/teams` creates a team captained by the signed-in user. It needs `team_name` (up to 255 characters) and `foundation_date`, and answers with the new team under `data`, as `GET /api/v1/teams/{id}` returns it, so clients learn its id. It may also take `team_logo`, an `https://` link to the image, and `brochure`, up to 255 characters. `PUT /api/v1/teams/{id}` takes the same fields and checks them the same way, but leaves the logo as it is.
 
 ### Profile
 
-`POST /api/v1/user/profile` creates the signed-in user's profile, or replaces it. Every field is required:
+`POST /api/v1/user/profile` creates the signed-in user's profile, or replaces it. These fields are required:
 
 | Field        | Value                                                                  |
 |--------------|------------------------------------------------------------------------|
@@ -141,7 +141,19 @@ Run `php artisan route:list --path=api` for the full list.
 | `country`    | `52`, Mexico by its calling code: the only country for now             |
 | `state`      | The state's INEGI code, `1` to `32`: `9` is Ciudad de México, `19` Nuevo León |
 
-Any other code gets `400`. The answer holds the user with their new profile under `data`, as `GET /api/v1/user` returns them. The codes come back as numbers, `bloodtype` included.
+These are optional. A field left out keeps its value, and `null` clears it:
+
+| Field                 | Value                                                                 |
+|-----------------------|-----------------------------------------------------------------------|
+| `about_me`            | Up to 255 characters                                                  |
+| `url_profile_picture` | An `https://` link to the picture                                     |
+| `whatsapp_number`     | 10 digits, as text: `"5512345678"`                                    |
+| `instagram_url`       | An `https://` link on instagram.com or a subdomain, such as `www.`    |
+| `tiktok_url`          | An `https://` link on tiktok.com or a subdomain, such as `vm.`        |
+
+Links are up to 255 characters. Requiring `https://` keeps out `javascript:` links, and the site check keeps a link shown as someone's Instagram from leading anywhere else.
+
+Any other code or value gets `400`. The answer holds the user with their new profile under `data`, as `GET /api/v1/user` returns them. The codes come back as numbers, `bloodtype` included.
 
 The codes are defined in `App\Enums` (`BloodType`, `Gender`, `Country` and `MexicanState`, which lists every state). The web app keeps the same lists in `pwa/src/api/profileCodes.ts`: change both together, and never renumber a code, because saved profiles keep theirs.
 
