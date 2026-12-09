@@ -20,6 +20,9 @@ const submitting = ref(false)
 /** API field names that differ from the form's. */
 const API_FIELDS = { c_password: 'passwordConfirmation' }
 
+/** The API's `User::MIN_PASSWORD_LENGTH`. */
+const MIN_PASSWORD_LENGTH = 8
+
 /** Catch obvious mistakes before spending a round trip on a slow connection. */
 function validate(): boolean {
   const errors: Record<string, string> = {}
@@ -34,6 +37,9 @@ function validate(): boolean {
 
   if (form.password === '') {
     errors.password = 'Escribe una contraseña.'
+  } else if ([...form.password].length < MIN_PASSWORD_LENGTH) {
+    // Spread counts characters, as the API does: an emoji is one, not two.
+    errors.password = `La contraseña debe tener al menos ${MIN_PASSWORD_LENGTH} caracteres.`
   }
 
   if (form.passwordConfirmation !== form.password) {
@@ -107,6 +113,7 @@ async function submit(): Promise<void> {
         label="Contraseña"
         type="password"
         autocomplete="new-password"
+        :hint="`Al menos ${MIN_PASSWORD_LENGTH} caracteres.`"
         required
         :error="fieldErrors.password"
       />

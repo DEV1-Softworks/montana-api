@@ -3,8 +3,10 @@
 namespace Tests\Feature\Api\V1;
 
 use App\Models\User;
+use App\Providers\AppServiceProvider;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -69,6 +71,8 @@ class AuthTest extends TestCase
         return [
             'missing name' => [['name' => null], 'name'],
             'invalid email' => [['email' => 'not-an-email'], 'email'],
+            'missing password' => [['password' => null], 'password'],
+            'password not text' => [['password' => ['secret-password']], 'password'],
             'password mismatch' => [['c_password' => 'something-else'], 'c_password'],
             'missing device id' => [['device_id' => null], 'device_id'],
         ];
@@ -80,6 +84,25 @@ class AuthTest extends TestCase
         $this->postJson('/api/v1/register', $this->registrationPayload($overrides))
             ->assertStatus(400)
             ->assertJsonValidationErrors($field, 'error');
+    }
+
+    public function test_registration_needs_a_password_of_at_least_eight_characters(): void
+    {
+        $this->assertSame(8, User::MIN_PASSWORD_LENGTH);
+
+        $this->postJson('/api/v1/register', $this->registrationPayload([
+            'password' => 'seven77',
+            'c_password' => 'seven77',
+        ]))
+            ->assertStatus(400)
+            ->assertJsonPath('error.password', ['La contraseña debe tener al menos 8 caracteres.']);
+
+        $this->assertDatabaseMissing('users', ['email' => 'new.player@example.com']);
+
+        $this->postJson('/api/v1/register', $this->registrationPayload([
+            'password' => 'eight888',
+            'c_password' => 'eight888',
+        ]))->assertOk();
     }
 
     public function test_user_can_login_with_valid_credentials(): void
@@ -122,6 +145,60 @@ class AuthTest extends TestCase
         $this->postJson('/api/v1/login', [])
             ->assertStatus(400)
             ->assertJsonValidationErrors(['email', 'password', 'device_id'], 'error');
+
+        $this->postJson('/api/v1/login', [
+            'email' => ['ana@example.com'],
+            'password' => 'password',
+            'device_id' => 'pixel-9',
+        ])->assertStatus(400)->assertJsonValidationErrors('email', 'error');
+    }
+
+    public function test_a_short_password_from_before_the_minimum_still_signs_in(): void
+    {
+        $user = User::factory()->create(['password' => 'abc']);
+
+        $this->postJson('/api/v1/login', [
+            'email' => $user->email,
+            'password' => 'abc',
+            'device_id' => 'pixel-9',
+        ])->assertOk()->assertJsonStructure(['access_token']);
+    }
+
+    private function signIn(string $email, string $password = 'wrong-password', string $ip = '10.0.0.1'): TestResponse
+    {
+        return $this->withServerVariables(['REMOTE_ADDR' => $ip])->postJson('/api/v1/login', [
+            'email' => $email,
+            'password' => $password,
+            'device_id' => 'pixel-9',
+        ]);
+    }
+
+    public function test_limits_sign_in_attempts_for_each_email_and_ip_address(): void
+    {
+        User::factory()->create(['email' => 'ana@example.com']);
+        User::factory()->create(['email' => 'beto@example.com']);
+
+        for ($i = 0; $i < AppServiceProvider::LOGIN_ATTEMPTS_PER_MINUTE; $i++) {
+            $this->signIn('ana@example.com')->assertUnauthorized();
+        }
+
+        // Then even the right password waits, however the email is capitalized.
+        $this->signIn(' ANA@example.com', 'password')
+            ->assertTooManyRequests()
+            ->assertHeader('Retry-After')
+            ->assertExactJson([
+                'success' => false,
+                'message' => 'Demasiados intentos de inicio de sesión. Espera un minuto e inténtalo de nuevo.',
+            ]);
+
+        // Other emails from that address, and that email from other addresses, are not held back.
+        $this->signIn('beto@example.com', 'password')->assertOk();
+        $this->signIn('ana@example.com', 'password', '10.0.0.2')->assertOk();
+
+        // And it comes back after a minute.
+        $this->travel(61)->seconds();
+
+        $this->signIn('ana@example.com', 'password')->assertOk();
     }
 
     public function test_logout_revokes_the_current_token(): void

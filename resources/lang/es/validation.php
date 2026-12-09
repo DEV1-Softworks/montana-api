@@ -186,6 +186,9 @@ return [
             'email' => 'Escribe un correo electrónico válido.',
             'unique' => 'Ya hay una cuenta con este correo electrónico.',
         ],
+        'password' => [
+            'min' => 'La contraseña debe tener al menos :min caracteres.',
+        ],
         'c_password' => [
             'same' => 'Las contraseñas no coinciden.',
         ],

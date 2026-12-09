@@ -6,8 +6,8 @@ import { failingFetch, jsonResponse, mockFetch } from '@/__tests__/helpers'
 const filled = {
   name: ' Ana ',
   email: 'ana@example.com',
-  password: 'secret',
-  passwordConfirmation: 'secret',
+  password: 'secret-password',
+  passwordConfirmation: 'secret-password',
 }
 
 async function fillIn(wrapper: VueWrapper, values: Partial<typeof filled> = {}) {
@@ -41,6 +41,20 @@ describe('RegisterView', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('asks for a password of at least 8 characters, counting an emoji as one', async () => {
+    const fetchMock = mockFetch(() => jsonResponse(200, {}))
+    const { wrapper } = await mountApp('/registro')
+
+    expect(wrapper.text()).toContain('Al menos 8 caracteres.')
+
+    // Seven characters, though JavaScript's .length says 8.
+    await fillIn(wrapper, { password: 'abcdef😀', passwordConfirmation: 'abcdef😀' })
+
+    expect(fieldErrors(wrapper)).toEqual(['La contraseña debe tener al menos 8 caracteres.'])
+    expect(wrapper.text()).not.toContain('Al menos 8 caracteres.')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('warns that temporary emails are not accepted', async () => {
     const { wrapper } = await mountApp('/registro')
 
@@ -60,7 +74,7 @@ describe('RegisterView', () => {
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'))
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
       name: 'Ana',
-      c_password: 'secret',
+      c_password: 'secret-password',
     })
   })
 

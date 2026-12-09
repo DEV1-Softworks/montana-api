@@ -16,6 +16,12 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     /**
+     * Shortest password a new account may have. Only registration checks
+     * it, so accounts created before it was added still sign in.
+     */
+    public const MIN_PASSWORD_LENGTH = 8;
+
+    /**
      * The attributes that are mass assignable.
      *
      * @var list<string>

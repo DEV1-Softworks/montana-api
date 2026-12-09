@@ -46,7 +46,7 @@ class UserController extends Controller
         $validator = Validator::make($request->all(), [
             'name' => 'required|string|max:255',
             'email' => 'required|email|indisposable|unique:users',
-            'password' => 'required',
+            'password' => ['required', 'string', 'min:'.User::MIN_PASSWORD_LENGTH],
             'c_password' => 'required|same:password',
             'device_id' => 'required',
         ], [
