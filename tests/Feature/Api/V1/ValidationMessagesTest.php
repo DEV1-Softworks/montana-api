@@ -108,6 +108,7 @@ class ValidationMessagesTest extends TestCase
     {
         return [
             'email that is not one' => ['/api/v1/register', ['email' => 'ana@'], 'email', 'Escribe un correo electrónico válido.'],
+            'password too short' => ['/api/v1/register', ['password' => 'corta', 'c_password' => 'corta'], 'password', 'La contraseña debe tener al menos 8 caracteres.'],
             'passwords that differ' => ['/api/v1/register', ['password' => 'uno', 'c_password' => 'dos'], 'c_password', 'Las contraseñas no coinciden.'],
             'name too long' => ['/api/v1/register', ['name' => str_repeat('a', 256)], 'name', 'El campo nombre no debe tener más de 255 caracteres.'],
             'born in the future' => ['/api/v1/user/profile', ['birth_date' => '2999-01-01'], 'birth_date', 'La fecha de nacimiento no puede ser futura.'],

@@ -44,6 +44,15 @@ Authorization: Bearer <access_token>
 
 `POST /api/v1/logout` revokes the token used for the request. Unauthenticated requests get a `401` JSON response.
 
+| Situation                                                  | Answer                                              |
+|------------------------------------------------------------|-----------------------------------------------------|
+| Registering with a password of fewer than 8 characters     | `400`, with the message under `error.password`      |
+| Signing in with a wrong email or password                  | `401`                                               |
+| A 6th sign-in attempt in a minute, same email and address  | `429`, with `Retry-After` and a Spanish `message`   |
+
+- The minimum (`User::MIN_PASSWORD_LENGTH`) counts characters, so an emoji is one. Only registration checks it: accounts created with a shorter password before it existed still sign in. The web app checks it too, before sending.
+- The sign-in limit (`AppServiceProvider::LOGIN_ATTEMPTS_PER_MINUTE`) counts every attempt, right password or not, and ignores upper and lower case in the email. Someone guessing one account's password from one address gets 5 tries a minute; that email from other addresses, and other emails from that address, are not held back. On top of it, every API route allows 60 requests a minute per user or IP address.
+
 ### Validation errors
 
 Invalid input gets `400`, with one or more messages per field under `error`. The messages are in Spanish and name each field in Spanish, so clients can show them as they are:
