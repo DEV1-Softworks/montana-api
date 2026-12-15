@@ -3,15 +3,142 @@
 namespace App\Http\Controllers\Api\V1\Tournaments;
 
 use App\Http\Controllers\Controller;
+use App\Models\League;
 use App\Models\Tournament;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Validator;
 
 class TournamentController extends Controller
 {
+    private const NOT_FOUND_MESSAGE = 'Torneo no encontrado.';
+
+    private const LEAGUE_NOT_FOUND_MESSAGE = 'Liga no encontrada.';
+
+    private const CREATE_NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede crear torneos en ella.';
+
+    private const UPDATE_NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede modificar sus torneos.';
+
+    private const DELETE_NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede eliminar sus torneos.';
+
+    /**
+     * What a tournament needs, on create and update. Text fits its column,
+     * and the rules are an https link, so it can't be a `javascript:` one.
+     * Its league is not up to the request body: it comes from the address
+     * on create, and never changes after.
+     */
+    private const RULES = [
+        'tournament_name' => 'required|string|max:255',
+        'description' => 'required|string|max:255',
+        'rules_url' => 'required|string|max:255|url:https',
+    ];
+
     public function getTournamentsByLeague(int $leagueId): JsonResponse
     {
         $tournaments = Tournament::where('league_id', $leagueId)->get();
 
         return response()->json(['success' => true, 'data' => $tournaments], $this->successStatus);
+    }
+
+    /**
+     * Creates a tournament in a league, and returns it, so clients learn
+     * its id. Only the league's responsible user may; anyone else is turned
+     * away before their input is even checked.
+     */
+    public function createTournament(int $leagueId, Request $request): JsonResponse
+    {
+        $league = League::find($leagueId);
+
+        if (null === $league) {
+            return response()->json(['success' => false, 'message' => self::LEAGUE_NOT_FOUND_MESSAGE], $this->notFoundStatus);
+        }
+
+        if (! $league->isManagedBy($this->user())) {
+            return response()->json(['success' => false, 'message' => self::CREATE_NOT_RESPONSIBLE_MESSAGE], $this->forbiddenStatus);
+        }
+
+        $validator = Validator::make($request->all(), self::RULES);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
+        }
+
+        $tournament = Tournament::create([...$validator->validated(), 'league_id' => $league->id]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Torneo creado correctamente.',
+            // Read back, so values come out as the database keeps them.
+            'data' => $tournament->refresh(),
+        ], $this->successStatus);
+    }
+
+    /**
+     * Only the responsible user of the tournament's league may change it,
+     * and never which league it belongs to.
+     */
+    public function updateTournament(int $id, Request $request): JsonResponse
+    {
+        $tournament = $this->findTournament($id);
+
+        if (null === $tournament) {
+            return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
+        }
+
+        if (! $tournament->league->isManagedBy($this->user())) {
+            return response()->json(['success' => false, 'message' => self::UPDATE_NOT_RESPONSIBLE_MESSAGE], $this->forbiddenStatus);
+        }
+
+        $validator = Validator::make($request->all(), self::RULES);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
+        }
+
+        $tournament->update($validator->validated());
+
+        return response()->json(['success' => true, 'message' => 'Torneo actualizado correctamente.'], $this->successStatus);
+    }
+
+    /**
+     * Only the responsible user of the tournament's league may delete it.
+     */
+    public function deleteTournament(int $id): JsonResponse
+    {
+        $tournament = $this->findTournament($id);
+
+        if (null === $tournament) {
+            return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
+        }
+
+        if (! $tournament->league->isManagedBy($this->user())) {
+            return response()->json(['success' => false, 'message' => self::DELETE_NOT_RESPONSIBLE_MESSAGE], $this->forbiddenStatus);
+        }
+
+        $tournament->delete();
+
+        return response()->json(['success' => true, 'message' => 'Torneo eliminado correctamente.'], $this->successStatus);
+    }
+
+    /**
+     * A tournament that can still be changed: one that exists, in a league
+     * that does too. Deleting a league leaves nobody to manage its
+     * tournaments, so they count as gone with it.
+     */
+    private function findTournament(int $id): ?Tournament
+    {
+        $tournament = Tournament::with('league')->find($id);
+
+        return null === $tournament?->league ? null : $tournament;
+    }
+
+    private function user(): User
+    {
+        /** @var User $user */
+        $user = Auth::user();
+
+        return $user;
     }
 }

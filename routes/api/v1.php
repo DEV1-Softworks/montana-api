@@ -53,4 +53,9 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::get('leagues/{leagueId}/tournaments', [TournamentController::class, 'getTournamentsByLeague'])
         ->whereNumber('leagueId')
         ->name('leagues.tournaments.index');
+    Route::post('leagues/{leagueId}/tournaments', [TournamentController::class, 'createTournament'])
+        ->whereNumber('leagueId')
+        ->name('leagues.tournaments.store');
+    Route::put('tournaments/{id}', [TournamentController::class, 'updateTournament'])->whereNumber('id')->name('tournaments.update');
+    Route::delete('tournaments/{id}', [TournamentController::class, 'deleteTournament'])->whereNumber('id')->name('tournaments.destroy');
 });

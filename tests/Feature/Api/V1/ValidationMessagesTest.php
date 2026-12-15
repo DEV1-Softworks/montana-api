@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Models\League;
 use App\Models\Team;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -99,6 +100,28 @@ class ValidationMessagesTest extends TestCase
             ->assertStatus(400)
             ->assertJsonPath('error.team_name.0', 'El campo nombre del equipo es obligatorio.')
             ->assertJsonPath('error.foundation_date.0', 'El campo fecha de fundación debe ser una fecha válida.');
+    }
+
+    public function test_creating_a_tournament_names_its_fields_in_spanish(): void
+    {
+        $responsible = Sanctum::actingAs(User::factory()->create());
+        $league = League::factory()->for($responsible, 'responsible')->create();
+
+        $this->postJson("/api/v1/leagues/{$league->id}/tournaments", ['description' => str_repeat('a', 256)])
+            ->assertStatus(400)
+            ->assertJsonPath('error.tournament_name.0', 'El campo nombre del torneo es obligatorio.')
+            ->assertJsonPath('error.description.0', 'El campo descripción no debe tener más de 255 caracteres.')
+            ->assertJsonPath('error.rules_url.0', 'El campo enlace del reglamento es obligatorio.');
+    }
+
+    public function test_tournament_rules_over_http_are_explained_in_spanish(): void
+    {
+        $responsible = Sanctum::actingAs(User::factory()->create());
+        $league = League::factory()->for($responsible, 'responsible')->create();
+
+        $this->postJson("/api/v1/leagues/{$league->id}/tournaments", ['rules_url' => 'http://example.com/reglamento.pdf'])
+            ->assertStatus(400)
+            ->assertJsonPath('error.rules_url.0', 'El reglamento debe ser un enlace que empiece con https://.');
     }
 
     /**
