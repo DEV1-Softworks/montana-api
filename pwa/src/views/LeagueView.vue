@@ -1,24 +1,31 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { fetchLeagueTournaments, fetchLeagues, type Tournament } from '@/api/leagues'
+import { fetchLeagueTournaments, fetchLeagues, leagueTournamentsKey } from '@/api/leagues'
+import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
+import { tournamentsWithPendingChanges, type ListedTournament } from '@/api/tournaments'
+import AppButton from '@/components/AppButton.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { mapUrl, safeExternalUrl } from '@/lib/format'
+import { pendingEntries } from '@/lib/outbox'
 
 const leagueId = Number(useRoute().params.id)
 
 // The API has no single-league endpoint: the league comes from the saved
 // list of leagues, which the home screen also uses.
 const leagues = useAccountResource('leagues', fetchLeagues)
-const tournaments = useAccountResource(`league-tournaments:${leagueId}`, (token) =>
+const tournaments = useAccountResource(leagueTournamentsKey(leagueId), (token) =>
   fetchLeagueTournaments(token, leagueId),
 )
+// Who is signed in: the league's responsible user may change its tournaments.
+const me = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 
 onMounted(() => {
   void leagues.load()
   void tournaments.load()
+  void me.load()
 })
 
 const league = computed(() => leagues.data.value?.find((candidate) => candidate.id === leagueId))
@@ -26,7 +33,20 @@ const map = computed(() =>
   league.value ? mapUrl(league.value.latitude, league.value.longitude) : null,
 )
 
-function rulesUrl(tournament: Tournament): string | undefined {
+const canManage = computed(
+  () => league.value !== undefined && league.value.responsible_user_id === me.data.value?.id,
+)
+
+const savedTournaments = tournaments.data
+// Tournaments being created, changed or deleted show that way right away,
+// signal or not, while the change waits in the outbox. Once the API accepts
+// it the saved list changes too (see updateSavedTournaments). If it refuses,
+// the tournament goes back to how it was and the app says why.
+const listed = computed(() =>
+  tournamentsWithPendingChanges(savedTournaments.value ?? [], pendingEntries.value, leagueId),
+)
+
+function rulesUrl(tournament: ListedTournament): string | undefined {
   return safeExternalUrl(tournament.rules_url) ?? undefined
 }
 </script>
@@ -48,32 +68,56 @@ function rulesUrl(tournament: Tournament): string | undefined {
       <p v-else class="muted">No encontramos esta liga.</p>
     </ResourceBlock>
 
-    <DataFreshness :resources="[leagues, tournaments]" />
+    <DataFreshness :resources="[leagues, tournaments, me]" />
 
     <section class="card" aria-labelledby="tournaments-title">
       <h2 id="tournaments-title" class="card__title">Torneos</h2>
+      <ul v-if="listed.length > 0" class="list">
+        <li v-for="tournament in listed" :key="tournament.key" class="list__item">
+          <h3 class="tournament__name">{{ tournament.tournament_name }}</h3>
+          <p v-if="tournament.pending" class="muted">Por enviar</p>
+          <p v-if="tournament.description">{{ tournament.description }}</p>
+          <a
+            v-if="rulesUrl(tournament)"
+            :href="rulesUrl(tournament)"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Ver reglamento
+          </a>
+          <!-- A tournament still waiting to be created has no id to edit it by. -->
+          <div v-if="canManage && tournament.id !== undefined">
+            <AppButton
+              :to="{
+                name: 'tournament-edit',
+                params: { id: leagueId, tournamentId: tournament.id },
+              }"
+              variant="secondary"
+              :aria-label="`Editar ${tournament.tournament_name}`"
+            >
+              Editar
+            </AppButton>
+          </div>
+        </li>
+      </ul>
+      <p v-else-if="savedTournaments !== undefined" class="muted">
+        Esta liga todavía no tiene torneos.
+      </p>
+      <!-- Nothing saved yet: still loading, or why it couldn't. -->
       <ResourceBlock
+        v-else
         :resource="tournaments"
         loading-text="Cargando los torneos…"
         empty-text="Esta liga todavía no tiene torneos."
+      />
+      <AppButton
+        v-if="canManage"
+        :to="{ name: 'tournament-new', params: { id: leagueId } }"
+        variant="secondary"
+        block
       >
-        <template #default="{ data }">
-          <ul class="list">
-            <li v-for="tournament in data" :key="tournament.id" class="list__item">
-              <h3 class="tournament__name">{{ tournament.tournament_name }}</h3>
-              <p v-if="tournament.description">{{ tournament.description }}</p>
-              <a
-                v-if="rulesUrl(tournament)"
-                :href="rulesUrl(tournament)"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Ver reglamento
-              </a>
-            </li>
-          </ul>
-        </template>
-      </ResourceBlock>
+        Crear torneo
+      </AppButton>
     </section>
   </section>
 </template>

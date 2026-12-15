@@ -1,6 +1,7 @@
 import type { OutboxEntry } from '@/lib/db'
 import { rememberSavedProfile } from './profile'
 import { updateSavedTeams } from './teams'
+import { updateSavedTournaments } from './tournaments'
 
 /**
  * Make the data saved on the device match a change the API accepted (the
@@ -9,4 +10,5 @@ import { updateSavedTeams } from './teams'
 export async function updateSavedData(entry: OutboxEntry, response: unknown): Promise<void> {
   await rememberSavedProfile(entry, response)
   await updateSavedTeams(entry, response)
+  await updateSavedTournaments(entry, response)
 }

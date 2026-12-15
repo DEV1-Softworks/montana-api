@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fakeApi, ligaNorte, ok, torneoApertura } from '@/__tests__/api'
+import { ana, fakeApi, ligaNorte, ok, torneoApertura } from '@/__tests__/api'
 import { mountApp } from '@/__tests__/app'
-import { failingFetch } from '@/__tests__/helpers'
+import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
 import { writeCache } from '@/lib/cache'
 
 const ligaSur = { ...ligaNorte, id: 4, league_name: 'Liga Sur', address: 'Calle 5, Saltillo' }
@@ -68,6 +68,55 @@ describe('LeagueView', () => {
     const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('Esta liga todavía no tiene torneos.'))
+  })
+
+  it('says why when the tournaments cannot be loaded and none are saved', async () => {
+    fakeApi({
+      '/leagues': () => ok([ligaNorte]),
+      '/leagues/3/tournaments': () => jsonResponse(500, { message: 'Server Error' }),
+    })
+    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+
+    await vi.waitFor(() =>
+      expect(wrapper.get('[aria-labelledby="tournaments-title"] [role="alert"]').text()).toContain(
+        'Montana tiene un problema temporal.',
+      ),
+    )
+  })
+
+  it('lets only its responsible user create and edit tournaments', async () => {
+    fakeApi({
+      '/leagues': () => ok([{ ...ligaNorte, responsible_user_id: ana.id }]),
+      '/leagues/3/tournaments': () => ok([torneoApertura]),
+    })
+    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(link(wrapper, 'Crear torneo')).toBeDefined())
+    expect(link(wrapper, 'Crear torneo')?.attributes('href')).toBe('/ligas/3/torneos/nuevo')
+    const edit = link(wrapper, 'Editar')
+    expect(edit?.attributes()).toMatchObject({
+      href: '/ligas/3/torneos/11/editar',
+      'aria-label': 'Editar Apertura 2027',
+    })
+  })
+
+  it('offers neither to anyone else', async () => {
+    const fetchMock = fakeApi({
+      '/leagues': () => ok([ligaNorte]),
+      '/leagues/3/tournaments': () => ok([torneoApertura]),
+    })
+    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Apertura 2027'))
+    // Who is signed in is known too, so nothing more is on its way.
+    await vi.waitFor(() =>
+      expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(
+        expect.arrayContaining([expect.stringMatching(/\/user$/)]),
+      ),
+    )
+    await settle()
+    expect(link(wrapper, 'Crear torneo')).toBeUndefined()
+    expect(link(wrapper, 'Editar')).toBeUndefined()
   })
 
   it.each([

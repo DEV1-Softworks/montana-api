@@ -6,9 +6,9 @@ const model = defineModel<string>({ required: true })
 const props = withDefaults(
   defineProps<{
     label: string
-    type?: 'text' | 'email' | 'password' | 'tel' | 'date'
+    type?: 'text' | 'email' | 'password' | 'tel' | 'date' | 'url'
     autocomplete?: string
-    inputmode?: 'text' | 'email' | 'tel' | 'numeric'
+    inputmode?: 'text' | 'email' | 'tel' | 'numeric' | 'url'
     error?: string
     hint?: string
     required?: boolean

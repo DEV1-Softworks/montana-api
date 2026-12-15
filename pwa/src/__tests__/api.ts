@@ -43,8 +43,10 @@ export const betoOnRex: TeamMember = {
   user: { id: 2, name: 'beto99', first_name: null, last_name: null },
 }
 
+/** Someone else is responsible for Liga Norte: Ana (id 1) only looks at it. */
 export const ligaNorte: League = {
   id: 3,
+  responsible_user_id: 9,
   league_name: 'Liga Norte',
   address: 'Av. Siempre Viva 742, Monterrey',
   latitude: '25.6866',

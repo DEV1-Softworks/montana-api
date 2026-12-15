@@ -4,6 +4,7 @@ import {
   formatDate,
   formatDateTime,
   isCalendarDate,
+  isHttpsUrl,
   mapUrl,
   mexicanPhone,
   safeExternalUrl,
@@ -58,6 +59,30 @@ describe('safeExternalUrl', () => {
     '',
   ])('refuses %j', (url) => {
     expect(safeExternalUrl(url)).toBeNull()
+  })
+})
+
+describe('isHttpsUrl', () => {
+  it.each([
+    'https://example.com/reglamento.pdf',
+    'HTTPS://example.com',
+    'https://example.com:8443/a?b=c#d',
+  ])('takes %s', (url) => {
+    expect(isHttpsUrl(url)).toBe(true)
+  })
+
+  it.each([
+    'http://example.com/reglamento.pdf',
+    'example.com/reglamento.pdf',
+    'https:example.com',
+    'https://',
+    'https://exa mple.com',
+    'https://[',
+    ' https://example.com',
+    'javascript:alert(1)',
+    '',
+  ])('refuses %j', (url) => {
+    expect(isHttpsUrl(url)).toBe(false)
   })
 })
 
