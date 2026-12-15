@@ -7,11 +7,47 @@ use App\Models\Tournament;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class TournamentsTest extends TestCase
 {
     use RefreshDatabase;
+
+    private function tournamentPayload(array $overrides = []): array
+    {
+        return array_merge([
+            'tournament_name' => 'Apertura 2027',
+            'description' => 'Torneo de liga, todos contra todos.',
+            'rules_url' => 'https://example.com/reglamento.pdf',
+        ], $overrides);
+    }
+
+    /**
+     * A league and the user responsible for it.
+     *
+     * @return array{0: League, 1: User}
+     */
+    private function managedLeague(): array
+    {
+        $responsible = User::factory()->create();
+
+        return [League::factory()->for($responsible, 'responsible')->create(), $responsible];
+    }
+
+    /**
+     * A tournament and the user responsible for its league.
+     *
+     * @return array{0: Tournament, 1: User}
+     */
+    private function managedTournament(): array
+    {
+        [$league, $responsible] = $this->managedLeague();
+
+        return [Tournament::factory()->for($league)->create(), $responsible];
+    }
+
+    // Listing
 
     public function test_list_tournaments_of_a_league(): void
     {
@@ -38,5 +74,321 @@ class TournamentsTest extends TestCase
     public function test_tournaments_require_authentication(): void
     {
         $this->getJson('/api/v1/leagues/1/tournaments')->assertUnauthorized();
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public static function writes(): array
+    {
+        return [
+            'create' => ['POST', '/api/v1/leagues/1/tournaments'],
+            'update' => ['PUT', '/api/v1/tournaments/1'],
+            'delete' => ['DELETE', '/api/v1/tournaments/1'],
+        ];
+    }
+
+    #[DataProvider('writes')]
+    public function test_changing_tournaments_requires_authentication(string $method, string $uri): void
+    {
+        $this->json($method, $uri, $this->tournamentPayload())->assertUnauthorized();
+    }
+
+    // Creating
+
+    public function test_the_responsible_user_creates_a_tournament_in_the_league(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+
+        $response = $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload())
+            ->assertOk()
+            ->assertJson(['success' => true, 'message' => 'Torneo creado correctamente.']);
+
+        $tournament = Tournament::sole();
+
+        $response->assertJsonPath('data', $tournament->toArray());
+        $this->assertSame($league->id, $tournament->league_id);
+        $this->assertSame('Apertura 2027', $tournament->tournament_name);
+        $this->assertSame('Torneo de liga, todos contra todos.', $tournament->description);
+        $this->assertSame('https://example.com/reglamento.pdf', $tournament->rules_url);
+    }
+
+    public function test_a_new_tournament_shows_up_in_its_league(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+
+        $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload())->assertOk();
+
+        $this->getJson("/api/v1/leagues/{$league->id}/tournaments")
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.tournament_name', 'Apertura 2027');
+    }
+
+    public function test_nobody_else_creates_a_tournament_in_the_league(): void
+    {
+        [$league] = $this->managedLeague();
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload())
+            ->assertForbidden()
+            ->assertExactJson(['success' => false, 'message' => 'Solo el responsable de la liga puede crear torneos en ella.']);
+
+        $this->assertDatabaseCount('tournaments', 0);
+    }
+
+    public function test_others_are_turned_away_from_creating_before_their_input_is_checked(): void
+    {
+        [$league] = $this->managedLeague();
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson("/api/v1/leagues/{$league->id}/tournaments", [])->assertForbidden();
+    }
+
+    public function test_a_tournament_is_created_in_the_league_of_the_address(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        $anotherLeague = League::factory()->create();
+        Sanctum::actingAs($responsible);
+
+        $this->postJson(
+            "/api/v1/leagues/{$league->id}/tournaments",
+            $this->tournamentPayload(['league_id' => $anotherLeague->id]),
+        )->assertOk();
+
+        $this->assertSame($league->id, Tournament::sole()->league_id);
+    }
+
+    public function test_create_tournament_validates_input(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+
+        $this->postJson("/api/v1/leagues/{$league->id}/tournaments", ['rules_url' => 'http://example.com/reglamento.pdf'])
+            ->assertStatus(400)
+            ->assertJsonValidationErrors(['tournament_name', 'description', 'rules_url'], 'error')
+            ->assertJsonMissingValidationErrors(['league_id'], 'error');
+
+        $this->assertDatabaseCount('tournaments', 0);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function linksThatAreNotHttps(): array
+    {
+        return [
+            'http' => ['http://example.com/reglamento.pdf'],
+            'javascript' => ['javascript:alert(1)'],
+            'no scheme' => ['example.com/reglamento.pdf'],
+        ];
+    }
+
+    #[DataProvider('linksThatAreNotHttps')]
+    public function test_the_rules_must_be_an_https_link(string $link): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+
+        $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload(['rules_url' => $link]))
+            ->assertStatus(400)
+            ->assertJsonValidationErrors(['rules_url'], 'error');
+    }
+
+    public function test_create_tournament_in_unknown_league_returns_404(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/v1/leagues/999/tournaments', $this->tournamentPayload())
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Liga no encontrada.']);
+    }
+
+    public function test_create_tournament_in_deleted_league_returns_404(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        $league->delete();
+        Sanctum::actingAs($responsible);
+
+        $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload())->assertNotFound();
+
+        $this->assertDatabaseCount('tournaments', 0);
+    }
+
+    // Updating
+
+    public function test_the_responsible_user_updates_the_tournament(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        Sanctum::actingAs($responsible);
+
+        $this->putJson("/api/v1/tournaments/{$tournament->id}", $this->tournamentPayload(['tournament_name' => 'Clausura 2027']))
+            ->assertOk()
+            ->assertExactJson(['success' => true, 'message' => 'Torneo actualizado correctamente.']);
+
+        $tournament->refresh();
+
+        $this->assertSame('Clausura 2027', $tournament->tournament_name);
+        $this->assertSame('Torneo de liga, todos contra todos.', $tournament->description);
+        $this->assertSame('https://example.com/reglamento.pdf', $tournament->rules_url);
+    }
+
+    public function test_nobody_else_updates_the_tournament(): void
+    {
+        [$tournament] = $this->managedTournament();
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->putJson("/api/v1/tournaments/{$tournament->id}", $this->tournamentPayload(['tournament_name' => 'Torneo Robado']))
+            ->assertForbidden()
+            ->assertExactJson(['success' => false, 'message' => 'Solo el responsable de la liga puede modificar sus torneos.']);
+
+        $this->assertSame($tournament->tournament_name, $tournament->fresh()->tournament_name);
+    }
+
+    public function test_others_are_turned_away_from_updating_before_their_input_is_checked(): void
+    {
+        [$tournament] = $this->managedTournament();
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->putJson("/api/v1/tournaments/{$tournament->id}", [])->assertForbidden();
+    }
+
+    public function test_updating_never_moves_the_tournament_to_another_league(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        $anotherLeague = League::factory()->for($responsible, 'responsible')->create();
+        Sanctum::actingAs($responsible);
+
+        $this->putJson("/api/v1/tournaments/{$tournament->id}", $this->tournamentPayload(['league_id' => $anotherLeague->id]))
+            ->assertOk();
+
+        $this->assertSame($tournament->league_id, $tournament->fresh()->league_id);
+    }
+
+    public function test_update_tournament_validates_input(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        Sanctum::actingAs($responsible);
+
+        $this->putJson("/api/v1/tournaments/{$tournament->id}", ['tournament_name' => str_repeat('a', 256)])
+            ->assertStatus(400)
+            ->assertJsonValidationErrors(['tournament_name', 'description', 'rules_url'], 'error');
+
+        $this->assertSame($tournament->tournament_name, $tournament->fresh()->tournament_name);
+    }
+
+    public function test_update_unknown_tournament_returns_404(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->putJson('/api/v1/tournaments/999', $this->tournamentPayload())
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Torneo no encontrado.']);
+    }
+
+    public function test_update_deleted_tournament_returns_404(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        $tournament->delete();
+        Sanctum::actingAs($responsible);
+
+        $this->putJson("/api/v1/tournaments/{$tournament->id}", $this->tournamentPayload())->assertNotFound();
+    }
+
+    public function test_a_tournament_of_a_deleted_league_cannot_be_updated(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        $tournament->league->delete();
+        Sanctum::actingAs($responsible);
+
+        $this->putJson("/api/v1/tournaments/{$tournament->id}", $this->tournamentPayload(['tournament_name' => 'Clausura 2027']))
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Torneo no encontrado.']);
+
+        $this->assertSame($tournament->tournament_name, $tournament->fresh()->tournament_name);
+    }
+
+    // Deleting
+
+    public function test_the_responsible_user_deletes_the_tournament(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        Sanctum::actingAs($responsible);
+
+        $this->deleteJson("/api/v1/tournaments/{$tournament->id}")
+            ->assertOk()
+            ->assertExactJson(['success' => true, 'message' => 'Torneo eliminado correctamente.']);
+
+        $this->assertSoftDeleted($tournament);
+    }
+
+    public function test_a_deleted_tournament_leaves_its_league(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        $staying = Tournament::factory()->for($tournament->league)->create();
+        Sanctum::actingAs($responsible);
+
+        $this->deleteJson("/api/v1/tournaments/{$tournament->id}")->assertOk();
+
+        $this->getJson("/api/v1/leagues/{$tournament->league_id}/tournaments")
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $staying->id);
+    }
+
+    public function test_nobody_else_deletes_the_tournament(): void
+    {
+        [$tournament] = $this->managedTournament();
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->deleteJson("/api/v1/tournaments/{$tournament->id}")
+            ->assertForbidden()
+            ->assertExactJson(['success' => false, 'message' => 'Solo el responsable de la liga puede eliminar sus torneos.']);
+
+        $this->assertNotSoftDeleted($tournament);
+    }
+
+    public function test_delete_unknown_tournament_returns_404(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->deleteJson('/api/v1/tournaments/999')
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Torneo no encontrado.']);
+    }
+
+    public function test_delete_an_already_deleted_tournament_returns_404(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        $tournament->delete();
+        Sanctum::actingAs($responsible);
+
+        $this->deleteJson("/api/v1/tournaments/{$tournament->id}")->assertNotFound();
+    }
+
+    public function test_a_tournament_of_a_deleted_league_cannot_be_deleted(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        $tournament->league->delete();
+        Sanctum::actingAs($responsible);
+
+        $this->deleteJson("/api/v1/tournaments/{$tournament->id}")->assertNotFound();
+
+        $this->assertNotSoftDeleted($tournament);
+    }
+
+    // Retrying
+
+    public function test_a_retried_create_makes_one_tournament(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+        $headers = ['Idempotency-Key' => 'crear-apertura-2027'];
+
+        $first = $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload(), $headers)->assertOk();
+        $retry = $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload(), $headers)->assertOk();
+
+        $this->assertDatabaseCount('tournaments', 1);
+        $this->assertSame($first->json('data.id'), $retry->json('data.id'));
     }
 }

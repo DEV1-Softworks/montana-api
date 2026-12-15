@@ -134,6 +134,9 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | PUT    | `/api/v1/leagues/{id}`                | Yes  |
 | DELETE | `/api/v1/leagues/{id}`                | Yes  |
 | GET    | `/api/v1/leagues/{leagueId}/tournaments` | Yes |
+| POST   | `/api/v1/leagues/{leagueId}/tournaments` | Yes |
+| PUT    | `/api/v1/tournaments/{id}`            | Yes  |
+| DELETE | `/api/v1/tournaments/{id}`            | Yes  |
 
 Run `php artisan route:list --path=api` for the full list.
 
@@ -238,6 +241,24 @@ To add a player, a captain needs their user id. `POST /api/v1/users/lookup` with
 | `DELETE /api/v1/leagues/{id}`   | The league's responsible user                |
 
 Creating and updating take `league_name` and `address` (up to 255 characters each), `latitude` and `longitude`. The API sets `responsible_user_id` itself and ignores it in requests: a league can't be created in someone else's name or handed to someone else. Anyone else gets `403` ("Solo el responsable de la liga puede modificarla." or "… eliminarla."), before their input is checked. An unknown or deleted league gets `404`.
+
+### Tournaments
+
+| Endpoint                                      | Who may call it                 |
+|-----------------------------------------------|---------------------------------|
+| `GET /api/v1/leagues/{leagueId}/tournaments`  | Any signed-in user              |
+| `POST /api/v1/leagues/{leagueId}/tournaments` | The league's responsible user   |
+| `PUT /api/v1/tournaments/{id}`                | The league's responsible user   |
+| `DELETE /api/v1/tournaments/{id}`             | The league's responsible user   |
+
+A tournament belongs to one league, and only that league's responsible user may create, change or delete its tournaments.
+
+- Creating and updating take `tournament_name` and `description` (up to 255 characters each) and `rules_url`, an `https://` link to the rules (up to 255 characters). All three are required.
+- `POST` answers with the new tournament under `data`, as the list returns it, so clients learn its id.
+- The league comes from the address on create and never changes: a `league_id` in the request is ignored, so a tournament can't be put in, or moved to, another league.
+- Anyone else gets `403` ("Solo el responsable de la liga puede crear torneos en ella.", "… modificar sus torneos." or "… eliminar sus torneos."), before their input is checked.
+- `POST` to an unknown or deleted league gets `404` ("Liga no encontrada."). An unknown or deleted tournament gets `404` ("Torneo no encontrado."), and so does a tournament whose league was deleted: nobody is left to manage it.
+- A deleted tournament leaves its league's list.
 
 ## Tests
 

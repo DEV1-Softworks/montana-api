@@ -212,6 +212,9 @@ return [
         'team_logo' => [
             'url' => 'El logotipo del equipo debe ser un enlace que empiece con https://.',
         ],
+        'rules_url' => [
+            'url' => 'El reglamento debe ser un enlace que empiece con https://.',
+        ],
     ],
 
     /*
@@ -260,6 +263,11 @@ return [
         'address' => 'dirección',
         'latitude' => 'latitud',
         'longitude' => 'longitud',
+
+        // Tournaments
+        'tournament_name' => 'nombre del torneo',
+        'description' => 'descripción',
+        'rules_url' => 'enlace del reglamento',
     ],
 
 ];
