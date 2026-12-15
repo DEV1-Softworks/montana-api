@@ -1,0 +1,632 @@
+import type { VueWrapper } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import { ana, fakeApi, ligaNorte, ok, torneoApertura } from '@/__tests__/api'
+import { deferred, mountApp } from '@/__tests__/app'
+import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
+import type { Tournament } from '@/api/leagues'
+import { CURRENT_USER_KEY } from '@/api/profile'
+import { readCache, writeCache } from '@/lib/cache'
+import { resetConnectivity } from '@/lib/connectivity'
+import { flush, pendingCount } from '@/lib/outbox'
+
+/** Ana is responsible for Liga Norte here, so she may change its tournaments. */
+const ligaDeAna = { ...ligaNorte, responsible_user_id: ana.id }
+
+const clausura = {
+  tournament_name: 'Clausura 2027',
+  description: 'Liguilla a ida y vuelta.',
+  rules_url: 'https://example.com/clausura.pdf',
+}
+
+const NEW = '/ligas/3/torneos/nuevo'
+const EDIT = '/ligas/3/torneos/11/editar'
+
+/**
+ * The API as Ana sees Liga Norte: it starts with Apertura (id 11), and
+ * creating, changing and deleting tournaments shows in its list.
+ */
+function apiOfLiga(answers: Parameters<typeof fakeApi>[0] = {}, initial = [torneoApertura]) {
+  let tournaments: Tournament[] = [...initial]
+
+  return fakeApi({
+    '/leagues': () => ok([ligaDeAna]),
+    '/leagues/3/tournaments': (init) => {
+      if (init.method !== 'POST') {
+        return ok(tournaments)
+      }
+
+      const created = { ...JSON.parse(String(init.body)), id: 12, league_id: 3 }
+      tournaments = [...tournaments, created]
+
+      return jsonResponse(200, {
+        success: true,
+        message: 'Torneo creado correctamente.',
+        data: created,
+      })
+    },
+    '/tournaments/11': (init) => {
+      if (init.method === 'DELETE') {
+        tournaments = tournaments.filter((each) => each.id !== 11)
+
+        return jsonResponse(200, { success: true, message: 'Torneo eliminado correctamente.' })
+      }
+
+      tournaments = tournaments.map((each) =>
+        each.id === 11 ? { ...each, ...JSON.parse(String(init.body)) } : each,
+      )
+
+      return jsonResponse(200, { success: true, message: 'Torneo actualizado correctamente.' })
+    },
+    ...answers,
+  })
+}
+
+function calls(fetchMock: ReturnType<typeof fakeApi>, method: string, path: string) {
+  return fetchMock.mock.calls.filter(
+    ([url, init]) => String(url).endsWith(path) && init?.method === method,
+  )
+}
+
+function fields(wrapper: VueWrapper) {
+  const [name, description, rules] = wrapper.findAll('input')
+
+  return { name: name!, description: description!, rules: rules! }
+}
+
+async function formShown(wrapper: VueWrapper) {
+  await vi.waitFor(() => expect(wrapper.find('form').exists()).toBe(true))
+}
+
+async function fillIn(wrapper: VueWrapper, tournament: Partial<typeof clausura> = clausura) {
+  await formShown(wrapper)
+
+  if (tournament.tournament_name !== undefined) {
+    await fields(wrapper).name.setValue(tournament.tournament_name)
+  }
+
+  if (tournament.description !== undefined) {
+    await fields(wrapper).description.setValue(tournament.description)
+  }
+
+  if (tournament.rules_url !== undefined) {
+    await fields(wrapper).rules.setValue(tournament.rules_url)
+  }
+
+  await wrapper.get('form').trigger('submit')
+}
+
+function link(wrapper: VueWrapper, text: string) {
+  return wrapper
+    .findAll('a')
+    .find((candidate) => candidate.text() === text || candidate.attributes('aria-label') === text)
+}
+
+function button(wrapper: VueWrapper, text: string) {
+  const found = wrapper.findAll('button').find((candidate) => candidate.text() === text)
+
+  if (!found) {
+    throw new Error(`No button "${text}" in: ${wrapper.text()}`)
+  }
+
+  return found
+}
+
+function tournamentsCard(wrapper: VueWrapper) {
+  return wrapper.get('[aria-labelledby="tournaments-title"]')
+}
+
+function names(wrapper: VueWrapper) {
+  return tournamentsCard(wrapper)
+    .findAll('.tournament__name')
+    .map((name) => name.text())
+}
+
+async function inLeague(router: Awaited<ReturnType<typeof mountApp>>['router']) {
+  await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('league'))
+  expect(router.currentRoute.value.params.id).toBe('3')
+}
+
+describe('TournamentFormView, creating', () => {
+  it('is opened from the league by its responsible user', async () => {
+    apiOfLiga()
+    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    await vi.waitFor(() => expect(link(wrapper, 'Crear torneo')).toBeDefined())
+
+    expect(link(wrapper, 'Crear torneo')?.attributes('href')).toBe(NEW)
+    await link(wrapper, 'Crear torneo')?.trigger('click')
+
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('tournament-new'))
+    await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Crear torneo'))
+    await formShown(wrapper)
+    expect(wrapper.text()).toContain('Aparecerá en Liga Norte')
+    expect(fields(wrapper).rules.attributes()).toMatchObject({ type: 'url', inputmode: 'url' })
+    // Deleting is only for a tournament that exists.
+    expect(wrapper.text()).not.toContain('Eliminar torneo')
+  })
+
+  it('creates the tournament and lists it in its league', async () => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(NEW, { token: '1|abc' })
+
+    await fillIn(wrapper, {
+      tournament_name: '  Clausura 2027 ',
+      description: ' Liguilla a ida y vuelta.  ',
+      rules_url: ' https://example.com/clausura.pdf ',
+    })
+
+    await inLeague(router)
+    await vi.waitFor(() =>
+      expect(calls(fetchMock, 'POST', '/leagues/3/tournaments')).toHaveLength(1),
+    )
+    const [, init] = calls(fetchMock, 'POST', '/leagues/3/tournaments')[0]!
+    expect(JSON.parse(String(init?.body))).toEqual(clausura)
+    expect(init?.headers).toMatchObject({ 'Idempotency-Key': expect.any(String) })
+    await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027', 'Clausura 2027']))
+    await vi.waitFor(() => expect(tournamentsCard(wrapper).text()).not.toContain('Por enviar'))
+    expect(link(wrapper, 'Editar Clausura 2027')?.attributes('href')).toBe(
+      '/ligas/3/torneos/12/editar',
+    )
+  })
+
+  it('creates a tournament without signal, and lets it be edited once the API has it', async () => {
+    apiOfLiga()
+    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027']))
+    failingFetch()
+
+    await router.push(NEW)
+    await fillIn(wrapper)
+
+    await inLeague(router)
+    await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027', 'Clausura 2027']))
+    expect(tournamentsCard(wrapper).text()).toContain('Por enviar')
+    expect(tournamentsCard(wrapper).text()).toContain('Liguilla a ida y vuelta.')
+    // It has no id yet, so it can't be edited.
+    expect(link(wrapper, 'Editar Apertura 2027')).toBeDefined()
+    expect(link(wrapper, 'Editar Clausura 2027')).toBeUndefined()
+    expect(pendingCount.value).toBe(1)
+
+    // The API answers with the new tournament; the list isn't asked for again.
+    const fetchMock = apiOfLiga()
+    await flush()
+
+    expect(calls(fetchMock, 'POST', '/leagues/3/tournaments')).toHaveLength(1)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(tournamentsCard(wrapper).text()).not.toContain('Por enviar'))
+    expect(names(wrapper)).toEqual(['Apertura 2027', 'Clausura 2027'])
+    expect(link(wrapper, 'Editar Clausura 2027')).toBeDefined()
+    await expect(readCache('league-tournaments:3')).resolves.toMatchObject({
+      data: [torneoApertura, { ...clausura, id: 12, league_id: 3 }],
+    })
+  })
+
+  it('lists a first tournament waiting to be sent in a league that has none', async () => {
+    apiOfLiga({}, [])
+    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    await vi.waitFor(() =>
+      expect(tournamentsCard(wrapper).text()).toContain('Esta liga todavía no tiene torneos.'),
+    )
+    failingFetch()
+
+    await router.push(NEW)
+    await fillIn(wrapper)
+
+    await inLeague(router)
+    await vi.waitFor(() => expect(names(wrapper)).toEqual(['Clausura 2027']))
+    expect(tournamentsCard(wrapper).text()).toContain('Por enviar')
+    expect(tournamentsCard(wrapper).text()).not.toContain('Esta liga todavía no tiene torneos.')
+  })
+
+  it('opens from what is saved on the device, and says it works without signal', async () => {
+    await writeCache('leagues', [ligaDeAna])
+    await writeCache(CURRENT_USER_KEY, ana)
+    resetConnectivity(false)
+    failingFetch()
+    const { wrapper } = await mountApp(NEW, { token: '1|abc' })
+
+    await formShown(wrapper)
+    expect(wrapper.text()).toContain('Sin señal: el torneo se creará en cuanto vuelva la conexión.')
+  })
+
+  it('takes the tournament back off and explains why when the API refuses', async () => {
+    const message = 'Solo el responsable de la liga puede crear torneos en ella.'
+    apiOfLiga({
+      '/leagues/3/tournaments': (init) =>
+        init.method === 'POST'
+          ? jsonResponse(403, { success: false, message })
+          : ok([torneoApertura]),
+    })
+    const { wrapper, router } = await mountApp(NEW, { token: '1|abc' })
+
+    await fillIn(wrapper)
+
+    await inLeague(router)
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        `No se pudo guardar «Crear el torneo Clausura 2027»: ${message}`,
+      ),
+    )
+    await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027']))
+  })
+
+  it.each([
+    [{ tournament_name: '   ' }, 'Escribe el nombre del torneo.'],
+    [{ tournament_name: 'a'.repeat(256) }, 'El nombre puede tener hasta 255 caracteres.'],
+    [{ description: '' }, 'Escribe una descripción del torneo.'],
+    [{ description: 'a'.repeat(256) }, 'La descripción puede tener hasta 255 caracteres.'],
+    [{ rules_url: '' }, 'Escribe el enlace al reglamento.'],
+    [{ rules_url: 'http://example.com/reglamento.pdf' }, 'El enlace debe empezar con https://.'],
+    [{ rules_url: 'example.com/reglamento.pdf' }, 'El enlace debe empezar con https://.'],
+    [{ rules_url: 'javascript:alert(1)' }, 'El enlace debe empezar con https://.'],
+    [{ rules_url: 'https://exa mple.com' }, 'El enlace debe empezar con https://.'],
+    [
+      { rules_url: `https://example.com/${'a'.repeat(240)}` },
+      'El enlace puede tener hasta 255 caracteres.',
+    ],
+  ])('checks the tournament before saving it: %j', async (wrong, message) => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(NEW, { token: '1|abc' })
+
+    await fillIn(wrapper, { ...clausura, ...wrong })
+
+    expect(wrapper.text()).toContain(message)
+    expect(router.currentRoute.value.name).toBe('tournament-new')
+    expect(pendingCount.value).toBe(0)
+    expect(calls(fetchMock, 'POST', '/leagues/3/tournaments')).toHaveLength(0)
+  })
+
+  it('says everything that is missing at once', async () => {
+    apiOfLiga()
+    const { wrapper } = await mountApp(NEW, { token: '1|abc' })
+
+    await formShown(wrapper)
+    await wrapper.get('form').trigger('submit')
+
+    expect(wrapper.text()).toContain('Escribe el nombre del torneo.')
+    expect(wrapper.text()).toContain('Escribe una descripción del torneo.')
+    expect(wrapper.text()).toContain('Escribe el enlace al reglamento.')
+  })
+
+  it('takes fields of up to 255 characters', async () => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(NEW, { token: '1|abc' })
+    const link255 = `https://example.com/${'a'.repeat(235)}`
+
+    await fillIn(wrapper, {
+      tournament_name: 'a'.repeat(255),
+      description: 'b'.repeat(255),
+      rules_url: link255,
+    })
+
+    expect(link255).toHaveLength(255)
+    await inLeague(router)
+    await vi.waitFor(() =>
+      expect(calls(fetchMock, 'POST', '/leagues/3/tournaments')).toHaveLength(1),
+    )
+  })
+
+  it('creates the tournament once, however many times it is sent', async () => {
+    apiOfLiga()
+    const { wrapper, router } = await mountApp(NEW, { token: '1|abc' })
+    await formShown(wrapper)
+    failingFetch()
+    await fields(wrapper).name.setValue(clausura.tournament_name)
+    await fields(wrapper).description.setValue(clausura.description)
+    await fields(wrapper).rules.setValue(clausura.rules_url)
+
+    await wrapper.get('form').trigger('submit')
+    await wrapper.get('form').trigger('submit')
+
+    await inLeague(router)
+    expect(pendingCount.value).toBe(1)
+    await settle()
+  })
+
+  it('has no form for anyone but the responsible user', async () => {
+    const fetchMock = apiOfLiga({ '/leagues': () => ok([ligaNorte]) })
+    const { wrapper } = await mountApp(NEW, { token: '1|abc' })
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        'Solo el responsable de la liga puede crear torneos en ella.',
+      ),
+    )
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Aparecerá en')
+    expect(calls(fetchMock, 'POST', '/leagues/3/tournaments')).toHaveLength(0)
+  })
+
+  it.each([
+    ['there are no leagues', []],
+    ['it is not in the list', [{ ...ligaDeAna, id: 4 }]],
+  ])('says the league was not found when %s', async (_case, leagues) => {
+    apiOfLiga({ '/leagues': () => ok(leagues) })
+    const { wrapper } = await mountApp(NEW, { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('No encontramos esta liga.'))
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(link(wrapper, '‹ Liga')).toBeDefined()
+  })
+
+  it('waits for what it needs, and says why when it cannot get it', async () => {
+    const leagues = deferred<Response>()
+    apiOfLiga({ '/leagues': () => leagues.promise })
+    const { wrapper } = await mountApp(NEW, { token: '1|abc' })
+
+    expect(wrapper.text()).toContain('Cargando…')
+    expect(wrapper.find('form').exists()).toBe(false)
+
+    leagues.resolve(jsonResponse(500, { message: 'Server Error' }))
+
+    await vi.waitFor(() =>
+      expect(wrapper.get('[role="alert"]').text()).toBe(
+        'Montana tiene un problema temporal. Inténtalo de nuevo en unos minutos.',
+      ),
+    )
+    expect(wrapper.find('form').exists()).toBe(false)
+  })
+
+  it('goes back to the league', async () => {
+    apiOfLiga()
+    const { wrapper, router } = await mountApp(NEW, { token: '1|abc' })
+    await formShown(wrapper)
+
+    await link(wrapper, '‹ Liga Norte')?.trigger('click')
+
+    await inLeague(router)
+    expect(pendingCount.value).toBe(0)
+  })
+})
+
+describe('TournamentFormView, editing', () => {
+  it('is opened from the league by its responsible user, filled in', async () => {
+    apiOfLiga()
+    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    await vi.waitFor(() => expect(link(wrapper, 'Editar Apertura 2027')).toBeDefined())
+
+    expect(link(wrapper, 'Editar Apertura 2027')?.attributes('href')).toBe(EDIT)
+    await link(wrapper, 'Editar Apertura 2027')?.trigger('click')
+
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('tournament-edit'))
+    await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Editar torneo'))
+    await formShown(wrapper)
+    expect(fields(wrapper).name.element.value).toBe('Apertura 2027')
+    expect(fields(wrapper).description.element.value).toBe('Torneo de 8 jornadas.')
+    expect(fields(wrapper).rules.element.value).toBe('https://example.com/reglamento.pdf')
+    expect(button(wrapper, 'Guardar cambios').exists()).toBe(true)
+  })
+
+  it('saves the changes and shows them in the league', async () => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+
+    await fillIn(wrapper, { tournament_name: ' Apertura 2027 (varonil) ' })
+
+    await inLeague(router)
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(1))
+    const [, init] = calls(fetchMock, 'PUT', '/tournaments/11')[0]!
+    expect(JSON.parse(String(init?.body))).toEqual({
+      tournament_name: 'Apertura 2027 (varonil)',
+      description: 'Torneo de 8 jornadas.',
+      rules_url: 'https://example.com/reglamento.pdf',
+    })
+    expect(init?.headers).toMatchObject({ 'Idempotency-Key': expect.any(String) })
+    await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027 (varonil)']))
+    await vi.waitFor(() => expect(tournamentsCard(wrapper).text()).not.toContain('Por enviar'))
+  })
+
+  it('changes a tournament without signal, and starts from that change next time', async () => {
+    apiOfLiga()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+    failingFetch()
+
+    await fillIn(wrapper, clausura)
+
+    await inLeague(router)
+    await vi.waitFor(() => expect(names(wrapper)).toEqual(['Clausura 2027']))
+    expect(tournamentsCard(wrapper).text()).toContain('Por enviar')
+    expect(tournamentsCard(wrapper).text()).toContain('Liguilla a ida y vuelta.')
+    expect(pendingCount.value).toBe(1)
+
+    // Still waiting to be sent: the form opens with what was typed.
+    await link(wrapper, 'Editar Clausura 2027')?.trigger('click')
+    await formShown(wrapper)
+    expect(fields(wrapper).name.element.value).toBe('Clausura 2027')
+    expect(fields(wrapper).rules.element.value).toBe('https://example.com/clausura.pdf')
+    expect(wrapper.text()).toContain(
+      'Sin señal: los cambios se guardarán en cuanto vuelva la conexión.',
+    )
+
+    // Once the API takes it, the saved list has the change too.
+    const fetchMock = apiOfLiga()
+    await flush()
+
+    expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(1)
+    await expect(readCache('league-tournaments:3')).resolves.toMatchObject({
+      data: [{ ...torneoApertura, ...clausura }],
+    })
+    expect(pendingCount.value).toBe(0)
+  })
+
+  it('sends nothing when nothing changed', async () => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+
+    await fillIn(wrapper, {})
+
+    await inLeague(router)
+    expect(pendingCount.value).toBe(0)
+    expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(0)
+  })
+
+  it('never replaces what the user typed with what arrives later', async () => {
+    const list = deferred<Response>()
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027']))
+    fetchMock.mockClear()
+    apiOfLiga({ '/leagues/3/tournaments': () => list.promise })
+
+    // The form opens from the saved copy while the list is still on its way.
+    await router.push(EDIT)
+    await formShown(wrapper)
+    await fields(wrapper).name.setValue('Apertura (corregido)')
+    list.resolve(ok([{ ...torneoApertura, tournament_name: 'Apertura 2027 renombrado' }]))
+    await settle()
+
+    expect(fields(wrapper).name.element.value).toBe('Apertura (corregido)')
+  })
+
+  it('takes the change back and explains why when the API refuses', async () => {
+    const message = 'El reglamento debe ser un enlace que empiece con https://.'
+    apiOfLiga({
+      '/tournaments/11': () =>
+        jsonResponse(400, { success: false, error: { rules_url: [message] } }),
+    })
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+
+    await fillIn(wrapper, clausura)
+
+    await inLeague(router)
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        `No se pudo guardar «Guardar el torneo Clausura 2027»: ${message}`,
+      ),
+    )
+    await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027']))
+  })
+
+  it('checks the changes before saving them', async () => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+
+    await fillIn(wrapper, { rules_url: 'http://example.com/reglamento.pdf' })
+
+    expect(wrapper.text()).toContain('El enlace debe empezar con https://.')
+    expect(router.currentRoute.value.name).toBe('tournament-edit')
+    expect(pendingCount.value).toBe(0)
+    expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(0)
+  })
+
+  it('says the tournament was not found', async () => {
+    apiOfLiga()
+    const { wrapper } = await mountApp('/ligas/3/torneos/99/editar', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('No encontramos este torneo.'))
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Eliminar torneo')
+  })
+
+  it('has no form for anyone but the responsible user', async () => {
+    apiOfLiga({ '/leagues': () => ok([ligaNorte]) })
+    const { wrapper } = await mountApp(EDIT, { token: '1|abc' })
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        'Solo el responsable de la liga puede modificar sus torneos.',
+      ),
+    )
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Eliminar torneo')
+  })
+})
+
+describe('TournamentFormView, deleting', () => {
+  it('asks before deleting, and can be called off', async () => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+
+    await button(wrapper, 'Eliminar torneo').trigger('click')
+
+    expect(wrapper.text()).toContain('¿Eliminar Apertura 2027? Dejará de aparecer en la liga.')
+    await button(wrapper, 'Cancelar').trigger('click')
+
+    expect(wrapper.text()).not.toContain('¿Eliminar Apertura 2027?')
+    expect(button(wrapper, 'Eliminar torneo').exists()).toBe(true)
+    expect(router.currentRoute.value.name).toBe('tournament-edit')
+    expect(pendingCount.value).toBe(0)
+    expect(calls(fetchMock, 'DELETE', '/tournaments/11')).toHaveLength(0)
+  })
+
+  it('deletes the tournament, which leaves its league', async () => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+
+    await button(wrapper, 'Eliminar torneo').trigger('click')
+    await button(wrapper, 'Sí, eliminar').trigger('click')
+
+    await inLeague(router)
+    await vi.waitFor(() => expect(calls(fetchMock, 'DELETE', '/tournaments/11')).toHaveLength(1))
+    const [, init] = calls(fetchMock, 'DELETE', '/tournaments/11')[0]!
+    expect(init?.body).toBeNull()
+    expect(init?.headers).toMatchObject({ 'Idempotency-Key': expect.any(String) })
+    await vi.waitFor(() =>
+      expect(tournamentsCard(wrapper).text()).toContain('Esta liga todavía no tiene torneos.'),
+    )
+    expect(names(wrapper)).toEqual([])
+    expect(wrapper.text()).not.toContain('No encontramos este torneo.')
+  })
+
+  it('deletes a tournament without signal: it is gone at once', async () => {
+    apiOfLiga()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+    failingFetch()
+
+    await button(wrapper, 'Eliminar torneo').trigger('click')
+    await button(wrapper, 'Sí, eliminar').trigger('click')
+
+    await inLeague(router)
+    await vi.waitFor(() =>
+      expect(tournamentsCard(wrapper).text()).toContain('Esta liga todavía no tiene torneos.'),
+    )
+    expect(pendingCount.value).toBe(1)
+    // Still saved until the API deletes it too.
+    await expect(readCache('league-tournaments:3')).resolves.toMatchObject({
+      data: [torneoApertura],
+    })
+
+    const fetchMock = apiOfLiga()
+    await flush()
+
+    expect(calls(fetchMock, 'DELETE', '/tournaments/11')).toHaveLength(1)
+    await expect(readCache('league-tournaments:3')).resolves.toMatchObject({ data: [] })
+    expect(pendingCount.value).toBe(0)
+  })
+
+  it('puts the tournament back and explains why when the API refuses', async () => {
+    const message = 'Solo el responsable de la liga puede eliminar sus torneos.'
+    apiOfLiga({ '/tournaments/11': () => jsonResponse(403, { success: false, message }) })
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+
+    await button(wrapper, 'Eliminar torneo').trigger('click')
+    await button(wrapper, 'Sí, eliminar').trigger('click')
+
+    await inLeague(router)
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        `No se pudo guardar «Eliminar el torneo Apertura 2027»: ${message}`,
+      ),
+    )
+    await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027']))
+  })
+
+  it('deletes it once, however many times it is confirmed', async () => {
+    apiOfLiga()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+    failingFetch()
+
+    await button(wrapper, 'Eliminar torneo').trigger('click')
+    const confirm = button(wrapper, 'Sí, eliminar')
+    await Promise.all([confirm.trigger('click'), confirm.trigger('click')])
+
+    await inLeague(router)
+    expect(pendingCount.value).toBe(1)
+    await settle()
+  })
+})

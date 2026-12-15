@@ -24,15 +24,20 @@ describe('router', () => {
     expect(route.query).toEqual({})
   })
 
-  it.each(['/?tab=equipos', '/ligas/5', '/equipos/7', '/equipos/nuevo', '/perfil'])(
-    'asks visitors to sign in before opening %s',
-    async (path) => {
-      const route = await visit(path)
+  it.each([
+    '/?tab=equipos',
+    '/ligas/5',
+    '/ligas/5/torneos/nuevo',
+    '/ligas/5/torneos/11/editar',
+    '/equipos/7',
+    '/equipos/nuevo',
+    '/perfil',
+  ])('asks visitors to sign in before opening %s', async (path) => {
+    const route = await visit(path)
 
-      expect(route.name).toBe('login')
-      expect(route.query.redirect).toBe(path)
-    },
-  )
+    expect(route.name).toBe('login')
+    expect(route.query.redirect).toBe(path)
+  })
 
   it('opens a team for signed-in users', async () => {
     const route = await visit('/equipos/7', '1|abc')
@@ -56,6 +61,20 @@ describe('router', () => {
     expect(route.params.id).toBe('5')
   })
 
+  it('opens the form to create a tournament in a league', async () => {
+    const route = await visit('/ligas/5/torneos/nuevo', '1|abc')
+
+    expect(route.name).toBe('tournament-new')
+    expect(route.params).toEqual({ id: '5' })
+  })
+
+  it('opens the form to edit a tournament', async () => {
+    const route = await visit('/ligas/5/torneos/11/editar', '1|abc')
+
+    expect(route.name).toBe('tournament-edit')
+    expect(route.params).toEqual({ id: '5', tournamentId: '11' })
+  })
+
   it('lets visitors create an account', async () => {
     expect((await visit('/registro')).name).toBe('register')
   })
@@ -67,10 +86,13 @@ describe('router', () => {
     },
   )
 
-  it.each(['/no-existe', '/ligas/abc', '/equipos/abc'])(
-    'sends unknown addresses like %s home',
-    async (path) => {
-      expect((await visit(path, '1|abc')).name).toBe('home')
-    },
-  )
+  it.each([
+    '/no-existe',
+    '/ligas/abc',
+    '/ligas/5/torneos',
+    '/ligas/5/torneos/abc/editar',
+    '/equipos/abc',
+  ])('sends unknown addresses like %s home', async (path) => {
+    expect((await visit(path, '1|abc')).name).toBe('home')
+  })
 })

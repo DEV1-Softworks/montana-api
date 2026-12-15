@@ -66,6 +66,22 @@ export function safeExternalUrl(value: string): string | null {
   }
 }
 
+/**
+ * Whether what someone typed is a link the API takes where it asks for an
+ * `https://` one, such as a tournament's rules.
+ */
+export function isHttpsUrl(value: string): boolean {
+  if (!/^https:\/\/\S+$/i.test(value)) {
+    return false
+  }
+
+  try {
+    return new URL(value).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 /** A link that opens the phone's maps app at these coordinates, or null if they are not valid. */
 export function mapUrl(latitude: string, longitude: string): string | null {
   const lat = latitude.trim() === '' ? NaN : Number(latitude)
