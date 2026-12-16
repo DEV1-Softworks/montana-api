@@ -234,6 +234,7 @@ return [
         'password' => 'contraseña',
         'c_password' => 'confirmación de contraseña',
         'device_id' => 'dispositivo',
+        'token' => 'código del enlace',
 
         // Profiles
         'first_name' => 'nombre',

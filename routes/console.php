@@ -14,3 +14,6 @@ Schedule::command('disposable:update')->daily();
 
 // Forget Idempotency-Keys older than IdempotencyKey::RETENTION_DAYS.
 Schedule::command('model:prune', ['--model' => [IdempotencyKey::class]])->daily();
+
+// Forget password reset links that expired without being used.
+Schedule::command('auth:clear-resets')->daily();

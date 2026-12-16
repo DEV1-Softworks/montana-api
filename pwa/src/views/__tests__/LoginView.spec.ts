@@ -24,6 +24,17 @@ describe('LoginView', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('leads to recovering a forgotten password', async () => {
+    const { wrapper, router } = await mountApp('/login')
+
+    await wrapper
+      .findAll('a')
+      .find((link) => link.text() === '¿Olvidaste tu contraseña?')!
+      .trigger('click')
+
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('password-forgot'))
+  })
+
   it('signs in and opens home', async () => {
     const fetchMock = fakeApi()
     const { wrapper, router } = await mountApp('/login')

@@ -25,6 +25,18 @@ class AppServiceProvider extends ServiceProvider
     public const LOGIN_ATTEMPTS_PER_MINUTE = 5;
 
     /**
+     * Requests for a password reset link in a minute from one IP address.
+     * People at a venue may share one, so it leaves room for several.
+     */
+    public const PASSWORD_LINKS_PER_MINUTE = 10;
+
+    /**
+     * Requests for a password reset link in an hour for one email, from
+     * anywhere, so nobody can fill someone's inbox with them.
+     */
+    public const PASSWORD_LINKS_PER_EMAIL_PER_HOUR = 5;
+
+    /**
      * Register any application services.
      */
     public function register(): void
@@ -51,16 +63,41 @@ class AppServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('login', function (Request $request) {
-            // The same email typed with different capitals is the same account.
-            $email = $request->input('email');
-            $email = is_string($email) ? Str::lower(trim($email)) : '';
-
             return Limit::perMinute(self::LOGIN_ATTEMPTS_PER_MINUTE)
-                ->by($email.'|'.$request->ip())
+                ->by($this->emailIn($request).'|'.$request->ip())
                 ->response(fn (Request $request, array $headers) => response()->json([
                     'success' => false,
                     'message' => 'Demasiados intentos de inicio de sesión. Espera un minuto e inténtalo de nuevo.',
                 ], 429, $headers));
         });
+
+        RateLimiter::for('password-forgot', function (Request $request) {
+            $response = fn (Request $request, array $headers) => response()->json([
+                'success' => false,
+                'message' => 'Pediste demasiados enlaces. Espera un rato e inténtalo de nuevo.',
+            ], 429, $headers);
+
+            $limits = [
+                Limit::perMinute(self::PASSWORD_LINKS_PER_MINUTE)->by('ip:'.$request->ip())->response($response),
+            ];
+
+            // Without an email the request is turned down, not counted for anyone.
+            if ('' !== $email = $this->emailIn($request)) {
+                $limits[] = Limit::perHour(self::PASSWORD_LINKS_PER_EMAIL_PER_HOUR)->by('email:'.$email)->response($response);
+            }
+
+            return $limits;
+        });
+    }
+
+    /**
+     * The email in a request, or '' without one. The same email typed with
+     * different capitals is the same account.
+     */
+    private function emailIn(Request $request): string
+    {
+        $email = $request->input('email');
+
+        return is_string($email) ? Str::lower(trim($email)) : '';
     }
 }
