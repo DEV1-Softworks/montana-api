@@ -73,6 +73,18 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* At least as tall as the screen, so what follows a short page is at the bottom. */
+#app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+#app > main {
+  flex: 1 0 auto;
+}
+
 h1,
 h2,
 h3,

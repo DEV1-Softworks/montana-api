@@ -39,26 +39,41 @@ function close(): void {
 </template>
 
 <style scoped>
+/*
+ * Stays at the bottom of the screen, but with a place of its own after the
+ * page: scrolling to the end brings everything out from under it. Fixed, it
+ * would cover the end of the page, such as a form's button, for good.
+ */
 .toast {
-  position: fixed;
-  right: var(--space-4);
+  position: sticky;
   bottom: calc(var(--space-4) + var(--safe-bottom));
-  left: var(--space-4);
   z-index: 20;
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  width: calc(100% - 2 * var(--space-4));
   max-width: var(--content-width);
-  margin: 0 auto;
-  padding: var(--space-4);
+  margin: 0 auto calc(var(--space-4) + var(--safe-bottom));
+  padding: var(--space-3) var(--space-4);
   border-radius: var(--radius);
   background: var(--color-text);
   color: var(--color-background);
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
 }
 
+/* Beside the buttons when both fit, so it takes little of a small screen. */
+.toast p {
+  flex: 1 1 8rem;
+}
+
 .toast__actions {
   display: flex;
   gap: var(--space-2);
+}
+
+/* Moving to a field or button with the keyboard scrolls it clear of the notice. */
+:global(html:has(.toast)) {
+  scroll-padding-bottom: 10rem;
 }
 </style>
