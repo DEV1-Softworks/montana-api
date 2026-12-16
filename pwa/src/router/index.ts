@@ -27,13 +27,19 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/teams/new',
     name: 'team-new',
-    component: () => import('@/views/CreateTeamView.vue'),
+    component: () => import('@/views/TeamFormView.vue'),
     meta: { requiresAuth: true },
   },
   {
     path: '/teams/:id(\\d+)',
     name: 'team',
     component: () => import('@/views/TeamView.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
+    path: '/teams/:id(\\d+)/edit',
+    name: 'team-edit',
+    component: () => import('@/views/TeamFormView.vue'),
     meta: { requiresAuth: true },
   },
   {

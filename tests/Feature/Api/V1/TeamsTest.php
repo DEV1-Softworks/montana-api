@@ -183,6 +183,25 @@ class TeamsTest extends TestCase
         $this->assertSame('Team Rex 2', $team->fresh()->team_name);
     }
 
+    public function test_updating_keeps_what_is_not_sent(): void
+    {
+        $captain = Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->create([
+            'captain_user_id' => $captain->id,
+            'team_logo' => 'https://example.com/logo.png',
+            'brochure' => 'Equipo fundado en el barrio.',
+        ]);
+
+        // All the web app sends.
+        $this->putJson("/api/v1/teams/{$team->id}", ['team_name' => 'Halcones', 'foundation_date' => '2024-02-01'])
+            ->assertOk();
+
+        $team->refresh();
+        $this->assertSame('Halcones', $team->team_name);
+        $this->assertSame('https://example.com/logo.png', $team->team_logo);
+        $this->assertSame('Equipo fundado en el barrio.', $team->brochure);
+    }
+
     public function test_update_validates_input(): void
     {
         $user = Sanctum::actingAs(User::factory()->create());

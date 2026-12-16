@@ -15,6 +15,7 @@ import {
   rosterCacheKey,
   rosterWithPendingChanges,
   teamCacheKey,
+  teamsWithPendingChanges,
   type TeamMember,
 } from '@/api/teams'
 import AppAlert from '@/components/AppAlert.vue'
@@ -52,6 +53,14 @@ onMounted(() => {
 const myId = computed(() => me.data.value?.id)
 
 const isCaptain = computed(() => myTeams.data.value?.some((mine) => mine.id === teamId) ?? false)
+
+// The team with a change still waiting to be sent: null when it doesn't
+// exist or is being deleted, and undefined while nothing is known.
+const shownTeam = computed(() => {
+  const saved = team.data.value
+
+  return saved ? (teamsWithPendingChanges([saved], pendingEntries.value)[0] ?? null) : saved
+})
 
 const collator = new Intl.Collator('es-MX', { sensitivity: 'base' })
 
@@ -98,7 +107,7 @@ const addNotice = computed(() => noticeFor(true))
 async function drop(member: TeamMember): Promise<void> {
   confirming.value = null
   lastChange.value = { added: false, member }
-  await enqueue(dropPlayer(teamId, member, team.data.value?.team_name))
+  await enqueue(dropPlayer(teamId, member, teamName.value))
 }
 
 // Adding a player: the captain finds them by the email they signed up
@@ -181,7 +190,7 @@ const leftDuringVisit = ref(false)
 const hasLeft = computed(() => leaving.value || (leftDuringVisit.value && !onRoster.value))
 const canLeave = computed(() => onRoster.value && !leaving.value)
 const confirmingLeave = ref(false)
-const teamName = computed(() => team.data.value?.team_name)
+const teamName = computed(() => shownTeam.value?.team_name)
 
 async function leave(): Promise<void> {
   if (myId.value === undefined) {
@@ -203,20 +212,24 @@ async function leave(): Promise<void> {
       loading-text="Cargando el equipo…"
       empty-text="No encontramos este equipo."
     >
-      <template #default="{ data }">
-        <header v-if="data" class="intro">
-          <h1 class="page__title">{{ data.team_name }}</h1>
-          <p v-if="formatDate(data.foundation_date)" class="muted">
-            Fundado el {{ formatDate(data.foundation_date) }}
-          </p>
-        </header>
-        <p v-else class="muted">No encontramos este equipo.</p>
-      </template>
+      <header v-if="shownTeam" class="intro">
+        <h1 class="page__title">{{ shownTeam.team_name }}</h1>
+        <p v-if="shownTeam.pending" class="muted">Por enviar</p>
+        <p v-if="formatDate(shownTeam.foundation_date)" class="muted">
+          Fundado el {{ formatDate(shownTeam.foundation_date) }}
+        </p>
+        <div v-if="isCaptain">
+          <AppButton :to="{ name: 'team-edit', params: { id: teamId } }" variant="secondary">
+            Editar equipo
+          </AppButton>
+        </div>
+      </header>
+      <p v-else class="muted">No encontramos este equipo.</p>
     </ResourceBlock>
 
     <DataFreshness :resources="[team, members, myTeams, me]" />
 
-    <section class="card" aria-labelledby="players-title">
+    <section v-if="shownTeam !== null" class="card" aria-labelledby="players-title">
       <h2 id="players-title" class="card__title">Jugadores</h2>
       <template v-if="hasLeft">
         <AppAlert tone="success">
@@ -288,7 +301,11 @@ async function leave(): Promise<void> {
       </ResourceBlock>
     </section>
 
-    <section v-if="isCaptain && !hasLeft" class="card" aria-labelledby="add-title">
+    <section
+      v-if="isCaptain && !hasLeft && shownTeam !== null"
+      class="card"
+      aria-labelledby="add-title"
+    >
       <h2 id="add-title" class="card__title">Agregar jugador</h2>
       <AppAlert v-if="addNotice" tone="success">{{ addNotice }}</AppAlert>
       <AppAlert v-if="!isOnline" tone="info"> Necesitas conexión para buscar jugadores. </AppAlert>

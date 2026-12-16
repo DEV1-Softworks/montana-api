@@ -29,6 +29,7 @@ import { updateSavedData } from '../saved'
 import {
   addPlayer,
   createTeam,
+  deleteTeam,
   dropPlayer,
   droppedPlayers,
   fetchMyTeams,
@@ -42,7 +43,9 @@ import {
   rememberCreatedTeam,
   rosterWithPendingChanges,
   teamsBeingCreated,
+  teamsWithPendingChanges,
   updateSavedTeams,
+  updateTeam,
   type TeamMember,
 } from '../teams'
 
@@ -527,6 +530,91 @@ describe('creating a team', () => {
 
     await expect(readCache('teams')).resolves.toMatchObject({ data: [teamRex] })
     await expect(readCache('team:12')).resolves.toBeUndefined()
+  })
+})
+
+describe('changing and deleting a team', () => {
+  const otro = { ...teamRex, id: 8, team_name: 'Pumas' }
+
+  it('describes the changes for the outbox', () => {
+    expect(updateTeam(7, { ...teamRex, ...nuevos })).toEqual({
+      method: 'PUT',
+      path: '/teams/7',
+      body: nuevos,
+      label: 'Guardar el equipo Halcones',
+    })
+    expect(deleteTeam(7, 'Team Rex')).toEqual({
+      method: 'DELETE',
+      path: '/teams/7',
+      label: 'Eliminar el equipo Team Rex',
+    })
+  })
+
+  it('shows teams as they will be once the queued changes are sent', () => {
+    const aguilas = { team_name: 'Águilas', foundation_date: '2020-01-01' }
+
+    expect(teamsWithPendingChanges([teamRex, otro], [])).toEqual([
+      { ...teamRex, pending: false },
+      { ...otro, pending: false },
+    ])
+    expect(
+      teamsWithPendingChanges(
+        [teamRex, otro],
+        [queued(updateTeam(7, nuevos)), queued(updateTeam(7, aguilas))],
+      ),
+    ).toEqual([
+      { ...teamRex, ...aguilas, pending: true },
+      { ...otro, pending: false },
+    ])
+    expect(
+      teamsWithPendingChanges(
+        [teamRex, otro],
+        [queued(updateTeam(7, nuevos)), queued(deleteTeam(7, 'Halcones'))],
+      ),
+    ).toEqual([{ ...otro, pending: false }])
+  })
+
+  it('ignores teams it does not have, changes it cannot read and other changes', () => {
+    const others = [
+      queued(updateTeam(99, nuevos)),
+      queued(deleteTeam(99, 'Otro')),
+      queued({ ...updateTeam(7, nuevos), body: { team_name: 'Sin fecha' } }),
+      queued({ ...updateTeam(7, nuevos), method: 'POST' }),
+      queued(createTeam(nuevos)),
+      queued(dropPlayer(7, anaOnRex)),
+    ]
+
+    expect(teamsWithPendingChanges([teamRex], others)).toEqual([{ ...teamRex, pending: false }])
+  })
+
+  it('gives a changed team its new fields everywhere it is saved', async () => {
+    await writeCache('teams', [teamRex, otro])
+    await writeCache('player-teams', [otro, teamRex])
+    await writeCache('team:7', teamRex)
+
+    await updateSavedTeams(queued(updateTeam(7, nuevos)), { success: true })
+
+    const changed = { ...teamRex, ...nuevos }
+    await expect(readCache('teams')).resolves.toMatchObject({ data: [changed, otro] })
+    // This list goes by name: Halcones comes before Pumas.
+    await expect(readCache('player-teams')).resolves.toMatchObject({ data: [changed, otro] })
+    await expect(readCache('team:7')).resolves.toMatchObject({ data: changed })
+  })
+
+  it('takes a deleted team off everywhere, and forgets its players', async () => {
+    await writeCache('teams', [teamRex, otro])
+    await writeCache('player-teams', [teamRex])
+    await writeCache('team:7', teamRex)
+    await writeCache('team-members:7', [anaOnRex])
+
+    await updateSavedTeams(queued(deleteTeam(7, 'Team Rex')), { success: true })
+    // A change to it sent afterwards doesn't bring it back.
+    await updateSavedTeams(queued(updateTeam(7, nuevos)), { success: true })
+
+    await expect(readCache('teams')).resolves.toMatchObject({ data: [otro] })
+    await expect(readCache('player-teams')).resolves.toMatchObject({ data: [] })
+    await expect(readCache('team:7')).resolves.toMatchObject({ data: null })
+    await expect(readCache('team-members:7')).resolves.toMatchObject({ data: [] })
   })
 })
 

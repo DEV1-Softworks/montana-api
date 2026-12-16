@@ -33,6 +33,7 @@ describe('router', () => {
     '/leagues/5/tournaments/11/edit',
     '/teams/7',
     '/teams/new',
+    '/teams/7/edit',
     '/profile',
   ])('asks visitors to sign in before opening %s', async (path) => {
     const route = await visit(path)
@@ -50,6 +51,13 @@ describe('router', () => {
 
   it('opens the form to create a team for signed-in users', async () => {
     expect((await visit('/teams/new', '1|abc')).name).toBe('team-new')
+  })
+
+  it('opens the form to edit a team', async () => {
+    const route = await visit('/teams/7/edit', '1|abc')
+
+    expect(route.name).toBe('team-edit')
+    expect(route.params).toEqual({ id: '7' })
   })
 
   it('opens the profile form for signed-in users', async () => {
@@ -104,6 +112,7 @@ describe('router', () => {
     '/leagues/5/tournaments',
     '/leagues/5/tournaments/abc/edit',
     '/teams/abc',
+    '/teams/abc/edit',
   ])('sends unknown addresses like %s home', async (path) => {
     expect((await visit(path, '1|abc')).name).toBe('home')
   })
