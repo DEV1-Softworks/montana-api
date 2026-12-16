@@ -164,12 +164,13 @@ describe('TeamView', () => {
 })
 
 describe('TeamView, dropping players', () => {
-  it('lets only the captain drop players', async () => {
+  it('lets only the captain drop players, and edit the team', async () => {
     fakeApi({ '/teams/7': () => ok(teamRex), '/teams/7/members': () => members([anaOnRex]) })
     const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => expect(players(wrapper)).toEqual(['Ana López']))
     expect(wrapper.findAll('button').map((each) => each.text())).not.toContain('Quitar')
+    expect(wrapper.findAll('a').map((each) => each.text())).not.toContain('Editar equipo')
   })
 
   it('asks before dropping a player, and can be cancelled', async () => {

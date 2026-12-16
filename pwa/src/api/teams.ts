@@ -144,8 +144,8 @@ export function leaveTeam(teamId: number, userId: number, teamName?: string): Ne
   }
 }
 
-/** What it takes to create a team. */
-export interface NewTeam {
+/** What a captain fills in to create or change a team. */
+export interface TeamFields {
   team_name: string
   /** A calendar date, "2026-12-05". */
   foundation_date: string
@@ -155,7 +155,7 @@ export interface NewTeam {
  * The change that creates a team captained by the signed-in user, for the
  * outbox. The API answers with the new team (see rememberCreatedTeam).
  */
-export function createTeam(team: NewTeam): NewChange {
+export function createTeam(team: TeamFields): NewChange {
   return {
     method: 'POST',
     path: CREATE_TEAM_PATH,
@@ -164,7 +164,41 @@ export function createTeam(team: NewTeam): NewChange {
   }
 }
 
-export interface TeamBeingCreated extends NewTeam {
+/**
+ * The change that replaces a team's name and foundation date, for the
+ * outbox. Only the captain may send it. The API keeps what it isn't sent,
+ * such as the logo.
+ */
+export function updateTeam(teamId: number, team: TeamFields): NewChange {
+  return {
+    method: 'PUT',
+    path: `/teams/${teamId}`,
+    body: { team_name: team.team_name, foundation_date: team.foundation_date },
+    label: `Guardar el equipo ${team.team_name}`,
+  }
+}
+
+/** The change that deletes a team, for the outbox. Only the captain may send it. */
+export function deleteTeam(teamId: number, teamName: string): NewChange {
+  return {
+    method: 'DELETE',
+    path: `/teams/${teamId}`,
+    label: `Eliminar el equipo ${teamName}`,
+  }
+}
+
+/** The team fields an outbox change sends, if it sends them. */
+function teamFields(entry: OutboxEntry): TeamFields | null {
+  const body = entry.body
+
+  return isRecord(body) &&
+    typeof body.team_name === 'string' &&
+    typeof body.foundation_date === 'string'
+    ? { team_name: body.team_name, foundation_date: body.foundation_date }
+    : null
+}
+
+export interface TeamBeingCreated extends TeamFields {
   /** The queued change's id: the team has none until the API creates it. */
   key: string
 }
@@ -176,15 +210,59 @@ function isCreateTeam(entry: OutboxEntry): boolean {
 /** The teams these outbox changes create, in the order they were made. */
 export function teamsBeingCreated(entries: OutboxEntry[]): TeamBeingCreated[] {
   return entries.flatMap((entry) => {
-    const body = entry.body
+    const fields = isCreateTeam(entry) ? teamFields(entry) : null
 
-    return isCreateTeam(entry) &&
-      isRecord(body) &&
-      typeof body.team_name === 'string' &&
-      typeof body.foundation_date === 'string'
-      ? [{ key: entry.id, team_name: body.team_name, foundation_date: body.foundation_date }]
-      : []
+    return fields ? [{ key: entry.id, ...fields }] : []
   })
+}
+
+/** What an outbox change does to a team that exists: new fields, or null to delete it. */
+function teamChange(entry: OutboxEntry): { teamId: number; fields: TeamFields | null } | null {
+  const path = /^\/teams\/(\d+)$/.exec(entry.path)
+
+  if (!path) {
+    return null
+  }
+
+  const teamId = Number(path[1])
+
+  if (entry.method === 'DELETE') {
+    return { teamId, fields: null }
+  }
+
+  const fields = entry.method === 'PUT' ? teamFields(entry) : null
+
+  return fields && { teamId, fields }
+}
+
+export interface ListedTeam extends Team {
+  /** Changed on this device; the API doesn't have the change yet. */
+  pending: boolean
+}
+
+/**
+ * These teams as they will be once the changes waiting in the outbox are
+ * sent, applied in the order they were made: changed ones show their new
+ * fields (marked pending) and deleted ones leave. So a change shows at
+ * once, signal or not.
+ */
+export function teamsWithPendingChanges(teams: Team[], entries: OutboxEntry[]): ListedTeam[] {
+  const listed = new Map<number, ListedTeam>(
+    teams.map((team) => [team.id, { ...team, pending: false }]),
+  )
+
+  for (const entry of entries) {
+    const change = teamChange(entry)
+    const current = change && listed.get(change.teamId)
+
+    if (current && change.fields) {
+      listed.set(current.id, { ...current, ...change.fields, pending: true })
+    } else if (current) {
+      listed.delete(current.id)
+    }
+  }
+
+  return [...listed.values()]
 }
 
 interface MemberBody {
@@ -309,6 +387,11 @@ export async function forgetDroppedPlayer(entry: OutboxEntry): Promise<void> {
 
 const collator = new Intl.Collator('es-MX', { sensitivity: 'base' })
 
+/** Teams in the order GET /user/teams lists them. */
+function byName(teams: Team[]): Team[] {
+  return [...teams].sort((a, b) => collator.compare(a.team_name, b.team_name))
+}
+
 /**
  * Once the API has added a player, put them on the saved roster too, so the
  * team keeps showing them after the change leaves the outbox, even without
@@ -330,9 +413,7 @@ export async function rememberAddedPlayer(entry: OutboxEntry): Promise<void> {
 
   if (team && (await signedInUserId()) === player.user_id) {
     await updateCache<Team[]>(PLAYER_TEAMS_KEY, (teams) =>
-      teams.some((each) => each.id === team.id)
-        ? teams
-        : [...teams, team].sort((a, b) => collator.compare(a.team_name, b.team_name)),
+      teams.some((each) => each.id === team.id) ? teams : byName([...teams, team]),
     )
   }
 }
@@ -367,9 +448,44 @@ export async function rememberCreatedTeam(entry: OutboxEntry, response: unknown)
   await writeCache<TeamMember[]>(rosterCacheKey(team.id), [])
 }
 
+/**
+ * Once the API has changed or deleted a team, do the same everywhere it is
+ * saved: the teams the user captains, the ones they play on (a captain may
+ * also play) and its own page. A deleted team's players are forgotten too.
+ * Other changes are left alone.
+ */
+export async function updateSavedTeam(entry: OutboxEntry): Promise<void> {
+  const change = teamChange(entry)
+
+  if (!change) {
+    return
+  }
+
+  const { teamId, fields } = change
+
+  if (!fields) {
+    const without = (teams: Team[]) => teams.filter((team) => team.id !== teamId)
+
+    await updateCache<Team[]>(MY_TEAMS_KEY, without)
+    await updateCache<Team[]>(PLAYER_TEAMS_KEY, without)
+    await updateCache<Team | null>(teamCacheKey(teamId), () => null)
+    await updateCache<TeamMember[]>(rosterCacheKey(teamId), () => [])
+
+    return
+  }
+
+  const changed = (teams: Team[]) =>
+    teams.map((team) => (team.id === teamId ? { ...team, ...fields } : team))
+
+  await updateCache<Team[]>(MY_TEAMS_KEY, changed)
+  await updateCache<Team[]>(PLAYER_TEAMS_KEY, (teams) => byName(changed(teams)))
+  await updateCache<Team | null>(teamCacheKey(teamId), (team) => team && { ...team, ...fields })
+}
+
 /** Make the saved teams match a change the API accepted (see updateSavedData). */
 export async function updateSavedTeams(entry: OutboxEntry, response: unknown): Promise<void> {
   await rememberCreatedTeam(entry, response)
+  await updateSavedTeam(entry)
   await forgetDroppedPlayer(entry)
   await rememberAddedPlayer(entry)
 }

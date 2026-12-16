@@ -10,6 +10,7 @@ import {
   MY_TEAMS_KEY,
   PLAYER_TEAMS_KEY,
   teamsBeingCreated,
+  teamsWithPendingChanges,
 } from '@/api/teams'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
@@ -50,7 +51,7 @@ const needsProfile = computed(() => user.value !== undefined && profile.value ==
 const teamsIPlayOn = computed(() => {
   const myId = user.value?.id
 
-  return (playerTeams.data.value ?? []).filter(
+  return teamsWithPendingChanges(playerTeams.data.value ?? [], pendingEntries.value).filter(
     (team) => myId === undefined || !droppedPlayers(pendingEntries.value, team.id).has(myId),
   )
 })
@@ -58,7 +59,12 @@ const teamsIPlayOn = computed(() => {
 // Teams created on the device show at once, signal or not, until the API
 // creates them and they join the saved list (see rememberCreatedTeam).
 const newTeams = computed(() => teamsBeingCreated(pendingEntries.value))
-const hasSavedTeams = computed(() => (teams.data.value?.length ?? 0) > 0)
+// Teams being changed or deleted show that way right away too (see
+// updateSavedTeam).
+const savedTeams = teams.data
+const captainedTeams = computed(() =>
+  teamsWithPendingChanges(savedTeams.value ?? [], pendingEntries.value),
+)
 
 // Leagues being created, changed or deleted show that way right away too
 // (see updateSavedLeagues).
@@ -105,17 +111,19 @@ async function logout(): Promise<void> {
 
     <section class="card" aria-labelledby="teams-title">
       <h2 id="teams-title" class="card__title">Equipos que capitaneas</h2>
-      <TeamLinks v-if="newTeams.length > 0 && !hasSavedTeams" :teams="[]" :pending="newTeams" />
+      <TeamLinks
+        v-if="captainedTeams.length + newTeams.length > 0"
+        :teams="captainedTeams"
+        :pending="newTeams"
+      />
+      <p v-else-if="savedTeams !== undefined" class="muted">Todavía no capitaneas ningún equipo.</p>
+      <!-- Nothing saved yet: still loading, or why it couldn't. -->
       <ResourceBlock
         v-else
         :resource="teams"
         loading-text="Cargando tus equipos…"
         empty-text="Todavía no capitaneas ningún equipo."
-      >
-        <template #default="{ data }">
-          <TeamLinks :teams="data" :pending="newTeams" />
-        </template>
-      </ResourceBlock>
+      />
       <AppButton :to="{ name: 'team-new' }" variant="secondary" block>Crear equipo</AppButton>
     </section>
 
