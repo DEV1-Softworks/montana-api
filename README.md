@@ -257,7 +257,7 @@ A tournament belongs to one league, and only that league's responsible user may 
 - `POST` answers with the new tournament under `data`, as the list returns it, so clients learn its id.
 - The league comes from the address on create and never changes: a `league_id` in the request is ignored, so a tournament can't be put in, or moved to, another league.
 - Anyone else gets `403` ("Solo el responsable de la liga puede crear torneos en ella.", "… modificar sus torneos." or "… eliminar sus torneos."), before their input is checked.
-- `POST` to an unknown or deleted league gets `404` ("Liga no encontrada."). An unknown or deleted tournament gets `404` ("Torneo no encontrado."), and so does a tournament whose league was deleted: nobody is left to manage it.
+- Listing the tournaments of an unknown or deleted league, or creating one in it, gets `404` ("Liga no encontrada."). An unknown or deleted tournament gets `404` ("Torneo no encontrado."), and so does a tournament whose league was deleted: nobody is left to manage it.
 - A deleted tournament leaves its league's list.
 
 ## Tests

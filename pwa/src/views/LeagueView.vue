@@ -40,6 +40,9 @@ const league = computed(() =>
     (candidate) => candidate.id === leagueId,
   ),
 )
+// Known not to exist, or deleted. The API has no tournaments for it either,
+// and any still saved on the device went with it.
+const isGone = computed(() => leagues.data.value !== undefined && league.value === undefined)
 const map = computed(() =>
   league.value ? mapUrl(league.value.latitude, league.value.longitude) : null,
 )
@@ -85,9 +88,9 @@ function rulesUrl(tournament: ListedTournament): string | undefined {
       <p v-else class="muted">No encontramos esta liga.</p>
     </ResourceBlock>
 
-    <DataFreshness :resources="[leagues, tournaments, me]" />
+    <DataFreshness :resources="isGone ? [leagues, me] : [leagues, tournaments, me]" />
 
-    <section class="card" aria-labelledby="tournaments-title">
+    <section v-if="!isGone" class="card" aria-labelledby="tournaments-title">
       <h2 id="tournaments-title" class="card__title">Torneos</h2>
       <ul v-if="listed.length > 0" class="list">
         <li v-for="tournament in listed" :key="tournament.key" class="list__item">

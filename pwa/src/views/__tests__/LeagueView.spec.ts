@@ -132,6 +132,28 @@ describe('LeagueView', () => {
     expect(wrapper.find('h1').exists()).toBe(false)
   })
 
+  it('shows no tournaments of a deleted league, not even saved ones', async () => {
+    await writeCache('leagues', [ligaNorte])
+    await writeCache('league-tournaments:3', [torneoApertura])
+    const fetchMock = fakeApi({
+      '/leagues': () => ok([ligaSur]),
+      '/leagues/3/tournaments': () =>
+        jsonResponse(404, { success: false, message: 'Liga no encontrada.' }),
+    })
+    const { wrapper } = await mountApp('/leagues/3', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('No encontramos esta liga.'))
+    await vi.waitFor(() => expect(wrapper.get('.freshness').text()).toContain('Actualizado:'))
+    await settle()
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(
+      expect.arrayContaining([expect.stringMatching(/\/leagues\/3\/tournaments$/)]),
+    )
+    expect(wrapper.find('[aria-labelledby="tournaments-title"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Apertura 2027')
+    // The list of leagues did update: nothing failed.
+    expect(wrapper.text()).not.toContain('No se pudo actualizar')
+  })
+
   it('keeps showing the saved league without signal', async () => {
     await writeCache('leagues', [ligaNorte])
     await writeCache('league-tournaments:3', [torneoApertura])
