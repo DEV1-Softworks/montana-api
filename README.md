@@ -309,18 +309,18 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 
 | Address                 | Who        | What it shows                                                                                   |
 |-------------------------|------------|-------------------------------------------------------------------------------------------------|
-| `/app/bienvenida`       | Visitors   | What Montana is, with links to create an account or sign in. Visitors opening `/app/` land here. |
+| `/app/welcome`          | Visitors   | What Montana is, with links to create an account or sign in. Visitors opening `/app/` land here. |
 | `/app/login`            | Visitors   | Sign in                                                                                         |
-| `/app/registro`         | Visitors   | Create an account                                                                               |
+| `/app/register`         | Visitors   | Create an account                                                                               |
 | `/app/`                 | Signed in  | Home: greeting (`GET /user`), the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team being created shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
-| `/app/perfil`           | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
-| `/app/equipos/nuevo`    | Signed in  | Create a team, which the user captains: its name and foundation date (`POST /teams`), with or without signal |
-| `/app/equipos/{id}`     | Signed in  | A team: foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar" |
-| `/app/ligas/{id}`       | Signed in  | A league: address, a map link, and its tournaments with their rules (`GET /leagues/{id}/tournaments`). The league's responsible user can create and edit its tournaments from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
-| `/app/ligas/{id}/torneos/nuevo` | The league's responsible user | Create a tournament in the league: its name, a description and an `https://` link to its rules (`POST /leagues/{id}/tournaments`), with or without signal |
-| `/app/ligas/{id}/torneos/{tournamentId}/editar` | The league's responsible user | Change a tournament (`PUT /tournaments/{id}`) or delete it, after confirming (`DELETE /tournaments/{id}`), with or without signal. Anyone else is told that only the responsible user can |
+| `/app/profile`          | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
+| `/app/teams/new`        | Signed in  | Create a team, which the user captains: its name and foundation date (`POST /teams`), with or without signal |
+| `/app/teams/{id}`       | Signed in  | A team: foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar" |
+| `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their rules (`GET /leagues/{id}/tournaments`). The league's responsible user can create and edit its tournaments from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
+| `/app/leagues/{id}/tournaments/new` | The league's responsible user | Create a tournament in the league: its name, a description and an `https://` link to its rules (`POST /leagues/{id}/tournaments`), with or without signal |
+| `/app/leagues/{id}/tournaments/{tournamentId}/edit` | The league's responsible user | Change a tournament (`PUT /tournaments/{id}`) or delete it, after confirming (`DELETE /tournaments/{id}`), with or without signal. Anyone else is told that only the responsible user can |
 
-A visitor who opens a signed-in screen from a link, such as `/app/ligas/3`, is asked to sign in and then taken there. Signed-in users who open a visitor screen go home.
+A visitor who opens a signed-in screen from a link, such as `/app/leagues/3`, is asked to sign in and then taken there. Signed-in users who open a visitor screen go home.
 
 ### How it handles a bad connection
 
@@ -339,7 +339,7 @@ Signing in and creating an account need a connection.
 The build must run on deploy (`cd pwa && npm ci && npm run build`), since `public/app` is not committed. For the web server:
 
 - Serve over HTTPS: browsers only run service workers on secure origins (and `localhost`).
-- Send `Cache-Control: no-cache` for `/app/`, `/app/index.html` and `/app/sw.js`, so new versions are picked up. Laravel sends it for deep links such as `/app/registro`, but the web server answers `/app/` and the other files itself.
+- Send `Cache-Control: no-cache` for `/app/`, `/app/index.html` and `/app/sw.js`, so new versions are picked up. Laravel sends it for deep links such as `/app/register`, but the web server answers `/app/` and the other files itself.
 - Files in `/app/assets/` have hashed names and can be cached for a year (`Cache-Control: public, max-age=31536000, immutable`).
 - Enable gzip or Brotli for `.js`, `.css`, `.html` and `.svg`.
 - Send `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` with the files the web server answers itself, such as `/app/`. Laravel adds them only to what it answers (see [Security headers](#security-headers)). The web app's own policy is inside `index.html`, so it needs nothing here.
