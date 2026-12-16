@@ -27,6 +27,8 @@ describe('router', () => {
   it.each([
     '/?tab=equipos',
     '/leagues/5',
+    '/leagues/new',
+    '/leagues/5/edit',
     '/leagues/5/tournaments/new',
     '/leagues/5/tournaments/11/edit',
     '/teams/7',
@@ -61,6 +63,15 @@ describe('router', () => {
     expect(route.params.id).toBe('5')
   })
 
+  it('opens the forms to create and edit a league', async () => {
+    expect((await visit('/leagues/new', '1|abc')).name).toBe('league-new')
+
+    const route = await visit('/leagues/5/edit', '1|abc')
+
+    expect(route.name).toBe('league-edit')
+    expect(route.params).toEqual({ id: '5' })
+  })
+
   it('opens the form to create a tournament in a league', async () => {
     const route = await visit('/leagues/5/tournaments/new', '1|abc')
 
@@ -89,6 +100,7 @@ describe('router', () => {
   it.each([
     '/no-existe',
     '/leagues/abc',
+    '/leagues/abc/edit',
     '/leagues/5/tournaments',
     '/leagues/5/tournaments/abc/edit',
     '/teams/abc',

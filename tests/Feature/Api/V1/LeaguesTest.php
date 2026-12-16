@@ -62,6 +62,21 @@ class LeaguesTest extends TestCase
         ]);
     }
 
+    public function test_creating_a_league_answers_with_it_as_the_list_does(): void
+    {
+        $user = Sanctum::actingAs(User::factory()->create());
+
+        $created = $this->postJson('/api/v1/leagues', $this->leaguePayload())
+            ->assertOk()
+            ->assertJsonPath('message', 'Liga creada correctamente')
+            ->assertJsonPath('data.responsible_user_id', $user->id)
+            ->assertJsonPath('data.latitude', '19.4326')
+            ->assertJsonPath('data.longitude', '-99.1332')
+            ->json('data');
+
+        $this->getJson('/api/v1/leagues')->assertOk()->assertJsonPath('data', [$created]);
+    }
+
     public function test_a_league_cannot_be_created_in_someone_elses_name(): void
     {
         $user = Sanctum::actingAs(User::factory()->create());

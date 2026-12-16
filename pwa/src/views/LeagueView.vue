@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { fetchLeagueTournaments, fetchLeagues, leagueTournamentsKey } from '@/api/leagues'
+import {
+  fetchLeagueTournaments,
+  fetchLeagues,
+  LEAGUES_KEY,
+  leaguesWithPendingChanges,
+  leagueTournamentsKey,
+} from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
 import { tournamentsWithPendingChanges, type ListedTournament } from '@/api/tournaments'
 import AppButton from '@/components/AppButton.vue'
@@ -15,11 +21,11 @@ const leagueId = Number(useRoute().params.id)
 
 // The API has no single-league endpoint: the league comes from the saved
 // list of leagues, which the home screen also uses.
-const leagues = useAccountResource('leagues', fetchLeagues)
+const leagues = useAccountResource(LEAGUES_KEY, fetchLeagues)
 const tournaments = useAccountResource(leagueTournamentsKey(leagueId), (token) =>
   fetchLeagueTournaments(token, leagueId),
 )
-// Who is signed in: the league's responsible user may change its tournaments.
+// Who is signed in: the league's responsible user may change it and its tournaments.
 const me = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 
 onMounted(() => {
@@ -28,7 +34,12 @@ onMounted(() => {
   void me.load()
 })
 
-const league = computed(() => leagues.data.value?.find((candidate) => candidate.id === leagueId))
+// With a change to the league still waiting to be sent, and gone once deleted.
+const league = computed(() =>
+  leaguesWithPendingChanges(leagues.data.value ?? [], pendingEntries.value).find(
+    (candidate) => candidate.id === leagueId,
+  ),
+)
 const map = computed(() =>
   league.value ? mapUrl(league.value.latitude, league.value.longitude) : null,
 )
@@ -62,8 +73,14 @@ function rulesUrl(tournament: ListedTournament): string | undefined {
     >
       <header v-if="league" class="intro">
         <h1 class="page__title">{{ league.league_name }}</h1>
+        <p v-if="league.pending" class="muted">Por enviar</p>
         <p v-if="league.address">{{ league.address }}</p>
         <a v-if="map" :href="map" target="_blank" rel="noopener noreferrer">Ver en el mapa</a>
+        <div v-if="canManage">
+          <AppButton :to="{ name: 'league-edit', params: { id: leagueId } }" variant="secondary">
+            Editar liga
+          </AppButton>
+        </div>
       </header>
       <p v-else class="muted">No encontramos esta liga.</p>
     </ResourceBlock>
