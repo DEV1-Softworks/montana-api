@@ -36,7 +36,7 @@ describe('AppButton', () => {
       history: createMemoryHistory(),
       routes: [
         { path: '/', component: { render: () => null } },
-        { path: '/registro', name: 'register', component: { render: () => null } },
+        { path: '/register', name: 'register', component: { render: () => null } },
       ],
     })
     await router.push('/')
@@ -48,7 +48,7 @@ describe('AppButton', () => {
 
     const link = wrapper.get('a')
     expect(link.text()).toBe('Crear cuenta')
-    expect(link.attributes('href')).toBe('/registro')
+    expect(link.attributes('href')).toBe('/register')
     expect(link.classes()).toEqual(
       expect.arrayContaining(['button', 'button--secondary', 'button--block']),
     )

@@ -148,7 +148,7 @@ describe('ProfileView', () => {
 
   it('saves the profile and shows it at home', async () => {
     const fetchMock = apiSavingProfiles()
-    const { wrapper, router } = await mountApp('/perfil', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/profile', { token: '1|abc' })
 
     await fillIn(wrapper)
 
@@ -169,14 +169,14 @@ describe('ProfileView', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('Completa tu perfil'))
     failingFetch()
 
-    await router.push('/perfil')
+    await router.push('/profile')
     await fillIn(wrapper)
 
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'))
     await vi.waitFor(() => expect(wrapper.text()).toContain('Ana María López Garza'))
     expect(wrapper.text()).toContain('Por enviar')
     expect(wrapper.text()).not.toContain('Completa tu perfil')
-    expect(link(wrapper, 'Editar perfil').attributes('href')).toBe('/perfil')
+    expect(link(wrapper, 'Editar perfil').attributes('href')).toBe('/profile')
     expect(pendingCount.value).toBe(1)
 
     // The API saves it and answers with Ana as she is now.
@@ -196,7 +196,7 @@ describe('ProfileView', () => {
     const { wrapper, router } = await mountApp('/', { token: '1|abc' })
     await enqueue(saveProfile(saved))
 
-    await router.push('/perfil')
+    await router.push('/profile')
 
     await vi.waitFor(() => expect(valueOf(wrapper, 'Nombre')).toBe('Ana María'))
     expect(valueOf(wrapper, 'Teléfono')).toBe('8112345678')
@@ -210,7 +210,7 @@ describe('ProfileView', () => {
   it('fills in the profile when it arrives after the form opens', async () => {
     const answer = deferred<Response>()
     fakeApi({ '/user': () => answer.promise })
-    const { wrapper } = await mountApp('/perfil', { token: '1|abc' })
+    const { wrapper } = await mountApp('/profile', { token: '1|abc' })
     expect(valueOf(wrapper, 'Nombre')).toBe('')
 
     answer.resolve(ok(ana))
@@ -222,7 +222,7 @@ describe('ProfileView', () => {
   it('never replaces what the user typed', async () => {
     const answer = deferred<Response>()
     fakeApi({ '/user': () => answer.promise })
-    const { wrapper } = await mountApp('/perfil', { token: '1|abc' })
+    const { wrapper } = await mountApp('/profile', { token: '1|abc' })
     await field(wrapper, 'Nombre').setValue('Anita')
 
     answer.resolve(ok(ana))
@@ -238,7 +238,7 @@ describe('ProfileView', () => {
       profile: { ...ana.profile!, bloodtype: '8', gender: null, state: 40 },
     })
     const fetchMock = failingFetch()
-    const { wrapper } = await mountApp('/perfil', { token: '1|abc' })
+    const { wrapper } = await mountApp('/profile', { token: '1|abc' })
 
     await vi.waitFor(() => expect(chosen(wrapper, 'Tipo de sangre')).toBe('O−'))
     expect(chosen(wrapper, 'Género')).toBe('Elige una opción')
@@ -250,7 +250,7 @@ describe('ProfileView', () => {
   it('says it works without signal', async () => {
     resetConnectivity(false)
     const fetchMock = failingFetch()
-    const { wrapper } = await mountApp('/perfil', { token: '1|abc' })
+    const { wrapper } = await mountApp('/profile', { token: '1|abc' })
 
     expect(wrapper.text()).toContain(
       'Sin señal: tu perfil se guardará en cuanto vuelva la conexión.',
@@ -265,7 +265,7 @@ describe('ProfileView', () => {
       '/user': () => ok({ ...ana, profile: null }),
       '/user/profile': () => jsonResponse(400, { success: false, error: { phone: [message] } }),
     })
-    const { wrapper } = await mountApp('/perfil', { token: '1|abc' })
+    const { wrapper } = await mountApp('/profile', { token: '1|abc' })
 
     await fillIn(wrapper)
 
@@ -292,7 +292,7 @@ describe('ProfileView', () => {
     ['Estado donde vives', null, 'Elige tu estado.'],
   ])('checks the profile before saving it: %s %j', async (label, value, message) => {
     const fetchMock = withoutProfile()
-    const { wrapper, router } = await mountApp('/perfil', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/profile', { token: '1|abc' })
 
     await fillIn(wrapper, { [label]: value })
 
@@ -305,7 +305,7 @@ describe('ProfileView', () => {
 
   it('takes names of up to 255 characters', async () => {
     const fetchMock = apiSavingProfiles()
-    const { wrapper, router } = await mountApp('/perfil', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/profile', { token: '1|abc' })
 
     await fillIn(wrapper, { Nombre: 'a'.repeat(255), Apellidos: 'b'.repeat(255) })
 
@@ -316,7 +316,7 @@ describe('ProfileView', () => {
   it('saves the profile once, however many times it is sent', async () => {
     await writeCache('me', ana)
     const fetchMock = failingFetch()
-    const { wrapper, router } = await mountApp('/perfil', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/profile', { token: '1|abc' })
     await vi.waitFor(() => expect(valueOf(wrapper, 'Nombre')).toBe('Ana'))
 
     await wrapper.get('form').trigger('submit')
@@ -331,7 +331,7 @@ describe('ProfileView', () => {
 
   it('goes back home', async () => {
     fakeApi()
-    const { wrapper, router } = await mountApp('/perfil', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/profile', { token: '1|abc' })
 
     await link(wrapper, '‹ Inicio').trigger('click')
 

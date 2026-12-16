@@ -9,7 +9,7 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Security headers on every response Laravel sends: the API's JSON, error
  * pages, redirects, and the web app's page for addresses such as
- * /app/registro. A response that already has one of these headers keeps it.
+ * /app/register. A response that already has one of these headers keeps it.
  *
  * Files the web server answers itself, such as /app/ and the app's assets,
  * don't pass through here: see the README's Deployment section.
@@ -28,7 +28,7 @@ class SecurityHeaders
             // API's JSON can't be run as a page or a script.
             'X-Content-Type-Options' => 'nosniff',
             // Leaving Montana, for example to Google Maps, doesn't tell the
-            // other site which page you were on, such as /app/ligas/3.
+            // other site which page you were on, such as /app/leagues/3.
             'Referrer-Policy' => 'no-referrer',
             // No other site may show Montana inside a frame and trick people
             // into tapping it: this for older browsers, frame-ancestors in

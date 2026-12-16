@@ -35,7 +35,7 @@ describe('WelcomeView', () => {
   })
 
   it.each([
-    ['Crear cuenta', '/registro', 'register'],
+    ['Crear cuenta', '/register', 'register'],
     ['Iniciar sesión', '/login', 'login'],
   ])('“%s” opens %s', async (text, href, name) => {
     const { wrapper, router } = await welcome()

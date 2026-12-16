@@ -48,7 +48,7 @@ class SecurityHeadersTest extends TestCase
 
         try {
             $pages = [
-                'the web app' => $this->get('/app/registro')->assertOk(),
+                'the web app' => $this->get('/app/register')->assertOk(),
                 'a redirect' => $this->get('/')->assertRedirect(),
                 'an error page' => $this->get('/nada')->assertNotFound(),
                 'the health check' => $this->get('/up')->assertOk(),

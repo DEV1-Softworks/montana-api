@@ -75,7 +75,7 @@ describe('CreateTeamView', () => {
       .findAll('a')
       .find((candidate) => candidate.text() === 'Crear equipo')
 
-    expect(link?.attributes('href')).toBe('/equipos/nuevo')
+    expect(link?.attributes('href')).toBe('/teams/new')
     await link?.trigger('click')
 
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('team-new'))
@@ -84,7 +84,7 @@ describe('CreateTeamView', () => {
 
   it('creates the team and lists it at home, opening its page', async () => {
     const fetchMock = apiCreatingHalcones()
-    const { wrapper, router } = await mountApp('/equipos/nuevo', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/teams/new', { token: '1|abc' })
 
     await fillIn(wrapper, '  Halcones ')
 
@@ -101,7 +101,7 @@ describe('CreateTeamView', () => {
         captainedCard(wrapper)
           .findAll('a')
           .map((link) => link.attributes('href')),
-      ).toEqual(['/equipos/7', '/equipos/12', '/equipos/nuevo']),
+      ).toEqual(['/teams/7', '/teams/12', '/teams/new']),
     )
     expect(captainedCard(wrapper).text()).not.toContain('Por enviar')
     // Its page opens from what the API answered, even without signal.
@@ -115,7 +115,7 @@ describe('CreateTeamView', () => {
     await vi.waitFor(() => expect(captainedCard(wrapper).text()).toContain('Team Rex'))
     failingFetch()
 
-    await router.push('/equipos/nuevo')
+    await router.push('/teams/new')
     await fillIn(wrapper, 'Halcones')
 
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'))
@@ -139,13 +139,13 @@ describe('CreateTeamView', () => {
       captainedCard(wrapper)
         .findAll('a')
         .map((link) => link.attributes('href')),
-    ).toEqual(['/equipos/7', '/equipos/12', '/equipos/nuevo'])
+    ).toEqual(['/teams/7', '/teams/12', '/teams/new'])
   })
 
   it('says it works without signal', async () => {
     resetConnectivity(false)
     fakeApi()
-    const { wrapper } = await mountApp('/equipos/nuevo', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/new', { token: '1|abc' })
 
     expect(wrapper.text()).toContain('Sin señal: el equipo se creará en cuanto vuelva la conexión.')
   })
@@ -158,7 +158,7 @@ describe('CreateTeamView', () => {
           ? jsonResponse(400, { success: false, error: { team_name: [message] } })
           : ok([teamRex]),
     })
-    const { wrapper } = await mountApp('/equipos/nuevo', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/new', { token: '1|abc' })
 
     await fillIn(wrapper, 'Halcones')
 
@@ -170,7 +170,7 @@ describe('CreateTeamView', () => {
 
   it('starts on today, and offers no later date', async () => {
     fakeApi()
-    const { wrapper } = await mountApp('/equipos/nuevo', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/new', { token: '1|abc' })
 
     expect(fields(wrapper).date.element.value).toBe(calendarDate())
     expect(fields(wrapper).date.attributes('max')).toBe(calendarDate())
@@ -185,7 +185,7 @@ describe('CreateTeamView', () => {
     ['Halcones', '9999-01-01', 'La fecha de fundación no puede ser futura.'],
   ])('checks the team before saving it: %j founded on %j', async (name, date, message) => {
     const fetchMock = fakeApi()
-    const { wrapper, router } = await mountApp('/equipos/nuevo', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/teams/new', { token: '1|abc' })
 
     await fillIn(wrapper, name, date)
 
@@ -197,7 +197,7 @@ describe('CreateTeamView', () => {
 
   it('takes a name of up to 255 characters', async () => {
     const fetchMock = apiCreatingHalcones()
-    const { wrapper, router } = await mountApp('/equipos/nuevo', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/teams/new', { token: '1|abc' })
 
     await fillIn(wrapper, 'a'.repeat(255))
 
@@ -207,7 +207,7 @@ describe('CreateTeamView', () => {
 
   it('creates the team once, however many times it is sent', async () => {
     const fetchMock = failingFetch()
-    const { wrapper, router } = await mountApp('/equipos/nuevo', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/teams/new', { token: '1|abc' })
     await fields(wrapper).name.setValue('Halcones')
 
     await wrapper.get('form').trigger('submit')
@@ -222,7 +222,7 @@ describe('CreateTeamView', () => {
 
   it('goes back home', async () => {
     fakeApi()
-    const { wrapper, router } = await mountApp('/equipos/nuevo', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/teams/new', { token: '1|abc' })
 
     await wrapper
       .findAll('a')

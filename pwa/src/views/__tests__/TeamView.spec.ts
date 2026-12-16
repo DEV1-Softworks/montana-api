@@ -64,7 +64,7 @@ describe('TeamView', () => {
           },
         ]),
     })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => expect(players(wrapper)).toHaveLength(3))
     expect(wrapper.get('h1').text()).toBe('Team Rex')
@@ -79,7 +79,7 @@ describe('TeamView', () => {
 
   it('counts a single player in the singular', async () => {
     fakeApi({ '/teams/7': () => ok(teamRex), '/teams/7/members': () => members([anaOnRex]) })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('1 jugador'))
     expect(wrapper.text()).not.toContain('1 jugadores')
@@ -87,7 +87,7 @@ describe('TeamView', () => {
 
   it('says when the team has no players yet', async () => {
     fakeApi({ '/teams/7': () => ok(teamRex) })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() =>
       expect(wrapper.text()).toContain('Este equipo todavía no tiene jugadores.'),
@@ -99,7 +99,7 @@ describe('TeamView', () => {
       '/teams/7/members': () =>
         jsonResponse(404, { success: false, message: 'No se encontró el equipo.' }),
     })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('No encontramos este equipo.'))
     expect(wrapper.find('h1').exists()).toBe(false)
@@ -111,7 +111,7 @@ describe('TeamView', () => {
       '/teams/7': () => ok(teamRex),
       '/teams/7/members': () => jsonResponse(403, { success: false, message }),
     })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.get('.card [role="alert"]').text()).toBe(message))
     expect(wrapper.get('h1').text()).toBe('Team Rex')
@@ -121,7 +121,7 @@ describe('TeamView', () => {
     await writeCache('team:7', teamRex)
     await writeCache('team-members:7', [anaOnRex])
     failingFetch()
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() =>
       expect(wrapper.get('.freshness').text()).toContain('Mostrando la información guardada del'),
@@ -138,10 +138,10 @@ describe('TeamView', () => {
       '/teams/7/members': () => members([anaOnRex]),
       '/teams/8': () => ok(halcones),
     })
-    const { wrapper, router } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/teams/7', { token: '1|abc' })
     await vi.waitFor(() => expect(players(wrapper)).toEqual(['Ana López']))
 
-    await router.push('/equipos/8')
+    await router.push('/teams/8')
 
     await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Halcones'))
     await vi.waitFor(() =>
@@ -152,7 +152,7 @@ describe('TeamView', () => {
 
   it('goes back home', async () => {
     fakeApi({ '/teams/7': () => ok(teamRex) })
-    const { wrapper, router } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/teams/7', { token: '1|abc' })
 
     await wrapper
       .findAll('a')
@@ -166,7 +166,7 @@ describe('TeamView', () => {
 describe('TeamView, dropping players', () => {
   it('lets only the captain drop players', async () => {
     fakeApi({ '/teams/7': () => ok(teamRex), '/teams/7/members': () => members([anaOnRex]) })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => expect(players(wrapper)).toEqual(['Ana López']))
     expect(wrapper.findAll('button').map((each) => each.text())).not.toContain('Quitar')
@@ -174,7 +174,7 @@ describe('TeamView, dropping players', () => {
 
   it('asks before dropping a player, and can be cancelled', async () => {
     const fetchMock = captainOfRex()
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
     await vi.waitFor(() => button(wrapper, 'Quitar a Ana López'))
 
     await button(wrapper, 'Quitar a Ana López').trigger('click')
@@ -188,7 +188,7 @@ describe('TeamView, dropping players', () => {
 
   it('drops a player once the captain confirms', async () => {
     const fetchMock = captainOfRex()
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await captainDropsAna(wrapper)
 
@@ -206,7 +206,7 @@ describe('TeamView, dropping players', () => {
 
   it('drops a player without signal and sends it when the signal returns', async () => {
     captainOfRex()
-    const { wrapper, router } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/teams/7', { token: '1|abc' })
     await vi.waitFor(() => expect(players(wrapper)).toHaveLength(2))
     failingFetch()
 
@@ -217,7 +217,7 @@ describe('TeamView, dropping players', () => {
 
     // Still gone after leaving the page and coming back, from the saved copy.
     await router.push('/')
-    await router.push('/equipos/7')
+    await router.push('/teams/7')
     await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Team Rex'))
     await vi.waitFor(() => expect(players(wrapper)).toEqual(['beto99']))
 
@@ -234,7 +234,7 @@ describe('TeamView, dropping players', () => {
     const fetchMock = captainOfRex({
       '/teams/members/drop': () => Promise.reject(new TypeError('Failed to fetch')),
     })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
     const rosterCalls = () =>
       fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/teams/7/members')).length
 
@@ -254,7 +254,7 @@ describe('TeamView, dropping players', () => {
   it('shows the player again and explains why when the API refuses', async () => {
     const message = 'Solo el capitán puede quitar a otros jugadores del equipo.'
     captainOfRex({ '/teams/members/drop': () => jsonResponse(403, { success: false, message }) })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await captainDropsAna(wrapper)
 
@@ -286,7 +286,7 @@ describe('TeamView, leaving the team', () => {
 
   it('lets a player leave once they confirm', async () => {
     const fetchMock = anaOnRexTeam()
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => button(wrapper, 'Salir del equipo'))
     await button(wrapper, 'Salir del equipo').trigger('click')
@@ -319,7 +319,7 @@ describe('TeamView, leaving the team', () => {
 
   it('can change their mind', async () => {
     const fetchMock = anaOnRexTeam()
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
     await vi.waitFor(() => button(wrapper, 'Salir del equipo'))
 
     await button(wrapper, 'Salir del equipo').trigger('click')
@@ -336,7 +336,7 @@ describe('TeamView, leaving the team', () => {
       '/teams/7': () => ok(teamRex),
       '/teams/7/members': () => members([anaOnRex, betoOnRex]),
     })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => expect(players(wrapper)).toHaveLength(2))
     // Team, roster, the user's teams and who is signed in.
@@ -347,7 +347,7 @@ describe('TeamView, leaving the team', () => {
 
   it('lets a captain who also plays leave, rather than drop themselves', async () => {
     anaOnRexTeam({ '/teams': () => ok([teamRex]) })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => button(wrapper, 'Quitar a beto99'))
     expect(() => button(wrapper, 'Quitar a Ana López')).toThrow()
@@ -356,7 +356,7 @@ describe('TeamView, leaving the team', () => {
 
   it('leaves without signal and stays left after coming back to the page', async () => {
     anaOnRexTeam()
-    const { wrapper, router } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/teams/7', { token: '1|abc' })
     await vi.waitFor(() => button(wrapper, 'Salir del equipo'))
     failingFetch()
 
@@ -365,7 +365,7 @@ describe('TeamView, leaving the team', () => {
     expect(pendingCount.value).toBe(1)
 
     await router.push('/')
-    await router.push('/equipos/7')
+    await router.push('/teams/7')
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('Saliste de Team Rex.'))
     expect(players(wrapper)).toEqual([])
@@ -374,7 +374,7 @@ describe('TeamView, leaving the team', () => {
   it('stays on the team and explains why when the API refuses', async () => {
     const message = 'No se encontró el equipo.'
     anaOnRexTeam({ '/teams/members/drop': () => jsonResponse(404, { success: false, message }) })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await anaLeaves(wrapper)
 
@@ -388,7 +388,7 @@ describe('TeamView, leaving the team', () => {
 
   it('knows who is signed in even before they create a profile', async () => {
     anaOnRexTeam({ '/user': () => ok({ ...ana, profile: null }) })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => expect(button(wrapper, 'Salir del equipo').exists()).toBe(true))
   })
@@ -428,7 +428,7 @@ describe('TeamView, adding players', () => {
       '/teams/7': () => ok(teamRex),
       '/teams/7/members': () => members([anaOnRex]),
     })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => expect(players(wrapper)).toEqual(['Ana López']))
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
@@ -438,7 +438,7 @@ describe('TeamView, adding players', () => {
 
   it('finds a player by email and adds them once the captain confirms', async () => {
     const fetchMock = captainFindingDani()
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await searchFor(wrapper, '  dani@example.com ')
 
@@ -478,7 +478,7 @@ describe('TeamView, adding players', () => {
 
   it('can be cancelled', async () => {
     const fetchMock = captainFindingDani()
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
     await searchFor(wrapper, 'dani@example.com')
     await vi.waitFor(() => button(wrapper, 'Sí, agregar'))
 
@@ -491,7 +491,7 @@ describe('TeamView, adding players', () => {
 
   it('forgets what it found once the captain types another email', async () => {
     captainFindingDani()
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
     await captainAddsDani(wrapper)
     await vi.waitFor(() => expect(wrapper.text()).toContain('Agregaste a Daniela Soto'))
     await searchFor(wrapper, 'dani@example.com')
@@ -505,7 +505,7 @@ describe('TeamView, adding players', () => {
   it('searches once while a search is under way', async () => {
     const answer = deferred<Response>()
     const fetchMock = captainFindingDani({ '/users/lookup': () => answer.promise })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
     await vi.waitFor(() => addCard(wrapper))
     await addCard(wrapper).get('input').setValue('dani@example.com')
 
@@ -521,7 +521,7 @@ describe('TeamView, adding players', () => {
 
   it('asks for an email before searching', async () => {
     const fetchMock = captainFindingDani()
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await searchFor(wrapper, '   ')
 
@@ -532,7 +532,7 @@ describe('TeamView, adding players', () => {
 
   it('says when nobody has that email', async () => {
     captainOfRex()
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await searchFor(wrapper, 'nadie@example.com')
 
@@ -546,7 +546,7 @@ describe('TeamView, adding players', () => {
 
   it('says when the player is already on the team', async () => {
     const fetchMock = captainFindingDani({ '/users/lookup': () => ok(betoOnRex.user) })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
     await vi.waitFor(() => expect(players(wrapper)).toHaveLength(2))
 
     await searchFor(wrapper, 'beto@example.com')
@@ -563,7 +563,7 @@ describe('TeamView, adding players', () => {
     captainFindingDani({
       '/users/lookup': () => jsonResponse(400, { success: false, error: { email: [message] } }),
     })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await searchFor(wrapper, 'dani@example')
 
@@ -576,7 +576,7 @@ describe('TeamView, adding players', () => {
       '/users/lookup': () =>
         jsonResponse(429, { success: false, message: 'Hiciste demasiadas búsquedas.' }),
     })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await searchFor(wrapper, 'dani@example.com')
 
@@ -589,7 +589,7 @@ describe('TeamView, adding players', () => {
 
   it('needs a connection to search', async () => {
     captainFindingDani()
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
     await vi.waitFor(() => addCard(wrapper))
     failingFetch()
 
@@ -607,7 +607,7 @@ describe('TeamView, adding players', () => {
     captainFindingDani({
       '/users/lookup': () => jsonResponse(401, { message: 'Unauthenticated.' }),
     })
-    const { wrapper, auth, router } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper, auth, router } = await mountApp('/teams/7', { token: '1|abc' })
 
     await searchFor(wrapper, 'dani@example.com')
 
@@ -617,7 +617,7 @@ describe('TeamView, adding players', () => {
 
   it('adds a player found before the signal dropped, and sends it when it returns', async () => {
     captainFindingDani()
-    const { wrapper, router } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/teams/7', { token: '1|abc' })
     await searchFor(wrapper, 'dani@example.com')
     await vi.waitFor(() => button(wrapper, 'Sí, agregar'))
     failingFetch()
@@ -630,7 +630,7 @@ describe('TeamView, adding players', () => {
 
     // Still listed after leaving the page and coming back, from the outbox.
     await router.push('/')
-    await router.push('/equipos/7')
+    await router.push('/teams/7')
     await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Team Rex'))
     await vi.waitFor(() =>
       expect(players(wrapper)).toEqual(['Ana López', 'beto99', 'Daniela Soto']),
@@ -651,7 +651,7 @@ describe('TeamView, adding players', () => {
     captainFindingDani({
       '/teams/members/add': () => jsonResponse(403, { success: false, message }),
     })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await captainAddsDani(wrapper)
 
@@ -668,7 +668,7 @@ describe('TeamView, adding players', () => {
     const fetchMock = captainFindingDani({
       '/teams/members/add': () => Promise.reject(new TypeError('Failed to fetch')),
     })
-    const { wrapper } = await mountApp('/equipos/7', { token: '1|abc' })
+    const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
     await captainAddsDani(wrapper)
     await vi.waitFor(() => expect(pendingCount.value).toBe(1))
 

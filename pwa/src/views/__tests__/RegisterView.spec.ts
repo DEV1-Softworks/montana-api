@@ -28,7 +28,7 @@ function fieldErrors(wrapper: VueWrapper) {
 describe('RegisterView', () => {
   it('catches mistakes without using the connection', async () => {
     const fetchMock = mockFetch(() => jsonResponse(200, {}))
-    const { wrapper } = await mountApp('/registro')
+    const { wrapper } = await mountApp('/register')
 
     await fillIn(wrapper, { name: '  ', email: 'ana', password: '', passwordConfirmation: 'x' })
 
@@ -43,7 +43,7 @@ describe('RegisterView', () => {
 
   it('asks for a password of at least 8 characters, counting an emoji as one', async () => {
     const fetchMock = mockFetch(() => jsonResponse(200, {}))
-    const { wrapper } = await mountApp('/registro')
+    const { wrapper } = await mountApp('/register')
 
     expect(wrapper.text()).toContain('Al menos 8 caracteres.')
 
@@ -56,7 +56,7 @@ describe('RegisterView', () => {
   })
 
   it('warns that temporary emails are not accepted', async () => {
-    const { wrapper } = await mountApp('/registro')
+    const { wrapper } = await mountApp('/register')
 
     expect(wrapper.text()).toContain('No se aceptan correos temporales o desechables.')
   })
@@ -67,7 +67,7 @@ describe('RegisterView', () => {
         ? jsonResponse(200, { success: true, access_token: '1|abc' })
         : jsonResponse(404),
     )
-    const { wrapper, router } = await mountApp('/registro')
+    const { wrapper, router } = await mountApp('/register')
 
     await fillIn(wrapper)
 
@@ -89,7 +89,7 @@ describe('RegisterView', () => {
         },
       }),
     )
-    const { wrapper } = await mountApp('/registro')
+    const { wrapper } = await mountApp('/register')
 
     await fillIn(wrapper)
 
@@ -104,7 +104,7 @@ describe('RegisterView', () => {
 
   it('shows no general error when every message belongs to a field', async () => {
     mockFetch(() => jsonResponse(400, { success: false, error: { email: ['Correo temporal.'] } }))
-    const { wrapper } = await mountApp('/registro')
+    const { wrapper } = await mountApp('/register')
 
     await fillIn(wrapper)
 
@@ -114,7 +114,7 @@ describe('RegisterView', () => {
 
   it('explains that creating an account needs a connection', async () => {
     failingFetch()
-    const { wrapper } = await mountApp('/registro')
+    const { wrapper } = await mountApp('/register')
 
     await fillIn(wrapper)
 

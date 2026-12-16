@@ -18,8 +18,8 @@ const clausura = {
   rules_url: 'https://example.com/clausura.pdf',
 }
 
-const NEW = '/ligas/3/torneos/nuevo'
-const EDIT = '/ligas/3/torneos/11/editar'
+const NEW = '/leagues/3/tournaments/new'
+const EDIT = '/leagues/3/tournaments/11/edit'
 
 /**
  * The API as Ana sees Liga Norte: it starts with Apertura (id 11), and
@@ -129,7 +129,7 @@ async function inLeague(router: Awaited<ReturnType<typeof mountApp>>['router']) 
 describe('TournamentFormView, creating', () => {
   it('is opened from the league by its responsible user', async () => {
     apiOfLiga()
-    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/leagues/3', { token: '1|abc' })
     await vi.waitFor(() => expect(link(wrapper, 'Crear torneo')).toBeDefined())
 
     expect(link(wrapper, 'Crear torneo')?.attributes('href')).toBe(NEW)
@@ -164,13 +164,13 @@ describe('TournamentFormView, creating', () => {
     await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027', 'Clausura 2027']))
     await vi.waitFor(() => expect(tournamentsCard(wrapper).text()).not.toContain('Por enviar'))
     expect(link(wrapper, 'Editar Clausura 2027')?.attributes('href')).toBe(
-      '/ligas/3/torneos/12/editar',
+      '/leagues/3/tournaments/12/edit',
     )
   })
 
   it('creates a tournament without signal, and lets it be edited once the API has it', async () => {
     apiOfLiga()
-    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/leagues/3', { token: '1|abc' })
     await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027']))
     failingFetch()
 
@@ -202,7 +202,7 @@ describe('TournamentFormView, creating', () => {
 
   it('lists a first tournament waiting to be sent in a league that has none', async () => {
     apiOfLiga({}, [])
-    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/leagues/3', { token: '1|abc' })
     await vi.waitFor(() =>
       expect(tournamentsCard(wrapper).text()).toContain('Esta liga todavía no tiene torneos.'),
     )
@@ -381,7 +381,7 @@ describe('TournamentFormView, creating', () => {
 describe('TournamentFormView, editing', () => {
   it('is opened from the league by its responsible user, filled in', async () => {
     apiOfLiga()
-    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/leagues/3', { token: '1|abc' })
     await vi.waitFor(() => expect(link(wrapper, 'Editar Apertura 2027')).toBeDefined())
 
     expect(link(wrapper, 'Editar Apertura 2027')?.attributes('href')).toBe(EDIT)
@@ -463,7 +463,7 @@ describe('TournamentFormView, editing', () => {
   it('never replaces what the user typed with what arrives later', async () => {
     const list = deferred<Response>()
     const fetchMock = apiOfLiga()
-    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/leagues/3', { token: '1|abc' })
     await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027']))
     fetchMock.mockClear()
     apiOfLiga({ '/leagues/3/tournaments': () => list.promise })
@@ -511,7 +511,7 @@ describe('TournamentFormView, editing', () => {
 
   it('says the tournament was not found', async () => {
     apiOfLiga()
-    const { wrapper } = await mountApp('/ligas/3/torneos/99/editar', { token: '1|abc' })
+    const { wrapper } = await mountApp('/leagues/3/tournaments/99/edit', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('No encontramos este torneo.'))
     expect(wrapper.find('form').exists()).toBe(false)
