@@ -65,10 +65,31 @@ class TournamentsTest extends TestCase
     public function test_league_without_tournaments_returns_empty_list(): void
     {
         Sanctum::actingAs(User::factory()->create());
+        $league = League::factory()->create();
+
+        $this->getJson("/api/v1/leagues/{$league->id}/tournaments")
+            ->assertOk()
+            ->assertExactJson(['success' => true, 'data' => []]);
+    }
+
+    public function test_list_tournaments_of_an_unknown_league_returns_404(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
 
         $this->getJson('/api/v1/leagues/999/tournaments')
-            ->assertOk()
-            ->assertJsonCount(0, 'data');
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Liga no encontrada.']);
+    }
+
+    public function test_list_tournaments_of_a_deleted_league_returns_404(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        $tournament->league->delete();
+        Sanctum::actingAs($responsible);
+
+        $this->getJson("/api/v1/leagues/{$tournament->league_id}/tournaments")
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Liga no encontrada.']);
     }
 
     public function test_tournaments_require_authentication(): void

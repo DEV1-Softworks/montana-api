@@ -35,11 +35,19 @@ class TournamentController extends Controller
         'rules_url' => 'required|string|max:255|url:https',
     ];
 
+    /**
+     * Deleting a league takes its tournaments with it: they can't be listed
+     * any more, as they can't be changed (see findTournament).
+     */
     public function getTournamentsByLeague(int $leagueId): JsonResponse
     {
-        $tournaments = Tournament::where('league_id', $leagueId)->get();
+        $league = League::find($leagueId);
 
-        return response()->json(['success' => true, 'data' => $tournaments], $this->successStatus);
+        if (null === $league) {
+            return response()->json(['success' => false, 'message' => self::LEAGUE_NOT_FOUND_MESSAGE], $this->notFoundStatus);
+        }
+
+        return response()->json(['success' => true, 'data' => $league->tournaments], $this->successStatus);
     }
 
     /**
