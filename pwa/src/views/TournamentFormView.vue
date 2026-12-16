@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { fetchLeagueTournaments, fetchLeagues, leagueTournamentsKey } from '@/api/leagues'
+import {
+  fetchLeagueTournaments,
+  fetchLeagues,
+  LEAGUES_KEY,
+  leaguesWithPendingChanges,
+  leagueTournamentsKey,
+} from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
 import {
   createTournament,
@@ -34,7 +40,7 @@ const leagueRoute = { name: 'league', params: { id: leagueId } }
 
 // The API has no single-league endpoint: the league comes from the saved
 // list of leagues, as on its own screen.
-const leagues = useAccountResource('leagues', fetchLeagues)
+const leagues = useAccountResource(LEAGUES_KEY, fetchLeagues)
 // Who is signed in: only the league's responsible user may do this.
 const me = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 const tournaments = useAccountResource(leagueTournamentsKey(leagueId), (token) =>
@@ -57,7 +63,11 @@ const loadError = computed(
     )?.error.value,
 )
 
-const league = computed(() => leagues.data.value?.find((candidate) => candidate.id === leagueId))
+const league = computed(() =>
+  leaguesWithPendingChanges(leagues.data.value ?? [], pendingEntries.value).find(
+    (candidate) => candidate.id === leagueId,
+  ),
+)
 const isResponsible = computed(
   () => league.value !== undefined && league.value.responsible_user_id === me.data.value?.id,
 )

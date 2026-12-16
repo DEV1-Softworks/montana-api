@@ -42,9 +42,15 @@ class LeaguesController extends Controller
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        League::create([...$validator->validated(), 'responsible_user_id' => Auth::id()]);
+        $league = League::create([...$validator->validated(), 'responsible_user_id' => Auth::id()]);
 
-        return response()->json(['success' => true, 'message' => 'Liga creada correctamente'], $this->successStatus);
+        return response()->json([
+            'success' => true,
+            'message' => 'Liga creada correctamente',
+            // Read back, so values come out as the database keeps them
+            // (e.g. the coordinates as text).
+            'data' => $league->refresh(),
+        ], $this->successStatus);
     }
 
     public function getAllLeagues(): JsonResponse

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { fetchLeagues } from '@/api/leagues'
+import { fetchLeagues, LEAGUES_KEY, leaguesWithPendingChanges } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser, profileBeingSaved } from '@/api/profile'
 import {
   droppedPlayers,
@@ -26,7 +26,7 @@ const auth = useAuthStore()
 const account = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 const teams = useAccountResource(MY_TEAMS_KEY, fetchMyTeams)
 const playerTeams = useAccountResource(PLAYER_TEAMS_KEY, fetchPlayerTeams)
-const leagues = useAccountResource('leagues', fetchLeagues)
+const leagues = useAccountResource(LEAGUES_KEY, fetchLeagues)
 
 onMounted(() => {
   void account.load()
@@ -59,6 +59,13 @@ const teamsIPlayOn = computed(() => {
 // creates them and they join the saved list (see rememberCreatedTeam).
 const newTeams = computed(() => teamsBeingCreated(pendingEntries.value))
 const hasSavedTeams = computed(() => (teams.data.value?.length ?? 0) > 0)
+
+// Leagues being created, changed or deleted show that way right away too
+// (see updateSavedLeagues).
+const savedLeagues = leagues.data
+const listedLeagues = computed(() =>
+  leaguesWithPendingChanges(savedLeagues.value ?? [], pendingEntries.value),
+)
 
 const confirmingLogout = ref(false)
 const pendingText = computed(() =>
@@ -126,24 +133,40 @@ async function logout(): Promise<void> {
 
     <section class="card" aria-labelledby="leagues-title">
       <h2 id="leagues-title" class="card__title">Ligas</h2>
+      <ul v-if="listedLeagues.length > 0" class="list">
+        <li
+          v-for="league in listedLeagues"
+          :key="league.key"
+          :class="{ list__item: league.id === undefined }"
+        >
+          <RouterLink
+            v-if="league.id !== undefined"
+            :to="{ name: 'league', params: { id: league.id } }"
+            class="list__link"
+          >
+            <span class="intro">
+              <strong>{{ league.league_name }}</strong>
+              <span v-if="league.address" class="muted">{{ league.address }}</span>
+              <span v-if="league.pending" class="muted">Por enviar</span>
+            </span>
+          </RouterLink>
+          <!-- Still waiting to be created: it has no page yet. -->
+          <span v-else class="intro">
+            <strong>{{ league.league_name }}</strong>
+            <span class="muted">{{ league.address }}</span>
+            <span class="muted">Por enviar</span>
+          </span>
+        </li>
+      </ul>
+      <p v-else-if="savedLeagues !== undefined" class="muted">Todavía no hay ligas registradas.</p>
+      <!-- Nothing saved yet: still loading, or why it couldn't. -->
       <ResourceBlock
+        v-else
         :resource="leagues"
         loading-text="Cargando las ligas…"
         empty-text="Todavía no hay ligas registradas."
-      >
-        <template #default="{ data }">
-          <ul class="list">
-            <li v-for="league in data" :key="league.id">
-              <RouterLink :to="{ name: 'league', params: { id: league.id } }" class="list__link">
-                <span class="intro">
-                  <strong>{{ league.league_name }}</strong>
-                  <span v-if="league.address" class="muted">{{ league.address }}</span>
-                </span>
-              </RouterLink>
-            </li>
-          </ul>
-        </template>
-      </ResourceBlock>
+      />
+      <AppButton :to="{ name: 'league-new' }" variant="secondary" block>Crear liga</AppButton>
     </section>
 
     <div class="stack">

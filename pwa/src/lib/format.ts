@@ -93,3 +93,24 @@ export function mapUrl(latitude: string, longitude: string): string | null {
 
   return `https://www.google.com/maps/search/?api=1&query=${lat}%2C${lng}`
 }
+
+/**
+ * The coordinates in a text as maps apps copy them: "19.4326, -99.1332",
+ * with or without the comma or parentheses around. Latitude goes first, as
+ * in every maps app. Null when they aren't a place on Earth.
+ */
+export function parseCoordinates(text: string): { latitude: string; longitude: string } | null {
+  const match = /^\(?\s*([-+]?\d+(?:\.\d+)?)(?:\s*,\s*|\s+)([-+]?\d+(?:\.\d+)?)\s*\)?$/.exec(
+    text.trim(),
+  )
+
+  if (!match) {
+    return null
+  }
+
+  const [latitude, longitude] = [Number(match[1]), Number(match[2])]
+
+  return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
+    ? { latitude: String(latitude), longitude: String(longitude) }
+    : null
+}

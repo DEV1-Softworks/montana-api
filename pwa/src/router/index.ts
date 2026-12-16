@@ -37,9 +37,21 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true },
   },
   {
+    path: '/leagues/new',
+    name: 'league-new',
+    component: () => import('@/views/LeagueFormView.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
     path: '/leagues/:id(\\d+)',
     name: 'league',
     component: () => import('@/views/LeagueView.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
+    path: '/leagues/:id(\\d+)/edit',
+    name: 'league-edit',
+    component: () => import('@/views/LeagueFormView.vue'),
     meta: { requiresAuth: true },
   },
   {

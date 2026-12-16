@@ -84,7 +84,7 @@ describe('LeagueView', () => {
     )
   })
 
-  it('lets only its responsible user create and edit tournaments', async () => {
+  it('lets only its responsible user edit it, and create and edit its tournaments', async () => {
     fakeApi({
       '/leagues': () => ok([{ ...ligaNorte, responsible_user_id: ana.id }]),
       '/leagues/3/tournaments': () => ok([torneoApertura]),
@@ -93,6 +93,7 @@ describe('LeagueView', () => {
 
     await vi.waitFor(() => expect(link(wrapper, 'Crear torneo')).toBeDefined())
     expect(link(wrapper, 'Crear torneo')?.attributes('href')).toBe('/leagues/3/tournaments/new')
+    expect(link(wrapper, 'Editar liga')?.attributes('href')).toBe('/leagues/3/edit')
     const edit = link(wrapper, 'Editar')
     expect(edit?.attributes()).toMatchObject({
       href: '/leagues/3/tournaments/11/edit',
@@ -100,7 +101,7 @@ describe('LeagueView', () => {
     })
   })
 
-  it('offers neither to anyone else', async () => {
+  it('offers none of it to anyone else', async () => {
     const fetchMock = fakeApi({
       '/leagues': () => ok([ligaNorte]),
       '/leagues/3/tournaments': () => ok([torneoApertura]),
@@ -117,6 +118,7 @@ describe('LeagueView', () => {
     await settle()
     expect(link(wrapper, 'Crear torneo')).toBeUndefined()
     expect(link(wrapper, 'Editar')).toBeUndefined()
+    expect(link(wrapper, 'Editar liga')).toBeUndefined()
   })
 
   it.each([

@@ -7,6 +7,7 @@ import {
   isHttpsUrl,
   mapUrl,
   mexicanPhone,
+  parseCoordinates,
   safeExternalUrl,
 } from '../format'
 
@@ -133,4 +134,34 @@ describe('mexicanPhone', () => {
       expect(mexicanPhone(text)).toBeNull()
     },
   )
+})
+
+describe('parseCoordinates', () => {
+  it.each([
+    '19.4326, -99.1332',
+    '19.4326,-99.1332',
+    '19.4326 -99.1332',
+    ' (19.4326, -99.1332) ',
+    '+19.43260, -99.13320',
+  ])('reads %j as maps apps copy it', (text) => {
+    expect(parseCoordinates(text)).toEqual({ latitude: '19.4326', longitude: '-99.1332' })
+  })
+
+  it('takes whole degrees, up to the edges', () => {
+    expect(parseCoordinates('-90, 180')).toEqual({ latitude: '-90', longitude: '180' })
+  })
+
+  it.each([
+    '',
+    '19.4326',
+    '19.4326, ',
+    '19.4326, -99.1332, 5',
+    '19,4326, -99,1332',
+    'norte, sur',
+    '90.1, 0',
+    '0, -180.1',
+    '-99.1332, 19.4326',
+  ])('refuses %j', (text) => {
+    expect(parseCoordinates(text)).toBeNull()
+  })
 })
