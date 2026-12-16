@@ -26,12 +26,12 @@ describe('router', () => {
 
   it.each([
     '/?tab=equipos',
-    '/ligas/5',
-    '/ligas/5/torneos/nuevo',
-    '/ligas/5/torneos/11/editar',
-    '/equipos/7',
-    '/equipos/nuevo',
-    '/perfil',
+    '/leagues/5',
+    '/leagues/5/tournaments/new',
+    '/leagues/5/tournaments/11/edit',
+    '/teams/7',
+    '/teams/new',
+    '/profile',
   ])('asks visitors to sign in before opening %s', async (path) => {
     const route = await visit(path)
 
@@ -40,46 +40,46 @@ describe('router', () => {
   })
 
   it('opens a team for signed-in users', async () => {
-    const route = await visit('/equipos/7', '1|abc')
+    const route = await visit('/teams/7', '1|abc')
 
     expect(route.name).toBe('team')
     expect(route.params.id).toBe('7')
   })
 
   it('opens the form to create a team for signed-in users', async () => {
-    expect((await visit('/equipos/nuevo', '1|abc')).name).toBe('team-new')
+    expect((await visit('/teams/new', '1|abc')).name).toBe('team-new')
   })
 
   it('opens the profile form for signed-in users', async () => {
-    expect((await visit('/perfil', '1|abc')).name).toBe('profile')
+    expect((await visit('/profile', '1|abc')).name).toBe('profile')
   })
 
   it('opens a league for signed-in users', async () => {
-    const route = await visit('/ligas/5', '1|abc')
+    const route = await visit('/leagues/5', '1|abc')
 
     expect(route.name).toBe('league')
     expect(route.params.id).toBe('5')
   })
 
   it('opens the form to create a tournament in a league', async () => {
-    const route = await visit('/ligas/5/torneos/nuevo', '1|abc')
+    const route = await visit('/leagues/5/tournaments/new', '1|abc')
 
     expect(route.name).toBe('tournament-new')
     expect(route.params).toEqual({ id: '5' })
   })
 
   it('opens the form to edit a tournament', async () => {
-    const route = await visit('/ligas/5/torneos/11/editar', '1|abc')
+    const route = await visit('/leagues/5/tournaments/11/edit', '1|abc')
 
     expect(route.name).toBe('tournament-edit')
     expect(route.params).toEqual({ id: '5', tournamentId: '11' })
   })
 
   it('lets visitors create an account', async () => {
-    expect((await visit('/registro')).name).toBe('register')
+    expect((await visit('/register')).name).toBe('register')
   })
 
-  it.each(['/bienvenida', '/login', '/registro'])(
+  it.each(['/welcome', '/login', '/register'])(
     'takes signed-in users from %s to home',
     async (path) => {
       expect((await visit(path, '1|abc')).name).toBe('home')
@@ -88,10 +88,10 @@ describe('router', () => {
 
   it.each([
     '/no-existe',
-    '/ligas/abc',
-    '/ligas/5/torneos',
-    '/ligas/5/torneos/abc/editar',
-    '/equipos/abc',
+    '/leagues/abc',
+    '/leagues/5/tournaments',
+    '/leagues/5/tournaments/abc/edit',
+    '/teams/abc',
   ])('sends unknown addresses like %s home', async (path) => {
     expect((await visit(path, '1|abc')).name).toBe('home')
   })

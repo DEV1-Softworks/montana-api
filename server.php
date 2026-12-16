@@ -7,8 +7,8 @@
 | - Only real files are served directly. Directories such as public/app go
 |   to Laravel, which adds the trailing slash the service worker needs.
 | - The built-in server reports a directory's index.html as the running
-|   script (e.g. /app/index.html for /app/registro), which would make
-|   Laravel route /registro instead. Point it back at index.php.
+|   script (e.g. /app/index.html for /app/register), which would make
+|   Laravel route /register instead. Point it back at index.php.
 */
 
 $publicPath = getcwd();

@@ -16,7 +16,7 @@ describe('LeagueView', () => {
       '/leagues': () => ok([ligaSur, ligaNorte]),
       '/leagues/3/tournaments': () => ok([torneoApertura]),
     })
-    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper } = await mountApp('/leagues/3', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('Apertura 2027'))
     expect(wrapper.get('h1').text()).toBe('Liga Norte')
@@ -48,7 +48,7 @@ describe('LeagueView', () => {
           { ...torneoApertura, id: 12, tournament_name: 'Clausura 2027', rules_url: '' },
         ]),
     })
-    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper } = await mountApp('/leagues/3', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('Clausura 2027'))
     expect(link(wrapper, 'Ver reglamento')).toBeUndefined()
@@ -57,7 +57,7 @@ describe('LeagueView', () => {
 
   it('leaves out the map when the coordinates are not valid', async () => {
     fakeApi({ '/leagues': () => ok([{ ...ligaNorte, latitude: '', longitude: '' }]) })
-    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper } = await mountApp('/leagues/3', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Liga Norte'))
     expect(link(wrapper, 'Ver en el mapa')).toBeUndefined()
@@ -65,7 +65,7 @@ describe('LeagueView', () => {
 
   it('says when a league has no tournaments yet', async () => {
     fakeApi({ '/leagues': () => ok([ligaNorte]) })
-    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper } = await mountApp('/leagues/3', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('Esta liga todavía no tiene torneos.'))
   })
@@ -75,7 +75,7 @@ describe('LeagueView', () => {
       '/leagues': () => ok([ligaNorte]),
       '/leagues/3/tournaments': () => jsonResponse(500, { message: 'Server Error' }),
     })
-    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper } = await mountApp('/leagues/3', { token: '1|abc' })
 
     await vi.waitFor(() =>
       expect(wrapper.get('[aria-labelledby="tournaments-title"] [role="alert"]').text()).toContain(
@@ -89,13 +89,13 @@ describe('LeagueView', () => {
       '/leagues': () => ok([{ ...ligaNorte, responsible_user_id: ana.id }]),
       '/leagues/3/tournaments': () => ok([torneoApertura]),
     })
-    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper } = await mountApp('/leagues/3', { token: '1|abc' })
 
     await vi.waitFor(() => expect(link(wrapper, 'Crear torneo')).toBeDefined())
-    expect(link(wrapper, 'Crear torneo')?.attributes('href')).toBe('/ligas/3/torneos/nuevo')
+    expect(link(wrapper, 'Crear torneo')?.attributes('href')).toBe('/leagues/3/tournaments/new')
     const edit = link(wrapper, 'Editar')
     expect(edit?.attributes()).toMatchObject({
-      href: '/ligas/3/torneos/11/editar',
+      href: '/leagues/3/tournaments/11/edit',
       'aria-label': 'Editar Apertura 2027',
     })
   })
@@ -105,7 +105,7 @@ describe('LeagueView', () => {
       '/leagues': () => ok([ligaNorte]),
       '/leagues/3/tournaments': () => ok([torneoApertura]),
     })
-    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper } = await mountApp('/leagues/3', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('Apertura 2027'))
     // Who is signed in is known too, so nothing more is on its way.
@@ -124,7 +124,7 @@ describe('LeagueView', () => {
     ['it is not in the list', [ligaSur]],
   ])('says the league was not found when %s', async (_case, leagues) => {
     fakeApi({ '/leagues': () => ok(leagues) })
-    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper } = await mountApp('/leagues/3', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('No encontramos esta liga.'))
     expect(wrapper.find('h1').exists()).toBe(false)
@@ -134,7 +134,7 @@ describe('LeagueView', () => {
     await writeCache('leagues', [ligaNorte])
     await writeCache('league-tournaments:3', [torneoApertura])
     failingFetch()
-    const { wrapper } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper } = await mountApp('/leagues/3', { token: '1|abc' })
 
     await vi.waitFor(() =>
       expect(wrapper.get('.freshness').text()).toContain('Mostrando la información guardada del'),
@@ -151,10 +151,10 @@ describe('LeagueView', () => {
       '/leagues/3/tournaments': () => ok([torneoApertura]),
       '/leagues/4/tournaments': () => ok([]),
     })
-    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/leagues/3', { token: '1|abc' })
     await vi.waitFor(() => expect(wrapper.text()).toContain('Apertura 2027'))
 
-    await router.push('/ligas/4')
+    await router.push('/leagues/4')
 
     await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Liga Sur'))
     await vi.waitFor(() => expect(wrapper.text()).toContain('Esta liga todavía no tiene torneos.'))
@@ -163,7 +163,7 @@ describe('LeagueView', () => {
 
   it('goes back home', async () => {
     fakeApi({ '/leagues': () => ok([ligaNorte]) })
-    const { wrapper, router } = await mountApp('/ligas/3', { token: '1|abc' })
+    const { wrapper, router } = await mountApp('/leagues/3', { token: '1|abc' })
 
     await link(wrapper, '‹ Inicio')?.trigger('click')
 

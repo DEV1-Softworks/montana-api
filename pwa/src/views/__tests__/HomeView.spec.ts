@@ -51,7 +51,7 @@ describe('HomeView', () => {
     expect(wrapper.text()).toContain('ana@example.com')
     expect(wrapper.text()).toContain('Ana López')
     expect(wrapper.text()).not.toContain('Completa tu perfil')
-    expect(link(wrapper, 'Editar perfil').attributes('href')).toBe('/perfil')
+    expect(link(wrapper, 'Editar perfil').attributes('href')).toBe('/profile')
     await vi.waitFor(() => expect(wrapper.text()).toContain('Actualizado:'))
     expect(fetchMock).toHaveBeenCalledTimes(4)
     fetchMock.mock.calls.forEach((_call, index) =>
@@ -69,12 +69,12 @@ describe('HomeView', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('Team Rex'))
     const teams = card(wrapper, 'Equipos que capitaneas')
     expect(teams.text()).toContain('Fundado el 19 de agosto de 2023')
-    expect(teams.get('a').attributes('href')).toBe('/equipos/7')
+    expect(teams.get('a').attributes('href')).toBe('/teams/7')
 
     const leagues = card(wrapper, 'Ligas')
     expect(leagues.text()).toContain('Liga Norte')
     expect(leagues.text()).toContain('Av. Siempre Viva 742, Monterrey')
-    expect(leagues.get('a').attributes('href')).toBe('/ligas/3')
+    expect(leagues.get('a').attributes('href')).toBe('/leagues/3')
   })
 
   it('opens a team from the list', async () => {
@@ -84,7 +84,7 @@ describe('HomeView', () => {
 
     await card(wrapper, 'Equipos que capitaneas').get('a').trigger('click')
 
-    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/equipos/7'))
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/teams/7'))
     await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Team Rex'))
   })
 
@@ -95,7 +95,7 @@ describe('HomeView', () => {
 
     await card(wrapper, 'Ligas').get('a').trigger('click')
 
-    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/ligas/3'))
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/leagues/3'))
     await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Liga Norte'))
   })
 
@@ -115,8 +115,8 @@ describe('HomeView', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('Halcones'))
     const playing = card(wrapper, 'Equipos en los que juegas')
     expect(playing.findAll('a').map((link) => link.attributes('href'))).toEqual([
-      '/equipos/8',
-      '/equipos/7',
+      '/teams/8',
+      '/teams/7',
     ])
     expect(playing.text()).toContain('Fundado el 1 de febrero de 2024')
     expect(card(wrapper, 'Equipos que capitaneas').text()).toContain(
@@ -124,7 +124,7 @@ describe('HomeView', () => {
     )
 
     await playing.get('a').trigger('click')
-    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/equipos/8'))
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/teams/8'))
   })
 
   it('hides a team the user is leaving, and forgets it once the API accepts it', async () => {
@@ -197,7 +197,7 @@ describe('HomeView', () => {
     const { wrapper } = await mountApp('/', { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('Completa tu perfil'))
-    expect(card(wrapper, 'Completa tu perfil').get('a').attributes('href')).toBe('/perfil')
+    expect(card(wrapper, 'Completa tu perfil').get('a').attributes('href')).toBe('/profile')
     expect(card(wrapper, 'Completa tu perfil').get('a').text()).toBe('Completar perfil')
     expect(wrapper.text()).not.toContain('Editar perfil')
     expect(wrapper.get('h1').text()).toBe('Hola, Ana')

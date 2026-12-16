@@ -49,7 +49,7 @@ class PwaTest extends TestCase
     {
         $this->buildApp();
 
-        foreach (['/app/', '/app/login', '/app/equipos/12?tab=jugadores'] as $path) {
+        foreach (['/app/', '/app/login', '/app/teams/12?tab=players'] as $path) {
             $response = $this->visit($path)
                 ->assertOk()
                 ->assertHeader('Content-Type', 'text/html; charset=UTF-8');
