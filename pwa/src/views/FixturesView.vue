@@ -1,0 +1,275 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
+import {
+  deleteFixtures,
+  fetchFixtures,
+  fixtureName,
+  fixturesKey,
+  generateFixtures,
+  rounds,
+  scheduleWithPendingChanges,
+  type Fixture,
+} from '@/api/fixtures'
+import {
+  fetchLeagueTournaments,
+  fetchLeagues,
+  LEAGUES_KEY,
+  leaguesWithPendingChanges,
+  leagueTournamentsKey,
+} from '@/api/leagues'
+import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
+import { tournamentsWithPendingChanges } from '@/api/tournaments'
+import {
+  fetchTournamentTeams,
+  tournamentTeamsKey,
+  tournamentTeamsWithPendingChanges,
+} from '@/api/tournamentTeams'
+import AppAlert from '@/components/AppAlert.vue'
+import AppButton from '@/components/AppButton.vue'
+import DataFreshness from '@/components/DataFreshness.vue'
+import ResourceBlock from '@/components/ResourceBlock.vue'
+import { useAccountResource } from '@/composables/useAccountResource'
+import { isOnline } from '@/lib/connectivity'
+import { formatDate, formatDay } from '@/lib/format'
+import { enqueue, pendingEntries } from '@/lib/outbox'
+
+const route = useRoute()
+const leagueId = Number(route.params.id)
+const tournamentId = Number(route.params.tournamentId)
+const tournamentRoute = { name: 'tournament', params: { id: leagueId, tournamentId } }
+
+const leagues = useAccountResource(LEAGUES_KEY, fetchLeagues)
+const tournaments = useAccountResource(leagueTournamentsKey(leagueId), (token) =>
+  fetchLeagueTournaments(token, leagueId),
+)
+const teams = useAccountResource(tournamentTeamsKey(tournamentId), (token) =>
+  fetchTournamentTeams(token, tournamentId),
+)
+const fixtures = useAccountResource(fixturesKey(tournamentId), (token) =>
+  fetchFixtures(token, tournamentId),
+)
+// Who is signed in: only the league's responsible user changes the schedule.
+const me = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
+
+onMounted(() => {
+  void leagues.load()
+  void tournaments.load()
+  void teams.load()
+  void fixtures.load()
+  void me.load()
+})
+
+const league = computed(() =>
+  leaguesWithPendingChanges(leagues.data.value ?? [], pendingEntries.value).find(
+    (candidate) => candidate.id === leagueId,
+  ),
+)
+const tournament = computed(() =>
+  tournamentsWithPendingChanges(tournaments.data.value ?? [], pendingEntries.value, leagueId).find(
+    (candidate) => candidate.id === tournamentId,
+  ),
+)
+/** Known not to exist, or deleted, with its league or on its own. */
+const isGone = computed(
+  () =>
+    (leagues.data.value !== undefined && league.value === undefined) ||
+    (tournaments.data.value !== undefined && tournament.value === undefined),
+)
+const canManage = computed(
+  () =>
+    league.value !== undefined &&
+    tournament.value !== undefined &&
+    league.value.responsible_user_id === me.data.value?.id,
+)
+
+const schedule = computed(() =>
+  scheduleWithPendingChanges(fixtures.data.value ?? [], pendingEntries.value, tournamentId),
+)
+const listedRounds = computed(() => rounds(schedule.value.fixtures))
+
+/** The day the first round is played, when the tournament has all a schedule takes. */
+const firstDay = computed(() => {
+  const current = tournament.value
+
+  return current?.start_date && current.format !== null ? formatDate(current.start_date) : null
+})
+const hasTooFewTeams = computed(
+  () =>
+    teams.data.value !== undefined &&
+    tournamentTeamsWithPendingChanges(teams.data.value, pendingEntries.value, tournamentId).length <
+      2,
+)
+
+/** When and where a match is played, as far as it is known. */
+function details(fixture: Fixture): string {
+  return [formatDay(fixture.match_date), fixture.match_time, fixture.field_name]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+const confirmingDelete = ref(false)
+
+/** The tournament, as changes are named after it. */
+function named() {
+  return { id: tournamentId, tournament_name: tournament.value?.tournament_name ?? '' }
+}
+
+async function generate(): Promise<void> {
+  // A second tap before the first one shows.
+  if (!schedule.value.generating) {
+    await enqueue(generateFixtures(named()))
+  }
+}
+
+async function remove(): Promise<void> {
+  confirmingDelete.value = false
+  await enqueue(deleteFixtures(named()))
+}
+</script>
+
+<template>
+  <section class="page">
+    <RouterLink :to="tournamentRoute" class="back-link">
+      ‹ {{ tournament?.tournament_name ?? 'Torneo' }}
+    </RouterLink>
+
+    <h1 class="page__title">Partidos</h1>
+
+    <DataFreshness
+      :resources="isGone ? [leagues, tournaments, me] : [leagues, tournaments, teams, fixtures, me]"
+    />
+
+    <p v-if="isGone" class="muted">No encontramos este torneo.</p>
+    <AppAlert v-else-if="schedule.generating" tone="info">
+      {{
+        isOnline
+          ? 'Creando los partidos…'
+          : 'Sin señal: los partidos se crearán en cuanto vuelva la conexión.'
+      }}
+    </AppAlert>
+    <template v-else-if="listedRounds.length > 0">
+      <p class="muted">En cada partido, el primer equipo es el local.</p>
+      <section
+        v-for="round in listedRounds"
+        :key="round.number"
+        class="card"
+        :aria-labelledby="`round-${round.number}`"
+      >
+        <h2 :id="`round-${round.number}`" class="card__title">Jornada {{ round.number }}</h2>
+        <ul class="list">
+          <li v-for="fixture in round.fixtures" :key="fixture.id" class="list__item fixture">
+            <div class="fixture__what">
+              <h3 class="fixture__teams">{{ fixtureName(fixture) }}</h3>
+              <p class="muted">{{ details(fixture) }}</p>
+              <p v-if="fixture.pending" class="muted">Por enviar</p>
+            </div>
+            <AppButton
+              v-if="canManage"
+              :to="{
+                name: 'fixture-edit',
+                params: { id: leagueId, tournamentId, fixtureId: fixture.id },
+              }"
+              variant="secondary"
+              :aria-label="`Editar ${fixtureName(fixture)}`"
+            >
+              Editar
+            </AppButton>
+          </li>
+        </ul>
+        <p v-for="team in round.resting" :key="team.id" class="muted">
+          Descansa: {{ team.team_name }}
+        </p>
+      </section>
+
+      <section v-if="canManage" class="card" aria-labelledby="delete-title">
+        <h2 id="delete-title" class="card__title">Eliminar partidos</h2>
+        <p class="muted">
+          Elimínalos para cambiar los equipos, la fecha de inicio o el formato, y créalos de nuevo.
+        </p>
+        <AppButton
+          v-if="!confirmingDelete"
+          variant="secondary"
+          block
+          @click="confirmingDelete = true"
+        >
+          Eliminar partidos
+        </AppButton>
+        <div v-else class="confirm">
+          <p>
+            ¿Eliminar todos los partidos? Se perderán los días, horas y canchas que hayas elegido.
+          </p>
+          <div class="confirm__actions">
+            <AppButton @click="remove">Sí, eliminar</AppButton>
+            <AppButton variant="secondary" @click="confirmingDelete = false">Cancelar</AppButton>
+          </div>
+        </div>
+      </section>
+    </template>
+    <!-- Nothing saved yet: still loading, or why it couldn't. -->
+    <ResourceBlock
+      v-else-if="fixtures.data.value === undefined"
+      :resource="fixtures"
+      loading-text="Cargando los partidos…"
+      empty-text=""
+    />
+    <p v-else-if="!canManage" class="muted">Este torneo todavía no tiene partidos.</p>
+    <section v-else class="card" aria-labelledby="generate-title">
+      <h2 id="generate-title" class="card__title">Crear partidos</h2>
+      <template v-if="!firstDay">
+        <p>Antes elige la fecha de inicio y el formato del torneo.</p>
+        <AppButton
+          :to="{ name: 'tournament-edit', params: { id: leagueId, tournamentId } }"
+          variant="secondary"
+          block
+        >
+          Editar torneo
+        </AppButton>
+      </template>
+      <template v-else-if="hasTooFewTeams">
+        <p>Antes agrega al menos dos equipos al torneo.</p>
+        <AppButton :to="tournamentRoute" variant="secondary" block>Agregar equipos</AppButton>
+      </template>
+      <template v-else>
+        <p>
+          Montana sortea los partidos y pone una jornada por semana, desde el {{ firstDay }}.
+          Después podrás cambiar el día, la hora y la cancha de cada uno.
+        </p>
+        <p class="muted">
+          Mientras haya partidos no podrás cambiar los equipos, la fecha de inicio ni el formato.
+        </p>
+        <AppButton block @click="generate">Crear partidos</AppButton>
+      </template>
+    </section>
+  </section>
+</template>
+
+<style scoped>
+.fixture {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.fixture__what {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fixture__teams {
+  font-size: var(--font-size-md);
+}
+
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.confirm__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+</style>

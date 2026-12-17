@@ -271,6 +271,11 @@ return [
         'rules_url' => 'enlace del reglamento',
         'start_date' => 'fecha de inicio',
         'format' => 'formato',
+
+        // Fixtures
+        'match_date' => 'día',
+        'match_time' => 'hora',
+        'field_name' => 'cancha',
     ],
 
 ];

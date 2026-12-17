@@ -1,3 +1,4 @@
+import type { Fixture } from '@/api/fixtures'
 import type { League, Tournament } from '@/api/leagues'
 import type { CurrentUser } from '@/api/profile'
 import type { Team, TeamMember } from '@/api/teams'
@@ -62,6 +63,18 @@ export const torneoApertura: Tournament = {
   start_date: '2027-01-16',
   // Every team plays every other once.
   format: 1,
+}
+
+/** The first match of Apertura 2027, with no time or field yet. */
+export const rexHalcones: Fixture = {
+  id: 21,
+  tournament_id: 11,
+  round: 1,
+  match_date: '2027-01-16',
+  match_time: null,
+  field_name: null,
+  home_team: { id: 7, team_name: 'Team Rex' },
+  away_team: { id: 8, team_name: 'Halcones' },
 }
 
 export function ok(data: unknown): Response {
@@ -134,6 +147,12 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
 
     if (/^\/tournaments\/\d+\/teams(\/\d+)?$/.test(path)) {
       return init.method === 'POST' || init.method === 'DELETE'
+        ? jsonResponse(200, { success: true, message: 'Listo.' })
+        : ok([])
+    }
+
+    if (/^\/tournaments\/\d+\/fixtures(\/\d+)?$/.test(path)) {
+      return init.method === 'DELETE' || init.method === 'PUT'
         ? jsonResponse(200, { success: true, message: 'Listo.' })
         : ok([])
     }

@@ -14,5 +14,7 @@ abstract class Controller
 
     public int $notFoundStatus = 404;
 
+    public int $conflictStatus = 409;
+
     public int $internalServerErrorStatus = 500;
 }

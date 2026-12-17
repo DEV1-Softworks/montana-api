@@ -1,6 +1,6 @@
 import type { VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import { ana, fakeApi, ligaNorte, ok, torneoApertura } from '@/__tests__/api'
+import { ana, fakeApi, ligaNorte, ok, rexHalcones, torneoApertura } from '@/__tests__/api'
 import { deferred, mountApp } from '@/__tests__/app'
 import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
 import type { Tournament } from '@/api/leagues'
@@ -598,6 +598,51 @@ describe('TournamentFormView, editing', () => {
     )
     expect(wrapper.find('form').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Eliminar torneo')
+  })
+})
+
+describe('TournamentFormView, editing a tournament with fixtures', () => {
+  const NOTE = 'Para cambiar la fecha de inicio o el formato, elimina antes los partidos.'
+
+  it('changes everything but the start date and format', async () => {
+    const fetchMock = apiOfLiga({ '/tournaments/11/fixtures': () => ok([rexHalcones]) })
+    const { wrapper } = await mountApp(EDIT, { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain(NOTE))
+    expect(wrapper.text()).toContain('Inicio: 16 de enero de 2027')
+    expect(wrapper.find('input[type="date"]').exists()).toBe(false)
+    expect(wrapper.find('select').exists()).toBe(false)
+
+    await wrapper.get('input').setValue('Apertura 2027 A')
+    await wrapper.get('form').trigger('submit')
+
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(1))
+    expect(JSON.parse(String(calls(fetchMock, 'PUT', '/tournaments/11')[0]![1]?.body))).toEqual({
+      tournament_name: 'Apertura 2027 A',
+      description: torneoApertura.description,
+      rules_url: torneoApertura.rules_url,
+      start_date: '2027-01-16',
+      format: 1,
+    })
+  })
+
+  it('puts back a start date and format changed before the fixtures arrived', async () => {
+    const late = deferred<Response>()
+    const fetchMock = apiOfLiga({ '/tournaments/11/fixtures': () => late.promise })
+    const { wrapper } = await mountApp(EDIT, { token: '1|abc' })
+    await vi.waitFor(() => expect(wrapper.find('input[type="date"]').exists()).toBe(true))
+
+    await wrapper.get('input').setValue('Apertura 2027 A')
+    await wrapper.get('input[type="date"]').setValue('2027-03-06')
+    await wrapper.get('select').setValue('2')
+    late.resolve(ok([rexHalcones]))
+    await vi.waitFor(() => expect(wrapper.text()).toContain(NOTE))
+    await wrapper.get('form').trigger('submit')
+
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(1))
+    expect(
+      JSON.parse(String(calls(fetchMock, 'PUT', '/tournaments/11')[0]![1]?.body)),
+    ).toMatchObject({ tournament_name: 'Apertura 2027 A', start_date: '2027-01-16', format: 1 })
   })
 })
 

@@ -79,6 +79,18 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true },
   },
   {
+    path: '/leagues/:id(\\d+)/tournaments/:tournamentId(\\d+)/fixtures',
+    name: 'fixtures',
+    component: () => import('@/views/FixturesView.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
+    path: '/leagues/:id(\\d+)/tournaments/:tournamentId(\\d+)/fixtures/:fixtureId(\\d+)/edit',
+    name: 'fixture-edit',
+    component: () => import('@/views/FixtureFormView.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
     path: '/welcome',
     name: 'welcome',
     component: WelcomeView,
