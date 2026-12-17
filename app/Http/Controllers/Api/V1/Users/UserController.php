@@ -94,11 +94,7 @@ class UserController extends Controller
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        // Emails are kept as typed at sign-up, so "Ana@Example.com" finds
-        // "ana@example.com" too, whatever the database's collation.
-        $user = User::whereRaw('lower(email) = ?', [$request->string('email')->lower()->value()])
-            ->with('profile')
-            ->first();
+        $user = User::findByEmail($request->string('email')->value());
 
         if (null === $user) {
             return response()->json(['success' => false, 'message' => 'No encontramos a nadie con ese correo.'], $this->notFoundStatus);

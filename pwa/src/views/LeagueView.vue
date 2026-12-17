@@ -105,9 +105,20 @@ function rulesUrl(tournament: ListedTournament): string | undefined {
           >
             Ver reglamento
           </a>
-          <!-- A tournament still waiting to be created has no id to edit it by. -->
-          <div v-if="canManage && tournament.id !== undefined">
+          <!-- A tournament still waiting to be created has no id to open it by. -->
+          <div v-if="tournament.id !== undefined" class="tournament__actions">
             <AppButton
+              :to="{
+                name: 'tournament',
+                params: { id: leagueId, tournamentId: tournament.id },
+              }"
+              variant="secondary"
+              :aria-label="`Ver equipos de ${tournament.tournament_name}`"
+            >
+              Ver equipos
+            </AppButton>
+            <AppButton
+              v-if="canManage"
               :to="{
                 name: 'tournament-edit',
                 params: { id: leagueId, tournamentId: tournament.id },
@@ -151,5 +162,11 @@ function rulesUrl(tournament: ListedTournament): string | undefined {
 
 .tournament__name {
   font-size: var(--font-size-md);
+}
+
+.tournament__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 </style>

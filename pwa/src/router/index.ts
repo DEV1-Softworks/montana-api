@@ -67,6 +67,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true },
   },
   {
+    path: '/leagues/:id(\\d+)/tournaments/:tournamentId(\\d+)',
+    name: 'tournament',
+    component: () => import('@/views/TournamentView.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
     path: '/leagues/:id(\\d+)/tournaments/:tournamentId(\\d+)/edit',
     name: 'tournament-edit',
     component: () => import('@/views/TournamentFormView.vue'),

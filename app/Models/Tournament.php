@@ -6,6 +6,7 @@ use Database\Factories\TournamentFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Tournament extends Model
@@ -26,5 +27,15 @@ class Tournament extends Model
     public function league(): BelongsTo
     {
         return $this->belongsTo(League::class);
+    }
+
+    /**
+     * The places teams have in this tournament.
+     *
+     * @return HasMany<TournamentTeam, $this>
+     */
+    public function teamEntries(): HasMany
+    {
+        return $this->hasMany(TournamentTeam::class);
     }
 }
