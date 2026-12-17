@@ -337,6 +337,23 @@ describe('TournamentView, fixtures', () => {
     expect(wrapper.find('form').exists()).toBe(false)
   })
 
+  it('opens the standings, and says the teams are final once there are results', async () => {
+    anaManages({
+      '/tournaments/11/fixtures': () => ok([{ ...rexHalcones, home_score: 2, away_score: 1 }]),
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        'Ya hay resultados, así que los equipos no se pueden cambiar.',
+      ),
+    )
+    const standings = wrapper
+      .findAll('[aria-labelledby="fixtures-title"] a')
+      .find((each) => each.text() === 'Tabla de posiciones')
+    expect(standings?.attributes('href')).toBe('/leagues/3/tournaments/11/standings')
+  })
+
   it('says why when they cannot be loaded and none are saved', async () => {
     apertura({ '/tournaments/11/fixtures': () => jsonResponse(500, {}) })
     const wrapper = await open()

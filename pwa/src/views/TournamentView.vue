@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { fetchFixtures, fixturesKey, hasSchedule, scheduleWithPendingChanges } from '@/api/fixtures'
+import {
+  fetchFixtures,
+  fixturesKey,
+  hasResults,
+  hasSchedule,
+  scheduleWithPendingChanges,
+} from '@/api/fixtures'
 import {
   fetchLeagueTournaments,
   fetchLeagues,
@@ -99,11 +105,10 @@ const teamCount = computed(() =>
 
 // While the tournament has fixtures, or is about to, its teams stay as they
 // are: the API refuses to change them, so it isn't offered.
-const teamsAreSettled = computed(() =>
-  hasSchedule(
-    scheduleWithPendingChanges(fixtures.data.value ?? [], pendingEntries.value, tournamentId),
-  ),
+const schedule = computed(() =>
+  scheduleWithPendingChanges(fixtures.data.value ?? [], pendingEntries.value, tournamentId),
 )
+const teamsAreSettled = computed(() => hasSchedule(schedule.value))
 const canChangeTeams = computed(() => canManage.value && !teamsAreSettled.value)
 
 function isListed(teamId: number): boolean {
@@ -272,6 +277,14 @@ async function add(team: Team): Promise<void> {
         >
           {{ teamsAreSettled ? 'Ver partidos' : 'Crear partidos' }}
         </AppButton>
+        <AppButton
+          v-if="teamsAreSettled"
+          :to="{ name: 'standings', params: { id: leagueId, tournamentId } }"
+          variant="secondary"
+          block
+        >
+          Tabla de posiciones
+        </AppButton>
       </template>
     </section>
 
@@ -279,7 +292,11 @@ async function add(team: Team): Promise<void> {
       <h2 id="teams-title" class="card__title">Equipos</h2>
       <AppAlert v-if="removeNotice" tone="success">{{ removeNotice }}</AppAlert>
       <p v-if="canManage && teamsAreSettled" class="muted">
-        Para agregar o quitar equipos, elimina antes los partidos.
+        {{
+          hasResults(schedule)
+            ? 'Ya hay resultados, así que los equipos no se pueden cambiar.'
+            : 'Para agregar o quitar equipos, elimina antes los partidos.'
+        }}
       </p>
       <template v-if="listed.length > 0">
         <p class="muted">{{ teamCount }}</p>

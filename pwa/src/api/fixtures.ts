@@ -14,13 +14,29 @@ export interface FixtureFields {
   field_name: string | null
 }
 
+/** How a match ended. All null until it has a result. */
+export interface FixtureResult {
+  home_score: number | null
+  away_score: number | null
+  /** The team that lost by not showing up, if one did. */
+  no_show_team_id: number | null
+}
+
+const NO_RESULT: FixtureResult = { home_score: null, away_score: null, no_show_team_id: null }
+
+/** The goals a team wins by when its rival doesn't show up, to none. The API decides it. */
+export const NO_SHOW_SCORE = 3
+
+/** What the responsible user tells of a match: its score, or who didn't show up. */
+export type NewResult = { home_score: number; away_score: number } | { no_show_team_id: number }
+
 export interface FixtureTeam {
   id: number
   team_name: string
 }
 
 /** A match in a tournament's schedule. */
-export interface Fixture extends FixtureFields {
+export interface Fixture extends FixtureFields, FixtureResult {
   id: number
   tournament_id: number
   round: number
@@ -93,6 +109,45 @@ export function updateFixture(fixture: Fixture, fields: FixtureFields): NewChang
   }
 }
 
+function resultPath(fixture: Fixture): string {
+  return `/tournaments/${fixture.tournament_id}/fixtures/${fixture.id}/result`
+}
+
+/** The change that records or corrects how a match ended, for the outbox. */
+export function recordResult(fixture: Fixture, result: NewResult): NewChange {
+  return {
+    method: 'PUT',
+    path: resultPath(fixture),
+    body: { ...result },
+    label: `Guardar el resultado de ${fixtureName(fixture)}`,
+  }
+}
+
+/** The change that leaves a match without a result again, for the outbox. */
+export function clearResult(fixture: Fixture): NewChange {
+  return {
+    method: 'DELETE',
+    path: resultPath(fixture),
+    label: `Quitar el resultado de ${fixtureName(fixture)}`,
+  }
+}
+
+export function hasResult(fixture: FixtureResult): boolean {
+  return fixture.home_score !== null && fixture.away_score !== null
+}
+
+/** "Team Rex 2 – 1 Halcones", or "Team Rex vs. Halcones" until there is a result. */
+export function fixtureTitle(fixture: Fixture): string {
+  return hasResult(fixture)
+    ? `${fixture.home_team.team_name} ${fixture.home_score} – ${fixture.away_score} ${fixture.away_team.team_name}`
+    : fixtureName(fixture)
+}
+
+/** The team that didn't show up to a match, if one didn't. */
+export function missingTeam(fixture: Fixture): FixtureTeam | undefined {
+  return [fixture.home_team, fixture.away_team].find(({ id }) => id === fixture.no_show_team_id)
+}
+
 function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === 'string'
 }
@@ -106,14 +161,41 @@ function isFields(value: unknown): value is FixtureFields {
   )
 }
 
+/** What a result sent to the API leaves in a match, or null when it can't be read. */
+function readResult(value: unknown): ((fixture: Fixture) => FixtureResult) | null {
+  if (!isRecord(value)) {
+    return null
+  }
+
+  const { home_score: home, away_score: away, no_show_team_id: missing } = value
+
+  if (typeof missing === 'number') {
+    return (fixture) => ({
+      home_score: fixture.home_team.id === missing ? 0 : NO_SHOW_SCORE,
+      away_score: fixture.home_team.id === missing ? NO_SHOW_SCORE : 0,
+      no_show_team_id: missing,
+    })
+  }
+
+  return typeof home === 'number' && typeof away === 'number'
+    ? () => ({ home_score: home, away_score: away, no_show_team_id: null })
+    : null
+}
+
 type FixtureChange =
   | { kind: 'generate'; tournamentId: number }
   | { kind: 'delete'; tournamentId: number }
-  | { kind: 'update'; tournamentId: number; fixtureId: number; fields: FixtureFields }
+  | {
+      kind: 'update'
+      tournamentId: number
+      fixtureId: number
+      /** What is new in the match. */
+      changed: (fixture: Fixture) => Partial<Fixture>
+    }
 
 /** What an outbox change does to a tournament's fixtures, if it is about them. */
 function fixtureChange(entry: OutboxEntry): FixtureChange | null {
-  const path = /^\/tournaments\/(\d+)\/fixtures(?:\/(\d+))?$/.exec(entry.path)
+  const path = /^\/tournaments\/(\d+)\/fixtures(?:\/(\d+)(\/result)?)?$/.exec(entry.path)
 
   if (!path) {
     return null
@@ -122,9 +204,16 @@ function fixtureChange(entry: OutboxEntry): FixtureChange | null {
   const tournamentId = Number(path[1])
 
   if (path[2] !== undefined) {
-    return entry.method === 'PUT' && isFields(entry.body)
-      ? { kind: 'update', tournamentId, fixtureId: Number(path[2]), fields: plain(entry.body) }
-      : null
+    const { method, body } = entry
+    let changed: ((fixture: Fixture) => Partial<Fixture>) | null = null
+
+    if (path[3] === undefined) {
+      changed = method === 'PUT' && isFields(body) ? () => plain(body) : null
+    } else {
+      changed = method === 'DELETE' ? () => NO_RESULT : readResult(body)
+    }
+
+    return changed && { kind: 'update', tournamentId, fixtureId: Number(path[2]), changed }
   }
 
   return { kind: entry.method === 'DELETE' ? 'delete' : 'generate', tournamentId }
@@ -166,7 +255,12 @@ export function scheduleWithPendingChanges(
   entries: OutboxEntry[],
   tournamentId: number,
 ): Schedule {
-  let fixtures: ListedFixture[] = saved.map((fixture) => ({ ...fixture, pending: false }))
+  let fixtures: ListedFixture[] = saved.map((fixture) => ({
+    // Missing from copies saved before the API sent it.
+    ...NO_RESULT,
+    ...fixture,
+    pending: false,
+  }))
   let generating = false
 
   for (const entry of entries) {
@@ -184,7 +278,9 @@ export function scheduleWithPendingChanges(
       generating = fixtures.length === 0
     } else {
       fixtures = fixtures.map((fixture) =>
-        fixture.id === change.fixtureId ? { ...fixture, ...change.fields, pending: true } : fixture,
+        fixture.id === change.fixtureId
+          ? { ...fixture, ...change.changed(fixture), pending: true }
+          : fixture,
       )
     }
   }
@@ -198,6 +294,18 @@ export function scheduleWithPendingChanges(
  */
 export function hasSchedule({ fixtures, generating }: Schedule): boolean {
   return generating || fixtures.length > 0
+}
+
+/** Whether any match has a result: from then on the schedule can't be deleted. */
+export function hasResults({ fixtures }: Schedule): boolean {
+  return fixtures.some(hasResult)
+}
+
+/** How many results of a tournament are waiting to be sent: its standings don't count them yet. */
+export function pendingResults(entries: OutboxEntry[], tournamentId: number): number {
+  const path = new RegExp(`^/tournaments/${tournamentId}/fixtures/\\d+/result$`)
+
+  return entries.filter((entry) => path.test(entry.path)).length
 }
 
 export interface Round {
@@ -265,7 +373,7 @@ export async function updateSavedFixtures(entry: OutboxEntry, response: unknown)
 
     return inOrder(
       fixtures.map((fixture) =>
-        fixture.id === change.fixtureId ? { ...fixture, ...change.fields } : fixture,
+        fixture.id === change.fixtureId ? { ...fixture, ...change.changed(fixture) } : fixture,
       ),
     )
   })

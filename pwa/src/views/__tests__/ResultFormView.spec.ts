@@ -1,0 +1,247 @@
+import type { VueWrapper } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import { ana, fakeApi, ligaNorte, ok, rexHalcones, torneoApertura } from '@/__tests__/api'
+import { deferred, mountApp } from '@/__tests__/app'
+import { failingFetch, jsonResponse } from '@/__tests__/helpers'
+import type { Fixture } from '@/api/fixtures'
+import { writeCache } from '@/lib/cache'
+import { flush, pendingCount } from '@/lib/outbox'
+
+const LIST = '/leagues/3/tournaments/11/fixtures'
+const RESULT = `${LIST}/21/result`
+const API_RESULT = '/tournaments/11/fixtures/21/result'
+const ligaDeAna = { ...ligaNorte, responsible_user_id: ana.id }
+const played: Fixture = { ...rexHalcones, home_score: 2, away_score: 1 }
+const missed: Fixture = { ...rexHalcones, home_score: 3, away_score: 0, no_show_team_id: 8 }
+
+type Answers = Parameters<typeof fakeApi>[0]
+
+/** Team Rex vs. Halcones as Ana, responsible for the league, sees it. */
+function apertura(fixture: Fixture = rexHalcones, answers: Answers = {}) {
+  return fakeApi({
+    '/leagues': () => ok([ligaDeAna]),
+    '/leagues/3/tournaments': () => ok([torneoApertura]),
+    '/tournaments/11/fixtures': () => ok([fixture]),
+    ...answers,
+  })
+}
+
+function sent(fetchMock: ReturnType<typeof fakeApi>) {
+  return fetchMock.mock.calls
+    .filter(([url]) => String(url).endsWith(API_RESULT))
+    .map(([, init]) => [init?.method, init?.body ? JSON.parse(String(init.body)) : undefined])
+}
+
+async function openForm() {
+  const app = await mountApp(RESULT, { token: '1|abc' })
+  await vi.waitFor(() => expect(app.wrapper.find('form').exists()).toBe(true))
+
+  return app
+}
+
+const goals = (wrapper: VueWrapper) => wrapper.findAll('input').map((input) => input.element.value)
+
+async function score(wrapper: VueWrapper, home: string, away: string) {
+  const [first, second] = wrapper.findAll('input')
+  await first!.setValue(home)
+  await second!.setValue(away)
+}
+
+const submit = (wrapper: VueWrapper) => wrapper.get('form').trigger('submit')
+
+async function press(wrapper: VueWrapper, text: string) {
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === text)!
+    .trigger('click')
+}
+
+describe('ResultFormView', () => {
+  it('records a score from the schedule, which shows it', async () => {
+    const fetchMock = apertura()
+    const { wrapper, router } = await mountApp(LIST, { token: '1|abc' })
+    const link = () => wrapper.find('[aria-label="Resultado de Team Rex vs. Halcones"]')
+    await vi.waitFor(() => expect(link().exists()).toBe(true))
+
+    await link().trigger('click')
+    await vi.waitFor(() => expect(goals(wrapper)).toEqual(['', '']))
+    expect(router.currentRoute.value.fullPath).toBe(RESULT)
+    expect(wrapper.text()).toContain('Goles de Team Rex')
+    expect(wrapper.text()).toContain('Goles de Halcones')
+    expect(wrapper.text()).not.toContain('Quitar resultado')
+    await score(wrapper, ' 2 ', '0')
+    await submit(wrapper)
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Team Rex 2 – 0 Halcones'))
+    expect(router.currentRoute.value.fullPath).toBe(LIST)
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([['PUT', { home_score: 2, away_score: 0 }]]),
+    )
+  })
+
+  it.each([
+    ['7', 'Halcones gana 3 a 0.', 'Team Rex 0 – 3 Halcones', 'Team Rex no se presentó.'],
+    ['8', 'Team Rex gana 3 a 0.', 'Team Rex 3 – 0 Halcones', 'Halcones no se presentó.'],
+  ])('records that team %s did not show up', async (team, outcome, title, note) => {
+    const fetchMock = apertura()
+    const { wrapper } = await openForm()
+
+    await wrapper.get('select').setValue(team)
+    expect(wrapper.text()).toContain(outcome)
+    expect(wrapper.findAll('input')).toHaveLength(0)
+    await submit(wrapper)
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain(title))
+    expect(wrapper.text()).toContain(note)
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([['PUT', { no_show_team_id: Number(team) }]]),
+    )
+  })
+
+  it('opens filled in with the result to correct', async () => {
+    const fetchMock = apertura(played)
+    const { wrapper } = await openForm()
+
+    expect(goals(wrapper)).toEqual(['2', '1'])
+    await score(wrapper, '2', '2')
+    await submit(wrapper)
+
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([['PUT', { home_score: 2, away_score: 2 }]]),
+    )
+  })
+
+  it('corrects a match that was played after all, without goals nobody scored', async () => {
+    const fetchMock = apertura(missed)
+    const { wrapper } = await openForm()
+
+    expect(wrapper.get('select').element.value).toBe('8')
+    await wrapper.get('select').setValue('0')
+    expect(goals(wrapper)).toEqual(['', ''])
+    // The score it counted as can still be the one played.
+    await score(wrapper, '3', '0')
+    await submit(wrapper)
+
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([['PUT', { home_score: 3, away_score: 0 }]]),
+    )
+  })
+
+  it.each([played, missed])('sends nothing when nothing changed', async (fixture) => {
+    const fetchMock = apertura(fixture)
+    const { wrapper, router } = await openForm()
+
+    await submit(wrapper)
+
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(LIST))
+    expect(sent(fetchMock)).toEqual([])
+    expect(pendingCount.value).toBe(0)
+  })
+
+  it.each([
+    ['', '1', 1],
+    ['-1', '1.5', 2],
+    ['dos', '100', 2],
+  ])('does not take %j and %j as goals', async (home, away, errors) => {
+    const fetchMock = apertura()
+    const { wrapper } = await openForm()
+
+    await score(wrapper, home, away)
+    await submit(wrapper)
+
+    expect(wrapper.findAll('.field__error').map((error) => error.text())).toEqual(
+      Array(errors).fill('Escribe los goles, de 0 a 99.'),
+    )
+    expect(sent(fetchMock)).toEqual([])
+  })
+
+  it('works without signal, and sends the result once it returns', async () => {
+    apertura()
+    const { wrapper } = await openForm()
+    failingFetch()
+
+    await score(wrapper, '2', '1')
+    await submit(wrapper)
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Team Rex 2 – 1 Halcones'))
+    expect(wrapper.text()).toContain('Por enviar')
+
+    const fetchMock = apertura(played)
+    await flush()
+
+    expect(sent(fetchMock)).toHaveLength(1)
+    await vi.waitFor(() => expect(wrapper.text()).not.toContain('Por enviar'))
+    expect(wrapper.text()).toContain('Team Rex 2 – 1 Halcones')
+  })
+
+  it('takes the result back out and explains why when the API refuses', async () => {
+    apertura(rexHalcones, {
+      [API_RESULT]: () => jsonResponse(404, { success: false, message: 'Partido no encontrado.' }),
+    })
+    const { wrapper } = await openForm()
+
+    await score(wrapper, '2', '1')
+    await submit(wrapper)
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        'No se pudo guardar «Guardar el resultado de Team Rex vs. Halcones»: Partido no encontrado.',
+      ),
+    )
+    expect(wrapper.text()).not.toContain('2 – 1')
+  })
+
+  it('never replaces what the user typed with what arrives later', async () => {
+    const late = deferred<Response>()
+    await writeCache('tournament-fixtures:11', [rexHalcones])
+    apertura(rexHalcones, { '/tournaments/11/fixtures': () => late.promise })
+    const { wrapper } = await openForm()
+
+    await score(wrapper, '4', '')
+    late.resolve(ok([played]))
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Quitar resultado'))
+
+    expect(goals(wrapper)).toEqual(['4', ''])
+  })
+
+  it('asks before taking a result back, and can be cancelled', async () => {
+    const fetchMock = apertura(played)
+    const { wrapper } = await openForm()
+
+    await press(wrapper, 'Quitar resultado')
+    expect(wrapper.text()).toContain('¿Quitar el resultado de Team Rex vs. Halcones?')
+    await press(wrapper, 'Cancelar')
+    expect(wrapper.text()).not.toContain('¿Quitar')
+    expect(sent(fetchMock)).toEqual([])
+
+    await press(wrapper, 'Quitar resultado')
+    await press(wrapper, 'Sí, quitar')
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Jornada 1'))
+    await vi.waitFor(() => expect(sent(fetchMock)).toEqual([['DELETE', undefined]]))
+  })
+
+  it.each<[string, Answers, string]>([
+    [
+      'anyone but the responsible user',
+      { '/leagues': () => ok([ligaNorte]) },
+      'Solo el responsable de la liga puede registrar los resultados de sus torneos.',
+    ],
+    [
+      'a match that is gone',
+      { '/tournaments/11/fixtures': () => ok([]) },
+      'No encontramos este partido.',
+    ],
+    [
+      'fixtures that cannot be loaded',
+      { '/tournaments/11/fixtures': () => jsonResponse(500, {}) },
+      'Montana tiene un problema temporal.',
+    ],
+  ])('has no form for %s', async (_case, answers, message) => {
+    apertura(rexHalcones, answers)
+    const { wrapper } = await mountApp(RESULT, { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain(message))
+    expect(wrapper.find('form').exists()).toBe(false)
+  })
+})

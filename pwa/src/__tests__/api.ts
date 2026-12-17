@@ -65,7 +65,7 @@ export const torneoApertura: Tournament = {
   format: 1,
 }
 
-/** The first match of Apertura 2027, with no time or field yet. */
+/** The first match of Apertura 2027, with no time, field or result yet. */
 export const rexHalcones: Fixture = {
   id: 21,
   tournament_id: 11,
@@ -73,6 +73,9 @@ export const rexHalcones: Fixture = {
   match_date: '2027-01-16',
   match_time: null,
   field_name: null,
+  home_score: null,
+  away_score: null,
+  no_show_team_id: null,
   home_team: { id: 7, team_name: 'Team Rex' },
   away_team: { id: 8, team_name: 'Halcones' },
 }
@@ -151,7 +154,11 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
         : ok([])
     }
 
-    if (/^\/tournaments\/\d+\/fixtures(\/\d+)?$/.test(path)) {
+    if (/^\/tournaments\/\d+\/standings$/.test(path)) {
+      return ok([])
+    }
+
+    if (/^\/tournaments\/\d+\/fixtures(\/\d+(\/result)?)?$/.test(path)) {
       return init.method === 'DELETE' || init.method === 'PUT'
         ? jsonResponse(200, { success: true, message: 'Listo.' })
         : ok([])

@@ -2,13 +2,16 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * A match in a tournament's schedule. Its teams and round are set when the
- * schedule is made; its day, time and field can change.
+ * schedule is made; its day, time and field can change. Its scores are null
+ * until it has a result.
  */
 class Fixture extends Model
 {
@@ -20,6 +23,9 @@ class Fixture extends Model
         'match_date',
         'match_time',
         'field_name',
+        'home_score',
+        'away_score',
+        'no_show_team_id',
     ];
 
     // Its teams are sent by name instead (see homeTeam). A schedule can be
@@ -39,6 +45,9 @@ class Fixture extends Model
             'home_team_id' => 'integer',
             'away_team_id' => 'integer',
             'match_date' => 'date:Y-m-d',
+            'home_score' => 'integer',
+            'away_score' => 'integer',
+            'no_show_team_id' => 'integer',
         ];
     }
 
@@ -50,6 +59,15 @@ class Fixture extends Model
     protected function matchTime(): Attribute
     {
         return Attribute::get(fn (?string $value): ?string => null === $value ? null : substr($value, 0, 5));
+    }
+
+    /**
+     * @param  Builder<Fixture>  $query
+     */
+    #[Scope]
+    protected function withResult(Builder $query): void
+    {
+        $query->whereNotNull('home_score');
     }
 
     /**

@@ -132,6 +132,35 @@ describe('FixturesView', () => {
   })
 })
 
+describe('FixturesView, results', () => {
+  it('shows the scores, and who did not show up', async () => {
+    apertura([
+      { ...rexHalcones, home_score: 2, away_score: 1 },
+      { ...halconesToros, home_score: 3, away_score: 0, no_show_team_id: 9 },
+    ])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(2))
+    const [first, second] = shownRounds(wrapper)
+    expect(first).toContain('Team Rex 2 – 1 Halcones')
+    expect(first).not.toContain('no se presentó')
+    expect(second).toContain('Halcones 3 – 0 Toros')
+    expect(second).toContain('Toros no se presentó.')
+  })
+
+  it('keeps the schedule from being deleted', async () => {
+    apertura([{ ...rexHalcones, home_score: 0, away_score: 0 }])
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        'Ya hay resultados, así que los partidos no se pueden eliminar.',
+      ),
+    )
+    expect(findButton(wrapper, 'Eliminar partidos')).toBeUndefined()
+  })
+})
+
 describe('FixturesView, creating the schedule', () => {
   it('makes it with one tap and shows it', async () => {
     const fetchMock = apertura()

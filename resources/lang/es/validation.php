@@ -276,6 +276,9 @@ return [
         'match_date' => 'día',
         'match_time' => 'hora',
         'field_name' => 'cancha',
+        'home_score' => 'goles del local',
+        'away_score' => 'goles del visitante',
+        'no_show_team_id' => 'equipo que no se presentó',
     ],
 
 ];

@@ -32,7 +32,7 @@ class TournamentTeamController extends Controller
      */
     public function getTeams(int $id): JsonResponse
     {
-        $tournament = $this->findTournament($id);
+        $tournament = Tournament::findActive($id);
 
         if (null === $tournament) {
             return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
@@ -52,7 +52,7 @@ class TournamentTeamController extends Controller
      */
     public function addTeam(int $id, Request $request): JsonResponse
     {
-        $tournament = $this->findTournament($id);
+        $tournament = Tournament::findActive($id);
 
         if (null === $tournament) {
             return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
@@ -98,7 +98,7 @@ class TournamentTeamController extends Controller
      */
     public function removeTeam(int $id, int $teamId): JsonResponse
     {
-        $tournament = $this->findTournament($id);
+        $tournament = Tournament::findActive($id);
 
         if (null === $tournament) {
             return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
@@ -123,15 +123,6 @@ class TournamentTeamController extends Controller
             'success' => true,
             'message' => $removed > 0 ? 'Equipo quitado del torneo correctamente.' : 'El equipo no estaba en el torneo.',
         ], $this->successStatus);
-    }
-
-    /**
-     * A tournament whose league still exists: deleting a league takes its
-     * tournaments with it.
-     */
-    private function findTournament(int $id): ?Tournament
-    {
-        return Tournament::whereHas('league')->with('league')->find($id);
     }
 
     private function user(): User

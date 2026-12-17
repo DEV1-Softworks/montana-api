@@ -91,19 +91,22 @@ class FixturesTest extends TestCase
         $this->getJson($this->url())->assertOk()->assertExactJson(['success' => true, 'data' => $generated]);
     }
 
-    public function test_a_fixture_has_its_teams_by_name_and_no_time_or_field_yet(): void
+    public function test_a_fixture_has_its_teams_by_name_and_no_time_field_or_result_yet(): void
     {
         $names = array_column($this->putIn(2), 'team_name', 'id');
 
         $fixture = $this->generate()->assertOk()->assertJsonCount(1, 'data')->json('data.0');
 
         $this->assertEqualsCanonicalizing(
-            ['id', 'tournament_id', 'round', 'match_date', 'match_time', 'field_name', 'home_team', 'away_team'],
+            ['id', 'tournament_id', 'round', 'match_date', 'match_time', 'field_name', 'home_score', 'away_score', 'no_show_team_id', 'home_team', 'away_team'],
             array_keys($fixture),
         );
         $this->assertSame($this->tournament->id, $fixture['tournament_id']);
         $this->assertNull($fixture['match_time']);
         $this->assertNull($fixture['field_name']);
+        $this->assertNull($fixture['home_score']);
+        $this->assertNull($fixture['away_score']);
+        $this->assertNull($fixture['no_show_team_id']);
         $this->assertEqualsCanonicalizing(array_keys($names), [$fixture['home_team']['id'], $fixture['away_team']['id']]);
 
         foreach (['home_team', 'away_team'] as $side) {
