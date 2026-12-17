@@ -67,6 +67,8 @@ describe('TournamentView', () => {
     await vi.waitFor(() => expect(teamNames(wrapper)).toEqual(['Team Rex']))
     expect(wrapper.get('h1').text()).toBe('Apertura 2027')
     expect(wrapper.text()).toContain('Torneo de 8 jornadas.')
+    expect(wrapper.text()).toContain('Inicio: 16 de enero de 2027')
+    expect(wrapper.text()).toContain('Todos contra todos, una vuelta')
     expect(wrapper.text()).toContain('1 equipo')
     expect(wrapper.text()).not.toContain('1 equipos')
     expect(wrapper.get('a[target="_blank"]').attributes('href')).toBe(torneoApertura.rules_url)
@@ -79,6 +81,17 @@ describe('TournamentView', () => {
     await settle()
     expect(findButton(wrapper, 'Quitar a Team Rex')).toBeUndefined()
     expect(wrapper.text()).not.toContain('Agregar equipo')
+  })
+
+  it('leaves out the start date and format when it has neither', async () => {
+    apertura({
+      '/leagues/3/tournaments': () => ok([{ ...torneoApertura, start_date: null, format: null }]),
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(teamNames(wrapper)).toEqual(['Team Rex']))
+    expect(wrapper.text()).not.toContain('Inicio:')
+    expect(wrapper.text()).not.toContain('Todos contra todos')
   })
 
   it('says when it has no teams yet', async () => {

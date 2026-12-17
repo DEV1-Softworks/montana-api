@@ -9,6 +9,8 @@ import {
   leagueTournamentsKey,
 } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
+import { knownCode } from '@/api/profileCodes'
+import { TOURNAMENT_FORMATS } from '@/api/tournamentFormats'
 import {
   createTournament,
   deleteTournament,
@@ -18,11 +20,12 @@ import {
 } from '@/api/tournaments'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
+import AppSelectField from '@/components/AppSelectField.vue'
 import AppTextField from '@/components/AppTextField.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { isOnline } from '@/lib/connectivity'
 import { errorMessage } from '@/lib/errors'
-import { isHttpsUrl } from '@/lib/format'
+import { isCalendarDate, isHttpsUrl } from '@/lib/format'
 import { enqueue, pendingEntries } from '@/lib/outbox'
 
 /** The longest text the API takes in each field. */
@@ -84,7 +87,13 @@ const tournament = computed(() =>
     : undefined,
 )
 
-const form = reactive({ name: '', description: '', rulesUrl: '' })
+const form = reactive({
+  name: '',
+  description: '',
+  startDate: '',
+  format: null as number | null,
+  rulesUrl: '',
+})
 const fieldErrors = ref<Record<string, string>>({})
 const submitting = ref(false)
 /** The user changed a field: what they typed is never replaced. */
@@ -100,6 +109,8 @@ watch(
 
     form.name = current.tournament_name
     form.description = current.description
+    form.startDate = current.start_date ?? ''
+    form.format = knownCode(TOURNAMENT_FORMATS, current.format)
     form.rulesUrl = current.rules_url
   },
   { immediate: true },
@@ -138,6 +149,16 @@ function validated(): TournamentFields | null {
     errors.description = `La descripción puede tener hasta ${MAX_LENGTH} caracteres.`
   }
 
+  if (!isCalendarDate(form.startDate)) {
+    errors.startDate = 'Elige la fecha de inicio.'
+  }
+
+  const format = knownCode(TOURNAMENT_FORMATS, form.format)
+
+  if (format === null) {
+    errors.format = 'Elige el formato del torneo.'
+  }
+
   if (form.rulesUrl === '') {
     errors.rulesUrl = 'Escribe el enlace al reglamento.'
   } else if (!isHttpsUrl(form.rulesUrl)) {
@@ -148,9 +169,17 @@ function validated(): TournamentFields | null {
 
   fieldErrors.value = errors
 
-  return Object.keys(errors).length === 0
-    ? { tournament_name: form.name, description: form.description, rules_url: form.rulesUrl }
-    : null
+  if (format === null || Object.keys(errors).length > 0) {
+    return null
+  }
+
+  return {
+    tournament_name: form.name,
+    description: form.description,
+    rules_url: form.rulesUrl,
+    start_date: form.startDate,
+    format,
+  }
 }
 
 function isUnchanged(fields: TournamentFields): boolean {
@@ -160,7 +189,9 @@ function isUnchanged(fields: TournamentFields): boolean {
     current !== undefined &&
     current.tournament_name === fields.tournament_name &&
     current.description === fields.description &&
-    current.rules_url === fields.rules_url
+    current.rules_url === fields.rules_url &&
+    current.start_date === fields.start_date &&
+    current.format === fields.format
   )
 }
 
@@ -264,9 +295,23 @@ async function remove(): Promise<void> {
         <AppTextField
           v-model="form.description"
           label="Descripción"
-          hint="Por ejemplo, el formato y las fechas."
+          hint="Por ejemplo, la categoría y los días de juego."
           required
           :error="fieldErrors.description"
+        />
+        <AppTextField
+          v-model="form.startDate"
+          label="Fecha de inicio"
+          type="date"
+          required
+          :error="fieldErrors.startDate"
+        />
+        <AppSelectField
+          v-model="form.format"
+          label="Formato"
+          :options="TOURNAMENT_FORMATS"
+          required
+          :error="fieldErrors.format"
         />
         <AppTextField
           v-model="form.rulesUrl"

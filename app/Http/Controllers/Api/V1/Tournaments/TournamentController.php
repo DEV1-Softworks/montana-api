@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Tournaments;
 
+use App\Enums\TournamentFormat;
 use App\Http\Controllers\Controller;
 use App\Models\League;
 use App\Models\Tournament;
@@ -10,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class TournamentController extends Controller
 {
@@ -22,18 +24,6 @@ class TournamentController extends Controller
     private const UPDATE_NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede modificar sus torneos.';
 
     private const DELETE_NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede eliminar sus torneos.';
-
-    /**
-     * What a tournament needs, on create and update. Text fits its column,
-     * and the rules are an https link, so it can't be a `javascript:` one.
-     * Its league is not up to the request body: it comes from the address
-     * on create, and never changes after.
-     */
-    private const RULES = [
-        'tournament_name' => 'required|string|max:255',
-        'description' => 'required|string|max:255',
-        'rules_url' => 'required|string|max:255|url:https',
-    ];
 
     /**
      * Deleting a league takes its tournaments with it: they can't be listed
@@ -67,7 +57,7 @@ class TournamentController extends Controller
             return response()->json(['success' => false, 'message' => self::CREATE_NOT_RESPONSIBLE_MESSAGE], $this->forbiddenStatus);
         }
 
-        $validator = Validator::make($request->all(), self::RULES);
+        $validator = Validator::make($request->all(), $this->rules());
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
@@ -99,7 +89,7 @@ class TournamentController extends Controller
             return response()->json(['success' => false, 'message' => self::UPDATE_NOT_RESPONSIBLE_MESSAGE], $this->forbiddenStatus);
         }
 
-        $validator = Validator::make($request->all(), self::RULES);
+        $validator = Validator::make($request->all(), $this->rules());
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
@@ -140,6 +130,26 @@ class TournamentController extends Controller
         $tournament = Tournament::with('league')->find($id);
 
         return null === $tournament?->league ? null : $tournament;
+    }
+
+    /**
+     * What a tournament needs, on create and update. Text fits its column,
+     * and the rules are an https link, so it can't be a `javascript:` one.
+     * It may have started already: leagues also bring in tournaments that
+     * are under way. Its league is not up to the request body: it comes from
+     * the address on create, and never changes after.
+     *
+     * @return array<string, string|list<mixed>>
+     */
+    private function rules(): array
+    {
+        return [
+            'tournament_name' => 'required|string|max:255',
+            'description' => 'required|string|max:255',
+            'rules_url' => 'required|string|max:255|url:https',
+            'start_date' => 'required|date_format:Y-m-d',
+            'format' => ['required', 'integer', Rule::enum(TournamentFormat::class)],
+        ];
     }
 
     private function user(): User

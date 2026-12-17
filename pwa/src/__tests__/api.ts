@@ -59,6 +59,9 @@ export const torneoApertura: Tournament = {
   tournament_name: 'Apertura 2027',
   description: 'Torneo de 8 jornadas.',
   rules_url: 'https://example.com/reglamento.pdf',
+  start_date: '2027-01-16',
+  // Every team plays every other once.
+  format: 1,
 }
 
 export function ok(data: unknown): Response {

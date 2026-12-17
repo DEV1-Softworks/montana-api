@@ -13,6 +13,10 @@ export interface TournamentFields {
   description: string
   /** An `https://` link to the rules. */
   rules_url: string
+  /** A calendar date, "2027-01-16". */
+  start_date: string
+  /** A code from tournamentFormats. */
+  format: number
 }
 
 /** A plain copy of just the fields: IndexedDB can't store a reactive proxy. */
@@ -21,6 +25,8 @@ function plain(fields: TournamentFields): TournamentFields {
     tournament_name: fields.tournament_name,
     description: fields.description,
     rules_url: fields.rules_url,
+    start_date: fields.start_date,
+    format: fields.format,
   }
 }
 
@@ -72,7 +78,9 @@ function isFields(value: unknown): value is TournamentFields {
     isRecord(value) &&
     typeof value.tournament_name === 'string' &&
     typeof value.description === 'string' &&
-    typeof value.rules_url === 'string'
+    typeof value.rules_url === 'string' &&
+    typeof value.start_date === 'string' &&
+    typeof value.format === 'number'
   )
 }
 
@@ -110,7 +118,7 @@ function tournamentChange(entry: OutboxEntry): TournamentChange | null {
     : null
 }
 
-export interface ListedTournament extends TournamentFields {
+export interface ListedTournament extends Omit<Tournament, 'id' | 'league_id'> {
   /** Unique in a list: the tournament's id, or its queued change's while it has none. */
   key: string
   /** Missing until the API creates the tournament. */
@@ -133,7 +141,17 @@ export function tournamentsWithPendingChanges(
   const listed = new Map<string, ListedTournament>(
     saved.map((tournament) => [
       String(tournament.id),
-      { ...plain(tournament), key: String(tournament.id), id: tournament.id, pending: false },
+      {
+        key: String(tournament.id),
+        id: tournament.id,
+        tournament_name: tournament.tournament_name,
+        description: tournament.description,
+        rules_url: tournament.rules_url,
+        // Missing from copies saved before the API sent them.
+        start_date: tournament.start_date ?? null,
+        format: tournament.format ?? null,
+        pending: false,
+      },
     ]),
   )
 

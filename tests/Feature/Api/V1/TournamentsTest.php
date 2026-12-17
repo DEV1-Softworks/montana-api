@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\TournamentFormat;
 use App\Models\League;
 use App\Models\Tournament;
 use App\Models\User;
@@ -20,6 +21,8 @@ class TournamentsTest extends TestCase
             'tournament_name' => 'Apertura 2027',
             'description' => 'Torneo de liga, todos contra todos.',
             'rules_url' => 'https://example.com/reglamento.pdf',
+            'start_date' => '2027-01-16',
+            'format' => 2,
         ], $overrides);
     }
 
@@ -133,6 +136,8 @@ class TournamentsTest extends TestCase
         $this->assertSame('Apertura 2027', $tournament->tournament_name);
         $this->assertSame('Torneo de liga, todos contra todos.', $tournament->description);
         $this->assertSame('https://example.com/reglamento.pdf', $tournament->rules_url);
+        $this->assertSame('2027-01-16', $tournament->start_date->toDateString());
+        $this->assertSame(TournamentFormat::DoubleRoundRobin, $tournament->format);
     }
 
     public function test_a_new_tournament_shows_up_in_its_league(): void
@@ -144,7 +149,9 @@ class TournamentsTest extends TestCase
 
         $this->getJson("/api/v1/leagues/{$league->id}/tournaments")
             ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.tournament_name', 'Apertura 2027');
+            ->assertJsonPath('data.0.tournament_name', 'Apertura 2027')
+            ->assertJsonPath('data.0.start_date', '2027-01-16')
+            ->assertJsonPath('data.0.format', 2);
     }
 
     public function test_nobody_else_creates_a_tournament_in_the_league(): void
@@ -188,7 +195,7 @@ class TournamentsTest extends TestCase
 
         $this->postJson("/api/v1/leagues/{$league->id}/tournaments", ['rules_url' => 'http://example.com/reglamento.pdf'])
             ->assertStatus(400)
-            ->assertJsonValidationErrors(['tournament_name', 'description', 'rules_url'], 'error')
+            ->assertJsonValidationErrors(['tournament_name', 'description', 'rules_url', 'start_date', 'format'], 'error')
             ->assertJsonMissingValidationErrors(['league_id'], 'error');
 
         $this->assertDatabaseCount('tournaments', 0);
@@ -215,6 +222,61 @@ class TournamentsTest extends TestCase
         $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload(['rules_url' => $link]))
             ->assertStatus(400)
             ->assertJsonValidationErrors(['rules_url'], 'error');
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: mixed, 2: string}>
+     */
+    public static function badDatesAndFormats(): array
+    {
+        $date = 'El campo fecha de inicio debe tener el formato Y-m-d.';
+
+        return [
+            'a day that does not exist' => ['start_date', '2027-02-30', $date],
+            'a date written another way' => ['start_date', '16/01/2027', $date],
+            'a date in words' => ['start_date', 'tomorrow', $date],
+            'an unknown format' => ['format', 3, 'El valor del campo formato no es válido.'],
+            'a format by name' => ['format', 'SingleRoundRobin', 'El campo formato debe ser un número entero.'],
+        ];
+    }
+
+    #[DataProvider('badDatesAndFormats')]
+    public function test_the_start_date_and_format_must_be_valid(string $field, mixed $value, string $message): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        Sanctum::actingAs($responsible);
+        $payload = $this->tournamentPayload([$field => $value]);
+
+        $this->postJson("/api/v1/leagues/{$tournament->league_id}/tournaments", $payload)
+            ->assertStatus(400)
+            ->assertJsonPath("error.{$field}.0", $message);
+        $this->putJson("/api/v1/tournaments/{$tournament->id}", $payload)
+            ->assertStatus(400)
+            ->assertJsonPath("error.{$field}.0", $message);
+
+        $this->assertDatabaseCount('tournaments', 1);
+    }
+
+    public function test_a_tournament_may_have_started_already(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+
+        $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload(['start_date' => '2020-02-01']))
+            ->assertOk()
+            ->assertJsonPath('data.start_date', '2020-02-01');
+    }
+
+    public function test_tournaments_from_before_dates_and_formats_have_neither(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        $tournament->update(['start_date' => null, 'format' => null]);
+        Sanctum::actingAs($responsible);
+
+        $this->getJson("/api/v1/leagues/{$tournament->league_id}/tournaments")
+            ->assertOk()
+            ->assertJsonPath('data.0.start_date', null)
+            ->assertJsonPath('data.0.format', null);
     }
 
     public function test_create_tournament_in_unknown_league_returns_404(): void
@@ -253,6 +315,8 @@ class TournamentsTest extends TestCase
         $this->assertSame('Clausura 2027', $tournament->tournament_name);
         $this->assertSame('Torneo de liga, todos contra todos.', $tournament->description);
         $this->assertSame('https://example.com/reglamento.pdf', $tournament->rules_url);
+        $this->assertSame('2027-01-16', $tournament->start_date->toDateString());
+        $this->assertSame(TournamentFormat::DoubleRoundRobin, $tournament->format);
     }
 
     public function test_nobody_else_updates_the_tournament(): void
@@ -294,7 +358,7 @@ class TournamentsTest extends TestCase
 
         $this->putJson("/api/v1/tournaments/{$tournament->id}", ['tournament_name' => str_repeat('a', 256)])
             ->assertStatus(400)
-            ->assertJsonValidationErrors(['tournament_name', 'description', 'rules_url'], 'error');
+            ->assertJsonValidationErrors(['tournament_name', 'description', 'rules_url', 'start_date', 'format'], 'error');
 
         $this->assertSame($tournament->tournament_name, $tournament->fresh()->tournament_name);
     }

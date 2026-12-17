@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\TournamentFormat;
 use Database\Factories\TournamentFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -19,7 +20,17 @@ class Tournament extends Model
         'tournament_name',
         'description',
         'rules_url',
+        'start_date',
+        'format',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'start_date' => 'date:Y-m-d',
+            'format' => TournamentFormat::class,
+        ];
+    }
 
     /**
      * @return BelongsTo<League, $this>

@@ -16,6 +16,8 @@ const clausura = {
   tournament_name: 'Clausura 2027',
   description: 'Liguilla a ida y vuelta.',
   rules_url: 'https://example.com/clausura.pdf',
+  start_date: '2027-07-31',
+  format: 2 as number | null,
 }
 
 const NEW = '/leagues/3/tournaments/new'
@@ -68,9 +70,15 @@ function calls(fetchMock: ReturnType<typeof fakeApi>, method: string, path: stri
 }
 
 function fields(wrapper: VueWrapper) {
-  const [name, description, rules] = wrapper.findAll('input')
+  const [name, description, start, rules] = wrapper.findAll('input')
 
-  return { name: name!, description: description!, rules: rules! }
+  return {
+    name: name!,
+    description: description!,
+    start: start!,
+    format: wrapper.get('select'),
+    rules: rules!,
+  }
 }
 
 async function formShown(wrapper: VueWrapper) {
@@ -90,6 +98,14 @@ async function fillIn(wrapper: VueWrapper, tournament: Partial<typeof clausura> 
 
   if (tournament.rules_url !== undefined) {
     await fields(wrapper).rules.setValue(tournament.rules_url)
+  }
+
+  if (tournament.start_date !== undefined) {
+    await fields(wrapper).start.setValue(tournament.start_date)
+  }
+
+  if (tournament.format !== undefined && tournament.format !== null) {
+    await fields(wrapper).format.setValue(String(tournament.format))
   }
 
   await wrapper.get('form').trigger('submit')
@@ -149,6 +165,7 @@ describe('TournamentFormView, creating', () => {
     const { wrapper, router } = await mountApp(NEW, { token: '1|abc' })
 
     await fillIn(wrapper, {
+      ...clausura,
       tournament_name: '  Clausura 2027 ',
       description: ' Liguilla a ida y vuelta.  ',
       rules_url: ' https://example.com/clausura.pdf ',
@@ -254,6 +271,8 @@ describe('TournamentFormView, creating', () => {
     [{ tournament_name: 'a'.repeat(256) }, 'El nombre puede tener hasta 255 caracteres.'],
     [{ description: '' }, 'Escribe una descripción del torneo.'],
     [{ description: 'a'.repeat(256) }, 'La descripción puede tener hasta 255 caracteres.'],
+    [{ start_date: '' }, 'Elige la fecha de inicio.'],
+    [{ format: null }, 'Elige el formato del torneo.'],
     [{ rules_url: '' }, 'Escribe el enlace al reglamento.'],
     [{ rules_url: 'http://example.com/reglamento.pdf' }, 'El enlace debe empezar con https://.'],
     [{ rules_url: 'example.com/reglamento.pdf' }, 'El enlace debe empezar con https://.'],
@@ -284,6 +303,8 @@ describe('TournamentFormView, creating', () => {
 
     expect(wrapper.text()).toContain('Escribe el nombre del torneo.')
     expect(wrapper.text()).toContain('Escribe una descripción del torneo.')
+    expect(wrapper.text()).toContain('Elige la fecha de inicio.')
+    expect(wrapper.text()).toContain('Elige el formato del torneo.')
     expect(wrapper.text()).toContain('Escribe el enlace al reglamento.')
   })
 
@@ -293,6 +314,7 @@ describe('TournamentFormView, creating', () => {
     const link255 = `https://example.com/${'a'.repeat(235)}`
 
     await fillIn(wrapper, {
+      ...clausura,
       tournament_name: 'a'.repeat(255),
       description: 'b'.repeat(255),
       rules_url: link255,
@@ -312,6 +334,8 @@ describe('TournamentFormView, creating', () => {
     failingFetch()
     await fields(wrapper).name.setValue(clausura.tournament_name)
     await fields(wrapper).description.setValue(clausura.description)
+    await fields(wrapper).start.setValue(clausura.start_date)
+    await fields(wrapper).format.setValue(String(clausura.format))
     await fields(wrapper).rules.setValue(clausura.rules_url)
 
     await wrapper.get('form').trigger('submit')
@@ -392,6 +416,17 @@ describe('TournamentFormView, editing', () => {
     await formShown(wrapper)
     expect(fields(wrapper).name.element.value).toBe('Apertura 2027')
     expect(fields(wrapper).description.element.value).toBe('Torneo de 8 jornadas.')
+    expect(fields(wrapper).start.element.value).toBe('2027-01-16')
+    expect(fields(wrapper).format.element.value).toBe('1')
+    expect(
+      fields(wrapper)
+        .format.findAll('option')
+        .map((option) => option.text()),
+    ).toEqual([
+      'Elige una opción',
+      'Todos contra todos, una vuelta',
+      'Todos contra todos, ida y vuelta',
+    ])
     expect(fields(wrapper).rules.element.value).toBe('https://example.com/reglamento.pdf')
     expect(button(wrapper, 'Guardar cambios').exists()).toBe(true)
   })
@@ -409,6 +444,8 @@ describe('TournamentFormView, editing', () => {
       tournament_name: 'Apertura 2027 (varonil)',
       description: 'Torneo de 8 jornadas.',
       rules_url: 'https://example.com/reglamento.pdf',
+      start_date: '2027-01-16',
+      format: 1,
     })
     expect(init?.headers).toMatchObject({ 'Idempotency-Key': expect.any(String) })
     await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027 (varonil)']))
@@ -447,6 +484,38 @@ describe('TournamentFormView, editing', () => {
       data: [{ ...torneoApertura, ...clausura }],
     })
     expect(pendingCount.value).toBe(0)
+  })
+
+  it.each([
+    ['start date', { start_date: '2027-02-06' }],
+    ['format', { format: 2 }],
+  ])('saves a new %s on its own', async (_case, change) => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+
+    await fillIn(wrapper, change)
+
+    await inLeague(router)
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(1))
+    expect(
+      JSON.parse(String(calls(fetchMock, 'PUT', '/tournaments/11')[0]![1]?.body)),
+    ).toMatchObject({ tournament_name: 'Apertura 2027', ...change })
+  })
+
+  it('asks for the start date and format of a tournament that has neither', async () => {
+    const fetchMock = apiOfLiga({}, [{ ...torneoApertura, start_date: null, format: null }])
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+
+    await fillIn(wrapper, {})
+
+    expect(wrapper.text()).toContain('Elige la fecha de inicio.')
+    expect(wrapper.text()).toContain('Elige el formato del torneo.')
+    expect(router.currentRoute.value.name).toBe('tournament-edit')
+
+    await fillIn(wrapper, { start_date: '2027-02-06', format: 2 })
+
+    await inLeague(router)
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(1))
   })
 
   it('sends nothing when nothing changed', async () => {
