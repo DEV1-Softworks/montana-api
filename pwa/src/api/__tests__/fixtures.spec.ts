@@ -5,14 +5,21 @@ import { readCache, writeCache } from '@/lib/cache'
 import type { OutboxEntry } from '@/lib/db'
 import type { NewChange } from '@/lib/outbox'
 import {
+  clearResult,
   deleteFixtures,
+  fixtureTitle,
   generateFixtures,
+  hasResults,
   hasSchedule,
+  missingTeam,
+  pendingResults,
+  recordResult,
   rounds,
   scheduleWithPendingChanges,
   updateFixture,
   type Fixture,
   type FixtureFields,
+  type NewResult,
 } from '../fixtures'
 import { updateSavedData } from '../saved'
 import { removeTeamFromTournament } from '../tournamentTeams'
@@ -160,6 +167,105 @@ describe('a schedule with the changes waiting to be sent', () => {
     expect(hasSchedule(scheduleWithPendingChanges([], [generate()], 11))).toBe(true)
     expect(hasSchedule(scheduleWithPendingChanges([rexHalcones], [], 11))).toBe(true)
     expect(hasSchedule(scheduleWithPendingChanges([rexHalcones], [remove()], 11))).toBe(false)
+  })
+})
+
+describe('results', () => {
+  const record = (result: NewResult) => queued(recordResult(rexHalcones, result))
+  const clear = () => queued(clearResult(rexHalcones))
+  const after = (entries: OutboxEntry[], saved: Fixture[] = [rexHalcones]) => {
+    const { home_score, away_score, no_show_team_id, pending } = scheduleWithPendingChanges(
+      saved,
+      entries,
+      11,
+    ).fixtures[0]!
+
+    return [home_score, away_score, no_show_team_id, pending]
+  }
+  const played: Fixture = { ...rexHalcones, home_score: 2, away_score: 1 }
+
+  it('are recorded and taken back at the match’s own address', () => {
+    expect(recordResult(rexHalcones, { home_score: 2, away_score: 1 })).toEqual({
+      method: 'PUT',
+      path: '/tournaments/11/fixtures/21/result',
+      body: { home_score: 2, away_score: 1 },
+      label: 'Guardar el resultado de Team Rex vs. Halcones',
+    })
+    expect(clearResult(rexHalcones)).toEqual({
+      method: 'DELETE',
+      path: '/tournaments/11/fixtures/21/result',
+      label: 'Quitar el resultado de Team Rex vs. Halcones',
+    })
+  })
+
+  it('show before they are sent', () => {
+    expect(after([record({ home_score: 0, away_score: 0 })])).toEqual([0, 0, null, true])
+    expect(after([record({ no_show_team_id: 7 })])).toEqual([0, 3, 7, true])
+    expect(after([record({ no_show_team_id: 8 })])).toEqual([3, 0, 8, true])
+    expect(
+      after([record({ no_show_team_id: 8 }), record({ home_score: 1, away_score: 4 })]),
+    ).toEqual([1, 4, null, true])
+    expect(after([clear()], [played])).toEqual([null, null, null, true])
+  })
+
+  it('are left alone by a change of day, and by what cannot be read', () => {
+    expect(after([move(played)], [played])).toEqual([2, 1, null, true])
+
+    for (const body of [undefined, { home_score: 1 }]) {
+      expect(after([{ ...record({ home_score: 1, away_score: 1 }), body }])).toEqual([
+        null,
+        null,
+        null,
+        false,
+      ])
+    }
+  })
+
+  it('are none in fixtures saved before the API sent them', () => {
+    const { home_score, away_score, no_show_team_id, ...old } = rexHalcones
+    expect([home_score, away_score, no_show_team_id]).toEqual([null, null, null])
+
+    expect(after([], [old as Fixture])).toEqual([null, null, null, false])
+  })
+
+  it('keep the schedule from being deleted, even a goalless draw', () => {
+    const schedule = (entries: OutboxEntry[]) => scheduleWithPendingChanges(all, entries, 11)
+
+    expect(hasResults(schedule([]))).toBe(false)
+    expect(hasResults(schedule([record({ home_score: 0, away_score: 0 })]))).toBe(true)
+    expect(hasResults(schedule([record({ home_score: 1, away_score: 0 }), clear()]))).toBe(false)
+  })
+
+  it('are counted while they wait, for their own tournament', () => {
+    const entries = [
+      record({ no_show_team_id: 7 }),
+      clear(),
+      move(),
+      queued(recordResult({ ...rexHalcones, tournament_id: 1 }, { home_score: 1, away_score: 0 })),
+    ]
+
+    expect(pendingResults(entries, 11)).toBe(2)
+    expect(pendingResults(entries, 1)).toBe(1)
+  })
+
+  it('are read as a score, or the team that did not show up', () => {
+    expect(fixtureTitle(rexHalcones)).toBe('Team Rex vs. Halcones')
+    expect(fixtureTitle(played)).toBe('Team Rex 2 – 1 Halcones')
+    expect(missingTeam(played)).toBeUndefined()
+    expect(missingTeam({ ...played, no_show_team_id: 8 })).toEqual(rexHalcones.away_team)
+  })
+
+  it('stay in the saved fixtures once the API accepts them', async () => {
+    const saved = async () => (await readCache<Fixture[]>('tournament-fixtures:11'))?.data
+    await writeCache('tournament-fixtures:11', [rexHalcones])
+
+    await updateSavedData(record({ no_show_team_id: 8 }), { success: true })
+    expect(await saved()).toEqual([
+      { ...rexHalcones, home_score: 3, away_score: 0, no_show_team_id: 8 },
+    ])
+
+    await updateSavedData(clear(), { success: true })
+    expect(await saved()).toEqual([rexHalcones])
   })
 })
 

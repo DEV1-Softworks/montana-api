@@ -35,6 +35,8 @@ class FixtureController extends Controller
 
     private const TOO_FEW_TEAMS_MESSAGE = 'El torneo necesita al menos dos equipos para crear los partidos.';
 
+    private const HAS_RESULTS_MESSAGE = 'Ya hay resultados registrados. Quítalos para poder eliminar los partidos.';
+
     /** Fixtures saved per query: databases limit how many values one takes. */
     private const CHUNK = 500;
 
@@ -43,7 +45,7 @@ class FixtureController extends Controller
      */
     public function getFixtures(int $id): JsonResponse
     {
-        $tournament = $this->findTournament($id);
+        $tournament = Tournament::findActive($id);
 
         if (null === $tournament) {
             return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
@@ -60,7 +62,7 @@ class FixtureController extends Controller
      */
     public function generateFixtures(int $id): JsonResponse
     {
-        $tournament = $this->findTournament($id);
+        $tournament = Tournament::findActive($id);
 
         if (null === $tournament) {
             return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
@@ -89,7 +91,7 @@ class FixtureController extends Controller
      */
     public function updateFixture(int $id, int $fixtureId, Request $request): JsonResponse
     {
-        $tournament = $this->findTournament($id);
+        $tournament = Tournament::findActive($id);
 
         if (null === $tournament) {
             return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
@@ -121,13 +123,14 @@ class FixtureController extends Controller
     }
 
     /**
-     * Deletes the whole schedule, to change the teams or make it again.
+     * Deletes the whole schedule, to change the teams or make it again. One
+     * with results stays: they would be lost with it.
      * Deleting one that isn't there succeeds: what the caller asked for
      * already holds.
      */
     public function deleteFixtures(int $id): JsonResponse
     {
-        $tournament = $this->findTournament($id);
+        $tournament = Tournament::findActive($id);
 
         if (null === $tournament) {
             return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
@@ -137,7 +140,19 @@ class FixtureController extends Controller
             return response()->json(['success' => false, 'message' => self::DELETE_NOT_RESPONSIBLE_MESSAGE], $this->forbiddenStatus);
         }
 
-        $tournament->whileLocked(fn (Tournament $tournament) => $tournament->fixtures()->delete());
+        $isGone = $tournament->whileLocked(function (Tournament $tournament): bool {
+            if ($tournament->fixtures()->withResult()->exists()) {
+                return false;
+            }
+
+            $tournament->fixtures()->delete();
+
+            return true;
+        });
+
+        if (! $isGone) {
+            return response()->json(['success' => false, 'message' => self::HAS_RESULTS_MESSAGE], $this->conflictStatus);
+        }
 
         return response()->json(['success' => true, 'message' => 'Partidos eliminados correctamente.'], $this->successStatus);
     }
@@ -205,15 +220,6 @@ class FixtureController extends Controller
             ->orderBy('match_time')
             ->orderBy('id')
             ->get();
-    }
-
-    /**
-     * A tournament whose league still exists: deleting a league takes its
-     * tournaments with it.
-     */
-    private function findTournament(int $id): ?Tournament
-    {
-        return Tournament::whereHas('league')->with('league')->find($id);
     }
 
     private function user(): User

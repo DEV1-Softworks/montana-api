@@ -626,6 +626,20 @@ describe('TournamentFormView, editing a tournament with fixtures', () => {
     })
   })
 
+  it('says they are final once there are results', async () => {
+    apiOfLiga({
+      '/tournaments/11/fixtures': () => ok([{ ...rexHalcones, home_score: 2, away_score: 1 }]),
+    })
+    const { wrapper } = await mountApp(EDIT, { token: '1|abc' })
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        'Ya hay resultados, así que la fecha de inicio y el formato no se pueden cambiar.',
+      ),
+    )
+    expect(wrapper.find('select').exists()).toBe(false)
+  })
+
   it('puts back a start date and format changed before the fixtures arrived', async () => {
     const late = deferred<Response>()
     const fetchMock = apiOfLiga({ '/tournaments/11/fixtures': () => late.promise })

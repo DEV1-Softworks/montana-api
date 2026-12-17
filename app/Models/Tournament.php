@@ -35,6 +35,16 @@ class Tournament extends Model
     }
 
     /**
+     * A tournament that exists, in a league that does too, or null.
+     * Deleting a league leaves nobody to manage its tournaments, so they
+     * count as gone with it.
+     */
+    public static function findActive(int $id): ?self
+    {
+        return self::whereHas('league')->with('league')->find($id);
+    }
+
+    /**
      * @return BelongsTo<League, $this>
      */
     public function league(): BelongsTo

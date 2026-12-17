@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { fetchFixtures, fixturesKey, hasSchedule, scheduleWithPendingChanges } from '@/api/fixtures'
+import {
+  fetchFixtures,
+  fixturesKey,
+  hasResults,
+  hasSchedule,
+  scheduleWithPendingChanges,
+} from '@/api/fixtures'
 import {
   fetchLeagueTournaments,
   fetchLeagues,
@@ -65,14 +71,12 @@ onMounted(() => {
   void fixtures?.load()
 })
 
-/** The start date and format can't change: the tournament's fixtures were made from them. */
-const isScheduled = computed(
-  () =>
-    tournamentId !== null &&
-    hasSchedule(
-      scheduleWithPendingChanges(fixtures?.data.value ?? [], pendingEntries.value, tournamentId),
-    ),
+const schedule = computed(() =>
+  // One being created has none, and no tournament has the id 0.
+  scheduleWithPendingChanges(fixtures?.data.value ?? [], pendingEntries.value, tournamentId ?? 0),
 )
+/** The start date and format can't change: the tournament's fixtures were made from them. */
+const isScheduled = computed(() => hasSchedule(schedule.value))
 
 /** Nothing is known yet about something the screen needs. */
 const loading = computed(() => needed.some((resource) => resource.data.value === undefined))
@@ -329,7 +333,11 @@ async function remove(): Promise<void> {
         <div v-if="isScheduled && tournament">
           <TournamentFacts :start-date="tournament.start_date" :format="tournament.format" />
           <p class="muted">
-            Para cambiar la fecha de inicio o el formato, elimina antes los partidos.
+            {{
+              hasResults(schedule)
+                ? 'Ya hay resultados, así que la fecha de inicio y el formato no se pueden cambiar.'
+                : 'Para cambiar la fecha de inicio o el formato, elimina antes los partidos.'
+            }}
           </p>
         </div>
         <template v-else>

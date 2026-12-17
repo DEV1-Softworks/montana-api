@@ -6,7 +6,10 @@ import {
   fetchFixtures,
   fixtureName,
   fixturesKey,
+  fixtureTitle,
   generateFixtures,
+  hasResults,
+  missingTeam,
   rounds,
   scheduleWithPendingChanges,
   type Fixture,
@@ -149,6 +152,13 @@ async function remove(): Promise<void> {
       }}
     </AppAlert>
     <template v-else-if="listedRounds.length > 0">
+      <AppButton
+        :to="{ name: 'standings', params: { id: leagueId, tournamentId } }"
+        variant="secondary"
+        block
+      >
+        Tabla de posiciones
+      </AppButton>
       <p class="muted">En cada partido, el primer equipo es el local.</p>
       <section
         v-for="round in listedRounds"
@@ -158,23 +168,35 @@ async function remove(): Promise<void> {
       >
         <h2 :id="`round-${round.number}`" class="card__title">Jornada {{ round.number }}</h2>
         <ul class="list">
-          <li v-for="fixture in round.fixtures" :key="fixture.id" class="list__item fixture">
-            <div class="fixture__what">
-              <h3 class="fixture__teams">{{ fixtureName(fixture) }}</h3>
-              <p class="muted">{{ details(fixture) }}</p>
-              <p v-if="fixture.pending" class="muted">Por enviar</p>
+          <li v-for="fixture in round.fixtures" :key="fixture.id" class="list__item">
+            <h3 class="fixture__teams">{{ fixtureTitle(fixture) }}</h3>
+            <p v-if="missingTeam(fixture)" class="muted">
+              {{ missingTeam(fixture)?.team_name }} no se presentó.
+            </p>
+            <p class="muted">{{ details(fixture) }}</p>
+            <p v-if="fixture.pending" class="muted">Por enviar</p>
+            <div v-if="canManage" class="fixture__actions">
+              <AppButton
+                :to="{
+                  name: 'fixture-result',
+                  params: { id: leagueId, tournamentId, fixtureId: fixture.id },
+                }"
+                variant="secondary"
+                :aria-label="`Resultado de ${fixtureName(fixture)}`"
+              >
+                Resultado
+              </AppButton>
+              <AppButton
+                :to="{
+                  name: 'fixture-edit',
+                  params: { id: leagueId, tournamentId, fixtureId: fixture.id },
+                }"
+                variant="secondary"
+                :aria-label="`Editar ${fixtureName(fixture)}`"
+              >
+                Editar
+              </AppButton>
             </div>
-            <AppButton
-              v-if="canManage"
-              :to="{
-                name: 'fixture-edit',
-                params: { id: leagueId, tournamentId, fixtureId: fixture.id },
-              }"
-              variant="secondary"
-              :aria-label="`Editar ${fixtureName(fixture)}`"
-            >
-              Editar
-            </AppButton>
           </li>
         </ul>
         <p v-for="team in round.resting" :key="team.id" class="muted">
@@ -185,17 +207,21 @@ async function remove(): Promise<void> {
       <section v-if="canManage" class="card" aria-labelledby="delete-title">
         <h2 id="delete-title" class="card__title">Eliminar partidos</h2>
         <p class="muted">
-          Elimínalos para cambiar los equipos, la fecha de inicio o el formato, y créalos de nuevo.
+          {{
+            hasResults(schedule)
+              ? 'Ya hay resultados, así que los partidos no se pueden eliminar.'
+              : 'Elimínalos para cambiar los equipos, la fecha de inicio o el formato, y créalos de nuevo.'
+          }}
         </p>
         <AppButton
-          v-if="!confirmingDelete"
+          v-if="!hasResults(schedule) && !confirmingDelete"
           variant="secondary"
           block
           @click="confirmingDelete = true"
         >
           Eliminar partidos
         </AppButton>
-        <div v-else class="confirm">
+        <div v-else-if="!hasResults(schedule)" class="confirm">
           <p>
             ¿Eliminar todos los partidos? Se perderán los días, horas y canchas que hayas elegido.
           </p>
@@ -245,20 +271,16 @@ async function remove(): Promise<void> {
 </template>
 
 <style scoped>
-.fixture {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.fixture__what {
-  min-width: 0;
+.fixture__teams {
+  font-size: var(--font-size-md);
   overflow-wrap: anywhere;
 }
 
-.fixture__teams {
-  font-size: var(--font-size-md);
+.fixture__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
 }
 
 .confirm {

@@ -1,0 +1,108 @@
+import { describe, expect, it, vi } from 'vitest'
+import { fakeApi, ok, rexHalcones, torneoApertura } from '@/__tests__/api'
+import { mountApp } from '@/__tests__/app'
+import { failingFetch, jsonResponse } from '@/__tests__/helpers'
+import { recordResult } from '@/api/fixtures'
+import type { Standing } from '@/api/standings'
+import { writeCache } from '@/lib/cache'
+import { enqueue, flush } from '@/lib/outbox'
+
+const PATH = '/leagues/3/tournaments/11/standings'
+const WAITING = 'Hay resultados por enviar.'
+
+const rex: Standing = {
+  position: 1,
+  team: { id: 7, team_name: 'Team Rex' },
+  played: 3,
+  won: 2,
+  drawn: 1,
+  lost: 0,
+  goals_for: 8,
+  goals_against: 3,
+  goal_difference: 5,
+  points: 7,
+}
+const halcones: Standing = {
+  position: 2,
+  team: { id: 8, team_name: 'Halcones' },
+  played: 3,
+  won: 0,
+  drawn: 1,
+  lost: 2,
+  goals_for: 3,
+  goals_against: 8,
+  goal_difference: -5,
+  points: 1,
+}
+
+function apertura(answers: Parameters<typeof fakeApi>[0] = {}) {
+  return fakeApi({
+    '/leagues/3/tournaments': () => ok([torneoApertura]),
+    '/tournaments/11/standings': () => ok([rex, halcones]),
+    ...answers,
+  })
+}
+
+const open = async () => (await mountApp(PATH, { token: '1|abc' })).wrapper
+
+type Wrapper = Awaited<ReturnType<typeof open>>
+
+function table(wrapper: Wrapper) {
+  return wrapper
+    .findAll('tbody tr')
+    .map((row) => row.findAll('td, th').map((cell) => cell.text().replace(/\s+/g, ' ')))
+}
+
+describe('StandingsView', () => {
+  it('shows every team in order, with its numbers', async () => {
+    apertura()
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(table(wrapper)).toEqual([
+        ['1', 'Team Rex 2 G · 1 E · 0 P · 8:3', '3', '+5', '7'],
+        ['2', 'Halcones 0 G · 1 E · 2 P · 3:8', '3', '−5', '1'],
+      ]),
+    )
+    expect(wrapper.get('.back-link').text()).toBe('‹ Apertura 2027')
+    expect(wrapper.get('.back-link').attributes('href')).toBe('/leagues/3/tournaments/11')
+    expect(wrapper.text()).not.toContain(WAITING)
+  })
+
+  it('says when there are no fixtures to make it from', async () => {
+    apertura({ '/tournaments/11/standings': () => ok([]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain('La tabla aparecerá cuando el torneo tenga partidos.'),
+    )
+    expect(wrapper.find('table').exists()).toBe(false)
+  })
+
+  it('says when the tournament is gone', async () => {
+    apertura({
+      '/leagues/3/tournaments': () => ok([]),
+      '/tournaments/11/standings': () => jsonResponse(404, {}),
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('No encontramos este torneo.'))
+  })
+
+  it('shows the saved one without signal, and counts a waiting result once it is sent', async () => {
+    await writeCache('league-tournaments:3', [torneoApertura])
+    await writeCache('tournament-standings:11', [rex, halcones])
+    failingFetch()
+    const wrapper = await open()
+    await enqueue(recordResult(rexHalcones, { home_score: 2, away_score: 1 }))
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain(WAITING))
+    expect(table(wrapper)[0]![4]).toBe('7')
+
+    apertura({ '/tournaments/11/standings': () => ok([{ ...rex, points: 10 }, halcones]) })
+    await flush()
+
+    await vi.waitFor(() => expect(table(wrapper)[0]![4]).toBe('10'))
+    expect(wrapper.text()).not.toContain(WAITING)
+  })
+})

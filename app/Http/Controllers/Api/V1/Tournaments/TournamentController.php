@@ -33,7 +33,7 @@ class TournamentController extends Controller
 
     /**
      * Deleting a league takes its tournaments with it: they can't be listed
-     * any more, as they can't be changed (see findTournament).
+     * any more, as they can't be changed (see Tournament::findActive).
      */
     public function getTournamentsByLeague(int $leagueId): JsonResponse
     {
@@ -86,7 +86,7 @@ class TournamentController extends Controller
      */
     public function updateTournament(int $id, Request $request): JsonResponse
     {
-        $tournament = $this->findTournament($id);
+        $tournament = Tournament::findActive($id);
 
         if (null === $tournament) {
             return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
@@ -128,7 +128,7 @@ class TournamentController extends Controller
      */
     public function deleteTournament(int $id): JsonResponse
     {
-        $tournament = $this->findTournament($id);
+        $tournament = Tournament::findActive($id);
 
         if (null === $tournament) {
             return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
@@ -141,18 +141,6 @@ class TournamentController extends Controller
         $tournament->delete();
 
         return response()->json(['success' => true, 'message' => 'Torneo eliminado correctamente.'], $this->successStatus);
-    }
-
-    /**
-     * A tournament that can still be changed: one that exists, in a league
-     * that does too. Deleting a league leaves nobody to manage its
-     * tournaments, so they count as gone with it.
-     */
-    private function findTournament(int $id): ?Tournament
-    {
-        $tournament = Tournament::with('league')->find($id);
-
-        return null === $tournament?->league ? null : $tournament;
     }
 
     /**
