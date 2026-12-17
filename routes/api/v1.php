@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\Leagues\LeaguesController;
 use App\Http\Controllers\Api\V1\Teams\TeamMemberController;
 use App\Http\Controllers\Api\V1\Teams\TeamsController;
 use App\Http\Controllers\Api\V1\Tournaments\FixtureController;
+use App\Http\Controllers\Api\V1\Tournaments\PlayoffController;
 use App\Http\Controllers\Api\V1\Tournaments\ResultController;
 use App\Http\Controllers\Api\V1\Tournaments\StandingsController;
 use App\Http\Controllers\Api\V1\Tournaments\TournamentController;
@@ -92,6 +93,9 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::delete('tournaments/{id}/fixtures/{fixtureId}/result', [ResultController::class, 'clearResult'])
         ->whereNumber(['id', 'fixtureId'])
         ->name('tournaments.fixtures.result.destroy');
+
+    Route::post('tournaments/{id}/playoffs', [PlayoffController::class, 'createPlayoffs'])->whereNumber('id')->name('tournaments.playoffs.store');
+    Route::delete('tournaments/{id}/playoffs', [PlayoffController::class, 'deletePlayoffs'])->whereNumber('id')->name('tournaments.playoffs.destroy');
 
     Route::get('tournaments/{id}/standings', [StandingsController::class, 'getStandings'])->whereNumber('id')->name('tournaments.standings.show');
 });

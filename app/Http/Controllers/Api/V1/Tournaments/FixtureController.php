@@ -8,7 +8,6 @@ use App\Models\Team;
 use App\Models\Tournament;
 use App\Models\User;
 use App\Support\RoundRobin;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -51,7 +50,7 @@ class FixtureController extends Controller
             return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
         }
 
-        return response()->json(['success' => true, 'data' => $this->schedule($tournament)], $this->successStatus);
+        return response()->json(['success' => true, 'data' => $tournament->schedule()->get()], $this->successStatus);
     }
 
     /**
@@ -81,7 +80,7 @@ class FixtureController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Partidos creados correctamente.',
-            'data' => $this->schedule($tournament),
+            'data' => $tournament->schedule()->get(),
         ], $this->successStatus);
     }
 
@@ -202,24 +201,6 @@ class FixtureController extends Controller
         }
 
         return null;
-    }
-
-    /**
-     * The matches of each round in the order they are played. The ones
-     * without a time come last in their day.
-     *
-     * @return Collection<int, Fixture>
-     */
-    private function schedule(Tournament $tournament): Collection
-    {
-        return $tournament->fixtures()
-            ->with(['homeTeam:id,team_name', 'awayTeam:id,team_name'])
-            ->orderBy('round')
-            ->orderBy('match_date')
-            ->orderByRaw('match_time is null')
-            ->orderBy('match_time')
-            ->orderBy('id')
-            ->get();
     }
 
     private function user(): User

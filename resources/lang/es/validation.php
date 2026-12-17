@@ -278,7 +278,10 @@ return [
         'field_name' => 'cancha',
         'home_score' => 'goles del local',
         'away_score' => 'goles del visitante',
+        'home_penalties' => 'penales del local',
+        'away_penalties' => 'penales del visitante',
         'no_show_team_id' => 'equipo que no se presentó',
+        'teams' => 'número de equipos',
     ],
 
 ];

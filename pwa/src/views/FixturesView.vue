@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import {
+  champion,
   deleteFixtures,
   fetchFixtures,
   fixtureName,
@@ -10,6 +11,7 @@ import {
   generateFixtures,
   hasResults,
   missingTeam,
+  resultLock,
   rounds,
   scheduleWithPendingChanges,
   type Fixture,
@@ -31,6 +33,7 @@ import {
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
+import PlayoffsCard from '@/components/PlayoffsCard.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { isOnline } from '@/lib/connectivity'
@@ -90,6 +93,7 @@ const schedule = computed(() =>
   scheduleWithPendingChanges(fixtures.data.value ?? [], pendingEntries.value, tournamentId),
 )
 const listedRounds = computed(() => rounds(schedule.value.fixtures))
+const winner = computed(() => champion(schedule.value.fixtures))
 
 /** The day the first round is played, when the tournament has all a schedule takes. */
 const firstDay = computed(() => {
@@ -152,6 +156,7 @@ async function remove(): Promise<void> {
       }}
     </AppAlert>
     <template v-else-if="listedRounds.length > 0">
+      <AppAlert v-if="winner" tone="success">Campeón: {{ winner.team_name }}</AppAlert>
       <AppButton
         :to="{ name: 'standings', params: { id: leagueId, tournamentId } }"
         variant="secondary"
@@ -159,6 +164,7 @@ async function remove(): Promise<void> {
       >
         Tabla de posiciones
       </AppButton>
+      <PlayoffsCard :tournament="named()" :schedule="schedule" :can-manage="canManage" />
       <p class="muted">En cada partido, el primer equipo es el local.</p>
       <section
         v-for="round in listedRounds"
@@ -166,7 +172,7 @@ async function remove(): Promise<void> {
         class="card"
         :aria-labelledby="`round-${round.number}`"
       >
-        <h2 :id="`round-${round.number}`" class="card__title">Jornada {{ round.number }}</h2>
+        <h2 :id="`round-${round.number}`" class="card__title">{{ round.name }}</h2>
         <ul class="list">
           <li v-for="fixture in round.fixtures" :key="fixture.id" class="list__item">
             <h3 class="fixture__teams">{{ fixtureTitle(fixture) }}</h3>
@@ -177,6 +183,7 @@ async function remove(): Promise<void> {
             <p v-if="fixture.pending" class="muted">Por enviar</p>
             <div v-if="canManage" class="fixture__actions">
               <AppButton
+                v-if="!resultLock(fixture, schedule)"
                 :to="{
                   name: 'fixture-result',
                   params: { id: leagueId, tournamentId, fixtureId: fixture.id },

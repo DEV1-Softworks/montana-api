@@ -18,17 +18,45 @@ export interface FixtureFields {
 export interface FixtureResult {
   home_score: number | null
   away_score: number | null
+  /** Only when a playoff match ended in a draw. */
+  home_penalties: number | null
+  away_penalties: number | null
   /** The team that lost by not showing up, if one did. */
   no_show_team_id: number | null
 }
 
-const NO_RESULT: FixtureResult = { home_score: null, away_score: null, no_show_team_id: null }
+const NO_RESULT: FixtureResult = {
+  home_score: null,
+  away_score: null,
+  home_penalties: null,
+  away_penalties: null,
+  no_show_team_id: null,
+}
 
 /** The goals a team wins by when its rival doesn't show up, to none. The API decides it. */
 export const NO_SHOW_SCORE = 3
 
 /** What the responsible user tells of a match: its score, or who didn't show up. */
-export type NewResult = { home_score: number; away_score: number } | { no_show_team_id: number }
+export type NewResult =
+  | {
+      home_score: number
+      away_score: number
+      home_penalties?: number
+      away_penalties?: number
+    }
+  | { no_show_team_id: number }
+
+/** The stage of the rounds where every team plays every other. The ones after it are the playoffs. */
+const REGULAR_STAGE = 1
+const FINAL_STAGE = 5
+
+/** The playoff stages, as the API numbers them, in the order they are played. */
+const STAGE_NAMES = new Map([
+  [2, 'Octavos de final'],
+  [3, 'Cuartos de final'],
+  [4, 'Semifinales'],
+  [FINAL_STAGE, 'Final'],
+])
 
 export interface FixtureTeam {
   id: number
@@ -40,8 +68,27 @@ export interface Fixture extends FixtureFields, FixtureResult {
   id: number
   tournament_id: number
   round: number
+  stage: number
+  /** Its place in its playoff stage, from 1: the winners of 1 and 2 play match 1 of the next one. */
+  bracket_position: number | null
   home_team: FixtureTeam
   away_team: FixtureTeam
+}
+
+/** Fills in what is missing from fixtures saved before the API sent it. */
+function complete(
+  fixture: Omit<Fixture, 'stage' | 'bracket_position'> & Partial<Fixture>,
+): Fixture {
+  return { ...NO_RESULT, stage: REGULAR_STAGE, bracket_position: null, ...fixture }
+}
+
+export function isPlayoff(fixture: Pick<Fixture, 'stage'>): boolean {
+  return fixture.stage !== REGULAR_STAGE
+}
+
+/** "Jornada 3", or "Semifinales" in the playoffs. */
+export function roundName(fixture: Pick<Fixture, 'round' | 'stage'>): string {
+  return STAGE_NAMES.get(fixture.stage) ?? `Jornada ${fixture.round}`
 }
 
 /** Where a tournament's fixtures are saved on the device. */
@@ -85,6 +132,29 @@ export function deleteFixtures(tournament: NamedTournament): NewChange {
   }
 }
 
+/**
+ * The change that makes a tournament's playoffs between this many of the
+ * first teams in its standings, for the outbox. The API picks them and
+ * answers with the whole schedule.
+ */
+export function createPlayoffs(tournament: NamedTournament, teams: number): NewChange {
+  return {
+    method: 'POST',
+    path: `/tournaments/${tournament.id}/playoffs`,
+    body: { teams },
+    label: `Crear la liguilla del torneo ${tournament.tournament_name}`,
+  }
+}
+
+/** The change that deletes a tournament's playoffs, for the outbox. */
+export function deletePlayoffs(tournament: NamedTournament): NewChange {
+  return {
+    method: 'DELETE',
+    path: `/tournaments/${tournament.id}/playoffs`,
+    label: `Eliminar la liguilla del torneo ${tournament.tournament_name}`,
+  }
+}
+
 /** "Team Rex vs. Halcones", the home team first. */
 export function fixtureName(fixture: Pick<Fixture, 'home_team' | 'away_team'>): string {
   return `${fixture.home_team.team_name} vs. ${fixture.away_team.team_name}`
@@ -113,6 +183,11 @@ function resultPath(fixture: Fixture): string {
   return `/tournaments/${fixture.tournament_id}/fixtures/${fixture.id}/result`
 }
 
+/** Marks a playoff result, which the standings don't count (see pendingResults). */
+function playoffMark(fixture: Fixture): Pick<NewChange, 'details'> {
+  return isPlayoff(fixture) ? { details: { playoff: true } } : {}
+}
+
 /** The change that records or corrects how a match ended, for the outbox. */
 export function recordResult(fixture: Fixture, result: NewResult): NewChange {
   return {
@@ -120,6 +195,7 @@ export function recordResult(fixture: Fixture, result: NewResult): NewChange {
     path: resultPath(fixture),
     body: { ...result },
     label: `Guardar el resultado de ${fixtureName(fixture)}`,
+    ...playoffMark(fixture),
   }
 }
 
@@ -129,6 +205,7 @@ export function clearResult(fixture: Fixture): NewChange {
     method: 'DELETE',
     path: resultPath(fixture),
     label: `Quitar el resultado de ${fixtureName(fixture)}`,
+    ...playoffMark(fixture),
   }
 }
 
@@ -136,11 +213,36 @@ export function hasResult(fixture: FixtureResult): boolean {
   return fixture.home_score !== null && fixture.away_score !== null
 }
 
-/** "Team Rex 2 – 1 Halcones", or "Team Rex vs. Halcones" until there is a result. */
+/**
+ * "Team Rex 2 – 1 Halcones", or "Team Rex vs. Halcones" until there is a
+ * result. Penalties go next to the score: "Team Rex 1 (4) – (3) 1 Halcones".
+ */
 export function fixtureTitle(fixture: Fixture): string {
-  return hasResult(fixture)
-    ? `${fixture.home_team.team_name} ${fixture.home_score} – ${fixture.away_score} ${fixture.away_team.team_name}`
-    : fixtureName(fixture)
+  if (!hasResult(fixture)) {
+    return fixtureName(fixture)
+  }
+
+  const score =
+    fixture.home_penalties === null
+      ? `${fixture.home_score} – ${fixture.away_score}`
+      : `${fixture.home_score} (${fixture.home_penalties}) – (${fixture.away_penalties}) ${fixture.away_score}`
+
+  return `${fixture.home_team.team_name} ${score} ${fixture.away_team.team_name}`
+}
+
+/** The team that won a match, on penalties if it came to that. */
+function winnerOf(fixture: Fixture): FixtureTeam | undefined {
+  const { home_score: home, away_score: away, home_penalties, away_penalties } = fixture
+  const lead = (home ?? 0) - (away ?? 0) || (home_penalties ?? 0) - (away_penalties ?? 0)
+
+  return lead === 0 ? undefined : lead > 0 ? fixture.home_team : fixture.away_team
+}
+
+/** Who won the tournament, once its final has a result. */
+export function champion(fixtures: Fixture[]): FixtureTeam | undefined {
+  const final = fixtures.find(({ stage }) => stage === FINAL_STAGE)
+
+  return final && winnerOf(final)
 }
 
 /** The team that didn't show up to a match, if one didn't. */
@@ -168,9 +270,11 @@ function readResult(value: unknown): ((fixture: Fixture) => FixtureResult) | nul
   }
 
   const { home_score: home, away_score: away, no_show_team_id: missing } = value
+  const { home_penalties, away_penalties } = value
 
   if (typeof missing === 'number') {
     return (fixture) => ({
+      ...NO_RESULT,
       home_score: fixture.home_team.id === missing ? 0 : NO_SHOW_SCORE,
       away_score: fixture.home_team.id === missing ? NO_SHOW_SCORE : 0,
       no_show_team_id: missing,
@@ -178,13 +282,21 @@ function readResult(value: unknown): ((fixture: Fixture) => FixtureResult) | nul
   }
 
   return typeof home === 'number' && typeof away === 'number'
-    ? () => ({ home_score: home, away_score: away, no_show_team_id: null })
+    ? () => ({
+        ...NO_RESULT,
+        home_score: home,
+        away_score: away,
+        home_penalties: typeof home_penalties === 'number' ? home_penalties : null,
+        away_penalties: typeof away_penalties === 'number' ? away_penalties : null,
+      })
     : null
 }
 
 type FixtureChange =
   | { kind: 'generate'; tournamentId: number }
   | { kind: 'delete'; tournamentId: number }
+  | { kind: 'create-playoffs'; tournamentId: number }
+  | { kind: 'delete-playoffs'; tournamentId: number }
   | {
       kind: 'update'
       tournamentId: number
@@ -195,6 +307,15 @@ type FixtureChange =
 
 /** What an outbox change does to a tournament's fixtures, if it is about them. */
 function fixtureChange(entry: OutboxEntry): FixtureChange | null {
+  const playoffs = /^\/tournaments\/(\d+)\/playoffs$/.exec(entry.path)
+
+  if (playoffs) {
+    return {
+      kind: entry.method === 'DELETE' ? 'delete-playoffs' : 'create-playoffs',
+      tournamentId: Number(playoffs[1]),
+    }
+  }
+
   const path = /^\/tournaments\/(\d+)\/fixtures(?:\/(\d+)(\/result)?)?$/.exec(entry.path)
 
   if (!path) {
@@ -243,6 +364,39 @@ export interface Schedule {
   fixtures: ListedFixture[]
   /** Asked for on this device. Only the API can draw it, so there is nothing to show yet. */
   generating: boolean
+  /** The playoffs were asked for on this device. Only the API knows who is in them. */
+  creatingPlayoffs: boolean
+}
+
+/** The playoff match that a match's winner goes on to, if it has been made. */
+function nextMatch<T extends Fixture>(fixture: Fixture, fixtures: T[]): T | undefined {
+  return fixture.bracket_position === null
+    ? undefined
+    : fixtures.find(
+        (candidate) =>
+          candidate.stage === fixture.stage + 1 &&
+          candidate.bracket_position === Math.ceil(fixture.bracket_position! / 2),
+      )
+}
+
+/**
+ * Leaves out the playoff match that came from a result that changed, when
+ * its teams are no longer the right ones. The API makes it again: until
+ * then nobody can record a result for teams that won't play it.
+ */
+function withoutOutdated(fixtures: ListedFixture[], changedId: number): ListedFixture[] {
+  const changed = fixtures.find(({ id }) => id === changedId)
+  const next = changed && nextMatch(changed, fixtures)
+
+  if (!next) {
+    return fixtures
+  }
+
+  const winner = winnerOf(changed)
+
+  return next.home_team.id === winner?.id || next.away_team.id === winner?.id
+    ? fixtures
+    : fixtures.filter((fixture) => fixture !== next)
 }
 
 /**
@@ -256,12 +410,11 @@ export function scheduleWithPendingChanges(
   tournamentId: number,
 ): Schedule {
   let fixtures: ListedFixture[] = saved.map((fixture) => ({
-    // Missing from copies saved before the API sent it.
-    ...NO_RESULT,
-    ...fixture,
+    ...complete(fixture),
     pending: false,
   }))
   let generating = false
+  let creatingPlayoffs = false
 
   for (const entry of entries) {
     const change = fixtureChange(entry)
@@ -273,19 +426,29 @@ export function scheduleWithPendingChanges(
     if (change.kind === 'delete') {
       fixtures = []
       generating = false
+      creatingPlayoffs = false
     } else if (change.kind === 'generate') {
       // A tournament that has a schedule keeps it.
       generating = fixtures.length === 0
+    } else if (change.kind === 'create-playoffs') {
+      // As with the schedule, the ones it has stay.
+      creatingPlayoffs = !fixtures.some(isPlayoff)
+    } else if (change.kind === 'delete-playoffs') {
+      fixtures = fixtures.filter((fixture) => !isPlayoff(fixture))
+      creatingPlayoffs = false
     } else {
-      fixtures = fixtures.map((fixture) =>
-        fixture.id === change.fixtureId
-          ? { ...fixture, ...change.changed(fixture), pending: true }
-          : fixture,
+      fixtures = withoutOutdated(
+        fixtures.map((fixture) =>
+          fixture.id === change.fixtureId
+            ? { ...fixture, ...change.changed(fixture), pending: true }
+            : fixture,
+        ),
+        change.fixtureId,
       )
     }
   }
 
-  return { fixtures: inOrder(fixtures), generating }
+  return { fixtures: inOrder(fixtures), generating, creatingPlayoffs }
 }
 
 /**
@@ -301,44 +464,104 @@ export function hasResults({ fixtures }: Schedule): boolean {
   return fixtures.some(hasResult)
 }
 
-/** How many results of a tournament are waiting to be sent: its standings don't count them yet. */
+/** Whether it has playoffs, or is about to: its regular results have to stay as they are. */
+export function hasPlayoffs({ fixtures, creatingPlayoffs }: Schedule): boolean {
+  return creatingPlayoffs || fixtures.some(isPlayoff)
+}
+
+/** Whether every regular match has a result, which the playoffs are made from. */
+export function regularRoundsAreOver({ fixtures }: Schedule): boolean {
+  const regular = fixtures.filter((fixture) => !isPlayoff(fixture))
+
+  return regular.length > 0 && regular.every(hasResult)
+}
+
+/** Why a match's result can't change, or null when it can. The API refuses it too. */
+export function resultLock(fixture: Fixture, schedule: Schedule): string | null {
+  if (!isPlayoff(fixture)) {
+    return hasPlayoffs(schedule)
+      ? 'El torneo ya tiene liguilla. Elimínala para poder cambiar los resultados de las jornadas.'
+      : null
+  }
+
+  const next = nextMatch(fixture, schedule.fixtures)
+
+  return next && hasResult(next)
+    ? 'El siguiente partido de la liguilla ya tiene resultado. Quítalo para poder cambiar este.'
+    : null
+}
+
+/** How many teams can go on to the playoffs: 2, 4, 8 or 16, as far as there are that many. */
+export function playoffSizes({ fixtures }: Schedule): { teams: number; from: string }[] {
+  const playing = teamsIn(fixtures).size
+
+  return [...STAGE_NAMES]
+    .map(([stage, from]) => ({ teams: 2 ** (FINAL_STAGE + 1 - stage), from }))
+    .filter(({ teams }) => teams <= playing)
+    .reverse()
+}
+
+/**
+ * How many results of a tournament are waiting to be sent: its standings
+ * don't count them yet. They never count the playoffs.
+ */
 export function pendingResults(entries: OutboxEntry[], tournamentId: number): number {
   const path = new RegExp(`^/tournaments/${tournamentId}/fixtures/\\d+/result$`)
 
-  return entries.filter((entry) => path.test(entry.path)).length
+  return entries.filter(
+    (entry) => path.test(entry.path) && !(isRecord(entry.details) && entry.details.playoff),
+  ).length
 }
 
-export interface Round {
-  number: number
-  fixtures: ListedFixture[]
-  /** The teams that don't play in it: one, when they are an odd number. */
-  resting: FixtureTeam[]
-}
-
-/** A schedule's matches by round, with the teams that rest in each. */
-export function rounds(fixtures: ListedFixture[]): Round[] {
-  // Every team plays every other, so all of them are somewhere in it.
-  const teams = new Map(
+/** The teams that play in a schedule, by their id. */
+export function teamsIn(fixtures: Fixture[]): Map<number, FixtureTeam> {
+  return new Map(
     fixtures.flatMap(({ home_team: home, away_team: away }) => [
       [home.id, home],
       [away.id, away],
     ]),
   )
+}
+
+export interface Round {
+  number: number
+  /** "Jornada 3" or "Semifinales". */
+  name: string
+  fixtures: ListedFixture[]
+  /**
+   * The teams that don't play in it: one, when they are an odd number. In
+   * the playoffs nobody rests: the ones that don't play are out.
+   */
+  resting: FixtureTeam[]
+}
+
+/**
+ * A schedule's matches by round, with the teams that rest in each. The
+ * playoffs go first: once there are any, they are what is being played.
+ */
+export function rounds(fixtures: ListedFixture[]): Round[] {
+  // Every team plays every other, so all of them are somewhere in it.
+  const teams = teamsIn(fixtures)
   const byNumber = new Map<number, ListedFixture[]>()
 
   for (const fixture of fixtures) {
     byNumber.set(fixture.round, [...(byNumber.get(fixture.round) ?? []), fixture])
   }
 
-  return [...byNumber].map(([number, played]) => {
+  const all = [...byNumber].map(([number, played]) => {
+    const first = played[0]!
     const playing = new Set(played.flatMap((each) => [each.home_team.id, each.away_team.id]))
 
     return {
       number,
+      name: roundName(first),
       fixtures: played,
-      resting: [...teams.values()].filter(({ id }) => !playing.has(id)),
+      resting: isPlayoff(first) ? [] : [...teams.values()].filter(({ id }) => !playing.has(id)),
     }
   })
+  const isFirst = (round: Round) => round.fixtures.some(isPlayoff)
+
+  return [...all.filter(isFirst), ...all.filter((round) => !isFirst(round))]
 }
 
 function isFixtures(value: unknown): value is Fixture[] {
@@ -365,10 +588,21 @@ export async function updateSavedFixtures(entry: OutboxEntry, response: unknown)
       return []
     }
 
-    if (change.kind === 'generate') {
-      const drawn = isRecord(response) ? response.data : undefined
+    const answered = isRecord(response) && isFixtures(response.data) ? response.data : undefined
+    const regular = () => fixtures.filter((fixture) => !isPlayoff(complete(fixture)))
 
-      return isFixtures(drawn) ? drawn : fixtures
+    if (change.kind === 'delete-playoffs') {
+      return regular()
+    }
+
+    if (change.kind === 'generate' || change.kind === 'create-playoffs') {
+      return answered ?? fixtures
+    }
+
+    // A playoff result can make, change or undo the next match: the API
+    // answers with all the playoff matches.
+    if (answered) {
+      return inOrder([...regular(), ...answered])
     }
 
     return inOrder(

@@ -5,6 +5,7 @@ import {
   fetchFixtures,
   fixtureName,
   fixturesKey,
+  roundName,
   scheduleWithPendingChanges,
   updateFixture,
   type FixtureFields,
@@ -170,7 +171,7 @@ async function submit(): Promise<void> {
     <template v-else-if="fixture">
       <header>
         <h2 class="card__title">{{ fixtureName(fixture) }}</h2>
-        <p class="muted">Jornada {{ fixture.round }}</p>
+        <p class="muted">{{ roundName(fixture) }}</p>
       </header>
 
       <AppAlert v-if="!isOnline" tone="info">

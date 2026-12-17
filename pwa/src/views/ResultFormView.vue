@@ -7,8 +7,11 @@ import {
   fixtureName,
   fixturesKey,
   hasResult,
+  isPlayoff,
   NO_SHOW_SCORE,
   recordResult,
+  resultLock,
+  roundName,
   scheduleWithPendingChanges,
   type Fixture,
   type NewResult,
@@ -64,15 +67,18 @@ const league = computed(() =>
   ),
 )
 // The match as it stands on this device, with a change still waiting to be sent.
-const fixture = computed(() =>
-  scheduleWithPendingChanges(
-    fixtures.data.value ?? [],
-    pendingEntries.value,
-    tournamentId,
-  ).fixtures.find((candidate) => candidate.id === fixtureId),
+const schedule = computed(() =>
+  scheduleWithPendingChanges(fixtures.data.value ?? [], pendingEntries.value, tournamentId),
 )
+const fixture = computed(() => schedule.value.fixtures.find(({ id }) => id === fixtureId))
 
-const form = reactive({ missing: PLAYED as number | null, home: '', away: '' })
+const form = reactive({
+  missing: PLAYED as number | null,
+  home: '',
+  away: '',
+  homePenalties: '',
+  awayPenalties: '',
+})
 const fieldErrors = ref<Record<string, string>>({})
 const submitting = ref(false)
 /** The user changed a field: what they typed is never replaced. */
@@ -92,6 +98,8 @@ watch(
     // The score of a match that wasn't played is nobody's goals.
     form.home = played ? String(current.home_score ?? '') : ''
     form.away = played ? String(current.away_score ?? '') : ''
+    form.homePenalties = String(current.home_penalties ?? '')
+    form.awayPenalties = String(current.away_penalties ?? '')
   },
   { immediate: true },
 )
@@ -120,6 +128,21 @@ const winner = computed(() => {
   return form.missing === current.home_team.id ? current.away_team : current.home_team
 })
 
+const GOALS = /^\d{1,2}$/
+
+/** A playoff match has to have a winner: a draw is decided on penalties. */
+const needsPenalties = computed(() => {
+  const [home, away] = [form.home.trim(), form.away.trim()]
+
+  return (
+    fixture.value !== undefined &&
+    isPlayoff(fixture.value) &&
+    GOALS.test(home) &&
+    GOALS.test(away) &&
+    Number(home) === Number(away)
+  )
+})
+
 /** Why there is no form to show, once everything it needs is known. */
 const problem = computed(() => {
   if (!league.value || !fixture.value) {
@@ -127,7 +150,7 @@ const problem = computed(() => {
   }
 
   return league.value.responsible_user_id === me.data.value?.id
-    ? null
+    ? resultLock(fixture.value, schedule.value)
     : 'Solo el responsable de la liga puede registrar los resultados de sus torneos.'
 })
 
@@ -142,16 +165,41 @@ function validated(): NewResult | null {
   const errors: Record<string, string> = {}
 
   for (const side of ['home', 'away'] as const) {
-    if (!/^\d{1,2}$/.test(form[side])) {
+    if (!GOALS.test(form[side])) {
       errors[side] = 'Escribe los goles, de 0 a 99.'
+    }
+  }
+
+  if (needsPenalties.value) {
+    for (const side of ['homePenalties', 'awayPenalties'] as const) {
+      if (!GOALS.test(form[side])) {
+        errors[side] = 'Escribe los penales anotados, de 0 a 99.'
+      }
+    }
+
+    if (
+      !errors.homePenalties &&
+      !errors.awayPenalties &&
+      Number(form.homePenalties) === Number(form.awayPenalties)
+    ) {
+      errors.awayPenalties = 'Los penales no pueden terminar en empate.'
     }
   }
 
   fieldErrors.value = errors
 
-  return Object.keys(errors).length > 0
-    ? null
-    : { home_score: Number(form.home), away_score: Number(form.away) }
+  if (Object.keys(errors).length > 0) {
+    return null
+  }
+
+  return {
+    home_score: Number(form.home),
+    away_score: Number(form.away),
+    ...(needsPenalties.value && {
+      home_penalties: Number(form.homePenalties),
+      away_penalties: Number(form.awayPenalties),
+    }),
+  }
 }
 
 function isUnchanged(current: Fixture, result: NewResult): boolean {
@@ -159,13 +207,17 @@ function isUnchanged(current: Fixture, result: NewResult): boolean {
     ? current.no_show_team_id === result.no_show_team_id
     : current.no_show_team_id === null &&
         current.home_score === result.home_score &&
-        current.away_score === result.away_score
+        current.away_score === result.away_score &&
+        current.home_penalties === (result.home_penalties ?? null) &&
+        current.away_penalties === (result.away_penalties ?? null)
 }
 
 /** Saved through the outbox like any change, so it works at a field without signal. */
 async function submit(): Promise<void> {
   form.home = form.home.trim()
   form.away = form.away.trim()
+  form.homePenalties = form.homePenalties.trim()
+  form.awayPenalties = form.awayPenalties.trim()
 
   const current = fixture.value
 
@@ -223,7 +275,7 @@ async function clear(): Promise<void> {
     <template v-else-if="fixture">
       <header>
         <h2 class="card__title">{{ fixtureName(fixture) }}</h2>
-        <p class="muted">Jornada {{ fixture.round }}</p>
+        <p class="muted">{{ roundName(fixture) }}</p>
       </header>
 
       <AppAlert v-if="!isOnline" tone="info">
@@ -259,6 +311,23 @@ async function clear(): Promise<void> {
             required
             :error="fieldErrors.away"
           />
+          <template v-if="needsPenalties">
+            <p>En la liguilla no puede haber empate. ¿Cómo quedaron los penales?</p>
+            <AppTextField
+              v-model="form.homePenalties"
+              :label="`Penales de ${fixture.home_team.team_name}`"
+              inputmode="numeric"
+              required
+              :error="fieldErrors.homePenalties"
+            />
+            <AppTextField
+              v-model="form.awayPenalties"
+              :label="`Penales de ${fixture.away_team.team_name}`"
+              inputmode="numeric"
+              required
+              :error="fieldErrors.awayPenalties"
+            />
+          </template>
         </template>
 
         <AppButton type="submit" block :loading="submitting">Guardar resultado</AppButton>
@@ -266,7 +335,13 @@ async function clear(): Promise<void> {
 
       <section v-if="hasResult(fixture)" class="card" aria-labelledby="clear-title">
         <h2 id="clear-title" class="card__title">Quitar resultado</h2>
-        <p class="muted">El partido quedará como no jugado y no contará en la tabla.</p>
+        <p class="muted">
+          {{
+            isPlayoff(fixture)
+              ? 'El partido quedará como no jugado, sin ganador.'
+              : 'El partido quedará como no jugado y no contará en la tabla.'
+          }}
+        </p>
         <AppButton
           v-if="!confirmingClear"
           variant="secondary"
