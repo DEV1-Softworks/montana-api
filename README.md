@@ -166,6 +166,9 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | POST   | `/api/v1/tournaments/{id}/fixtures`   | Yes  |
 | DELETE | `/api/v1/tournaments/{id}/fixtures`   | Yes  |
 | PUT    | `/api/v1/tournaments/{id}/fixtures/{fixtureId}` | Yes |
+| PUT    | `/api/v1/tournaments/{id}/fixtures/{fixtureId}/result` | Yes |
+| DELETE | `/api/v1/tournaments/{id}/fixtures/{fixtureId}/result` | Yes |
+| GET    | `/api/v1/tournaments/{id}/standings`  | Yes  |
 
 Run `php artisan route:list --path=api` for the full list.
 
@@ -338,6 +341,9 @@ Only the league's responsible user puts teams in a tournament or takes them out.
   "match_date": "2027-01-16",
   "match_time": null,
   "field_name": null,
+  "home_score": null,
+  "away_score": null,
+  "no_show_team_id": null,
   "home_team": { "id": 7, "team_name": "Team Rex" },
   "away_team": { "id": 8, "team_name": "Halcones" }
 }
@@ -348,9 +354,38 @@ Only the league's responsible user puts teams in a tournament or takes them out.
 - It takes at least two teams, a start date and a format; without them it gets `409` with the reason under `message`. Deleted teams don't count.
 - A tournament that already has fixtures keeps them: `POST` answers `200` with the ones it has. To make them again, delete them first.
 - `PUT` sets when and where a match is played: `match_date` (required, any day), `match_time` (24 hours, `18:30`) and `field_name` (up to 255 characters). A time or field left out is cleared. The day and time are the ones on the clock at the field, without a time zone. The teams and the round of a match never change.
-- `DELETE` removes the whole schedule, with the days, times and fields that were set.
+- `DELETE` removes the whole schedule, with the days, times and fields that were set. Once any match has a [result](#results-and-standings) it gets `409` ("Ya hay resultados registrados. Quítalos para poder eliminar los partidos."), so from then on the tournament's teams, start date and format are final too.
 - The list goes round by round, each in the order it is played. A team its captain deleted later keeps its matches, with its name.
 - Anyone else gets `403`. An unknown or deleted tournament, or one whose league was deleted, gets `404` ("Torneo no encontrado."), and so does a match that isn't in the tournament ("Partido no encontrado.").
+
+### Results and standings
+
+| Endpoint                                                    | Who may call it               |
+|-------------------------------------------------------------|-------------------------------|
+| `PUT /api/v1/tournaments/{id}/fixtures/{fixtureId}/result`    | The league's responsible user |
+| `DELETE /api/v1/tournaments/{id}/fixtures/{fixtureId}/result` | The league's responsible user |
+| `GET /api/v1/tournaments/{id}/standings`                    | Any signed-in user            |
+
+- `PUT` records how a match ended, or corrects it. It takes either `home_score` and `away_score` (0 to 99 each), or `no_show_team_id`, the team that didn't show up, which loses 3-0. The fixture then has both scores, and `no_show_team_id` when there is one.
+- `DELETE` leaves the match without a result, e.g. when it was meant for another one. It succeeds when there was none.
+- A result can be recorded on any day, and changing a match's day, time or field keeps it.
+- `403` and `404` work as for [fixtures](#fixtures).
+
+`standings` lists every team in the schedule, first to last, even before its first result. Without a schedule it is empty:
+
+```json
+{
+  "position": 1,
+  "team": { "id": 7, "team_name": "Team Rex" },
+  "played": 3, "won": 2, "drawn": 1, "lost": 0,
+  "goals_for": 8, "goals_against": 3, "goal_difference": 5,
+  "points": 7
+}
+```
+
+- A win gives 3 points and a draw 1. Teams go by points, then goal difference, then goals scored.
+- Teams level on all three go by the same measures in the matches between them alone. Any still level share their `position`, and are listed by name.
+- It is worked out from the results each time, by `App\Support\Standings`.
 
 ## Tests
 
@@ -415,9 +450,11 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their start date, format and rules (`GET /leagues/{id}/tournaments`). Each tournament opens its teams and fixtures. The league's responsible user can edit the league, and create and edit its tournaments, from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
 | `/app/leagues/{id}/edit` | The league's responsible user | Change a league (`PUT /leagues/{id}`) or delete it, after confirming (`DELETE /leagues/{id}`), with or without signal. Anyone else is told that only the responsible user can |
 | `/app/leagues/{id}/tournaments/new` | The league's responsible user | Create a tournament in the league: its name, a description, its start date and format, and an `https://` link to its rules (`POST /leagues/{id}/tournaments`), with or without signal |
-| `/app/leagues/{id}/tournaments/{tournamentId}` | Signed in | A tournament: its description, start date, format, rules and teams by name (`GET /tournaments/{id}/teams`). The league's responsible user can add a team found by its captain's email (`POST /teams/lookup`, which needs a connection, then `POST /tournaments/{id}/teams`) and remove one, after confirming (`DELETE /tournaments/{id}/teams/{teamId}`). Adding and removing work with or without signal: a team waiting to be added shows as "Por enviar". Once the tournament has fixtures it opens them, and its teams can't change |
-| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures` | Signed in | A tournament's matches, round by round, with the team that rests in each (`GET /tournaments/{id}/fixtures`). The league's responsible user can create them all with one tap (`POST /tournaments/{id}/fixtures`), edit each one, and delete them all, after confirming (`DELETE /tournaments/{id}/fixtures`), with or without signal. Only the API can draw them, so without signal they appear once it returns |
+| `/app/leagues/{id}/tournaments/{tournamentId}` | Signed in | A tournament: its description, start date, format, rules and teams by name (`GET /tournaments/{id}/teams`). The league's responsible user can add a team found by its captain's email (`POST /teams/lookup`, which needs a connection, then `POST /tournaments/{id}/teams`) and remove one, after confirming (`DELETE /tournaments/{id}/teams/{teamId}`). Adding and removing work with or without signal: a team waiting to be added shows as "Por enviar". Once the tournament has fixtures it opens them and the standings, and its teams can't change |
+| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures` | Signed in | A tournament's matches, round by round, with their results and the team that rests in each (`GET /tournaments/{id}/fixtures`). It opens the standings. The league's responsible user can create them all with one tap (`POST /tournaments/{id}/fixtures`), edit each one, record its result, and delete them all while none has a result, after confirming (`DELETE /tournaments/{id}/fixtures`), with or without signal. Only the API can draw them, so without signal they appear once it returns |
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/edit` | The league's responsible user | Change a match's day, time and field (`PUT /tournaments/{id}/fixtures/{fixtureId}`), with or without signal. Anyone else is told that only the responsible user can |
+| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/result` | The league's responsible user | Record or correct a match's score, or the team that didn't show up (`PUT /tournaments/{id}/fixtures/{fixtureId}/result`), and take it back, after confirming (`DELETE` on the same address), with or without signal. Anyone else is told that only the responsible user can |
+| `/app/leagues/{id}/tournaments/{tournamentId}/standings` | Signed in | The tournament's table (`GET /tournaments/{id}/standings`). Only the API works it out, so it says when results are still waiting to be sent, and refreshes once they are |
 | `/app/leagues/{id}/tournaments/{tournamentId}/edit` | The league's responsible user | Change a tournament (`PUT /tournaments/{id}`) or delete it, after confirming (`DELETE /tournaments/{id}`), with or without signal. Its start date and format can't change while it has fixtures. Anyone else is told that only the responsible user can |
 
 A visitor who opens a signed-in screen from a link, such as `/app/leagues/3`, is asked to sign in and then taken there. Signed-in users who open a visitor screen go home.
