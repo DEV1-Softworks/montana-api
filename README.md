@@ -278,7 +278,18 @@ Creating and updating take `league_name` and `address` (up to 255 characters eac
 
 A tournament belongs to one league, and only that league's responsible user may create, change or delete its tournaments.
 
-- Creating and updating take `tournament_name` and `description` (up to 255 characters each) and `rules_url`, an `https://` link to the rules (up to 255 characters). All three are required.
+- Creating and updating take these fields, all required:
+
+  | Field             | Value                                                                                   |
+  |-------------------|-----------------------------------------------------------------------------------------|
+  | `tournament_name` | Up to 255 characters                                                                    |
+  | `description`     | Up to 255 characters                                                                    |
+  | `rules_url`       | An `https://` link to the rules, up to 255 characters                                   |
+  | `start_date`      | The day it starts, `2027-01-16`. It may be in the past, for a tournament under way      |
+  | `format`          | `1` every team plays every other once, `2` every team plays every other home and away   |
+
+- Tournaments created before `start_date` and `format` existed answer `null` in both until someone edits them.
+- The format codes are defined in `App\Enums\TournamentFormat`, and the web app keeps the same list in `pwa/src/api/tournamentFormats.ts`: change both together, and never renumber a code, because saved tournaments keep theirs.
 - `POST` answers with the new tournament under `data`, as the list returns it, so clients learn its id.
 - The league comes from the address on create and never changes: a `league_id` in the request is ignored, so a tournament can't be put in, or moved to, another league.
 - Anyone else gets `403` ("Solo el responsable de la liga puede crear torneos en ella.", "… modificar sus torneos." or "… eliminar sus torneos."), before their input is checked.
@@ -362,10 +373,10 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/teams/{id}`       | Signed in  | A team: foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
 | `/app/teams/{id}/edit`  | The team's captain | Change a team's name and foundation date (`PUT /teams/{id}`) or delete it, after confirming (`DELETE /teams/{id}`), with or without signal. Anyone else is told that only the captain can |
 | `/app/leagues/new`      | Signed in  | Create a league, which the user becomes responsible for: its name, address and coordinates, pasted as maps apps copy them, with a link to check them on the map (`POST /leagues`), with or without signal |
-| `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their rules (`GET /leagues/{id}/tournaments`). Each tournament opens its teams. The league's responsible user can edit the league, and create and edit its tournaments, from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
+| `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their start date, format and rules (`GET /leagues/{id}/tournaments`). Each tournament opens its teams. The league's responsible user can edit the league, and create and edit its tournaments, from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
 | `/app/leagues/{id}/edit` | The league's responsible user | Change a league (`PUT /leagues/{id}`) or delete it, after confirming (`DELETE /leagues/{id}`), with or without signal. Anyone else is told that only the responsible user can |
-| `/app/leagues/{id}/tournaments/new` | The league's responsible user | Create a tournament in the league: its name, a description and an `https://` link to its rules (`POST /leagues/{id}/tournaments`), with or without signal |
-| `/app/leagues/{id}/tournaments/{tournamentId}` | Signed in | A tournament: its description, rules and teams by name (`GET /tournaments/{id}/teams`). The league's responsible user can add a team found by its captain's email (`POST /teams/lookup`, which needs a connection, then `POST /tournaments/{id}/teams`) and remove one, after confirming (`DELETE /tournaments/{id}/teams/{teamId}`). Adding and removing work with or without signal: a team waiting to be added shows as "Por enviar" |
+| `/app/leagues/{id}/tournaments/new` | The league's responsible user | Create a tournament in the league: its name, a description, its start date and format, and an `https://` link to its rules (`POST /leagues/{id}/tournaments`), with or without signal |
+| `/app/leagues/{id}/tournaments/{tournamentId}` | Signed in | A tournament: its description, start date, format, rules and teams by name (`GET /tournaments/{id}/teams`). The league's responsible user can add a team found by its captain's email (`POST /teams/lookup`, which needs a connection, then `POST /tournaments/{id}/teams`) and remove one, after confirming (`DELETE /tournaments/{id}/teams/{teamId}`). Adding and removing work with or without signal: a team waiting to be added shows as "Por enviar" |
 | `/app/leagues/{id}/tournaments/{tournamentId}/edit` | The league's responsible user | Change a tournament (`PUT /tournaments/{id}`) or delete it, after confirming (`DELETE /tournaments/{id}`), with or without signal. Anyone else is told that only the responsible user can |
 
 A visitor who opens a signed-in screen from a link, such as `/app/leagues/3`, is asked to sign in and then taken there. Signed-in users who open a visitor screen go home.
