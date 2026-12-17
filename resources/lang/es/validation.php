@@ -269,6 +269,8 @@ return [
         'tournament_name' => 'nombre del torneo',
         'description' => 'descripción',
         'rules_url' => 'enlace del reglamento',
+        'start_date' => 'fecha de inicio',
+        'format' => 'formato',
     ],
 
 ];

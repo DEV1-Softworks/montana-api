@@ -24,6 +24,7 @@ import AppButton from '@/components/AppButton.vue'
 import AppTextField from '@/components/AppTextField.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
+import TournamentFacts from '@/components/TournamentFacts.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { isOnline } from '@/lib/connectivity'
 import { errorMessage, firstFieldErrors } from '@/lib/errors'
@@ -227,6 +228,7 @@ async function add(team: Team): Promise<void> {
         <h1 class="page__title">{{ tournament.tournament_name }}</h1>
         <p v-if="tournament.pending" class="muted">Por enviar</p>
         <p v-if="tournament.description">{{ tournament.description }}</p>
+        <TournamentFacts :start-date="tournament.start_date" :format="tournament.format" />
         <a v-if="rulesUrl" :href="rulesUrl" target="_blank" rel="noopener noreferrer">
           Ver reglamento
         </a>

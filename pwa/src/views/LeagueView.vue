@@ -13,6 +13,7 @@ import { tournamentsWithPendingChanges, type ListedTournament } from '@/api/tour
 import AppButton from '@/components/AppButton.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
+import TournamentFacts from '@/components/TournamentFacts.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { mapUrl, safeExternalUrl } from '@/lib/format'
 import { pendingEntries } from '@/lib/outbox'
@@ -97,6 +98,7 @@ function rulesUrl(tournament: ListedTournament): string | undefined {
           <h3 class="tournament__name">{{ tournament.tournament_name }}</h3>
           <p v-if="tournament.pending" class="muted">Por enviar</p>
           <p v-if="tournament.description">{{ tournament.description }}</p>
+          <TournamentFacts :start-date="tournament.start_date" :format="tournament.format" />
           <a
             v-if="rulesUrl(tournament)"
             :href="rulesUrl(tournament)"

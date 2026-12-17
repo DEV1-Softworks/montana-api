@@ -22,6 +22,8 @@ describe('LeagueView', () => {
     expect(wrapper.get('h1').text()).toBe('Liga Norte')
     expect(wrapper.text()).toContain('Av. Siempre Viva 742, Monterrey')
     expect(wrapper.text()).toContain('Torneo de 8 jornadas.')
+    expect(wrapper.text()).toContain('Inicio: 16 de enero de 2027')
+    expect(wrapper.text()).toContain('Todos contra todos, una vuelta')
 
     const map = link(wrapper, 'Ver en el mapa')
     expect(map?.attributes()).toMatchObject({

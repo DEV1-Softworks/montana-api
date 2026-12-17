@@ -29,6 +29,10 @@ export interface Tournament {
   tournament_name: string
   description: string
   rules_url: string
+  /** A calendar date, "2027-01-16". Null in tournaments made before it was asked for. */
+  start_date: string | null
+  /** A code from tournamentFormats. Null in tournaments made before it was asked for. */
+  format: number | null
 }
 
 /** Where the leagues are saved on the device. */

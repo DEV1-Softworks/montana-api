@@ -19,6 +19,8 @@ const clausura: TournamentFields = {
   tournament_name: 'Clausura 2027',
   description: 'Liguilla a ida y vuelta.',
   rules_url: 'https://example.com/clausura.pdf',
+  start_date: '2027-07-31',
+  format: 2,
 }
 
 /** Clausura as the API answers once it creates it in Liga Norte (id 3). */
@@ -96,8 +98,18 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
         tournament_name: 'Apertura 2027',
         description: 'Torneo de 8 jornadas.',
         rules_url: 'https://example.com/reglamento.pdf',
+        start_date: '2027-01-16',
+        format: 1,
         pending: false,
       },
+    ])
+  })
+
+  it('takes copies saved before tournaments had a start date and a format', () => {
+    const older = { ...torneoApertura, start_date: undefined, format: undefined }
+
+    expect(tournamentsWithPendingChanges([older as unknown as Tournament], [], 3)).toEqual([
+      expect.objectContaining({ id: 11, start_date: null, format: null }),
     ])
   })
 

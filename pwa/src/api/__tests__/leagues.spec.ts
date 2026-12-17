@@ -134,6 +134,8 @@ describe('the leagues with the changes waiting to be sent', () => {
           tournament_name: 'Clausura',
           description: 'Liguilla.',
           rules_url: 'https://example.com',
+          start_date: '2027-01-16',
+          format: 1,
         }),
       ),
     ]

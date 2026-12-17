@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Enums\TournamentFormat;
 use App\Models\League;
 use App\Models\Tournament;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -23,6 +24,8 @@ class TournamentFactory extends Factory
             'tournament_name' => 'Torneo '.fake()->unique()->word(),
             'description' => fake()->sentence(),
             'rules_url' => fake()->url(),
+            'start_date' => fake()->date(),
+            'format' => fake()->randomElement(TournamentFormat::cases()),
         ];
     }
 }
