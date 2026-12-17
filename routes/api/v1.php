@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\Leagues\LeaguesController;
 use App\Http\Controllers\Api\V1\Teams\TeamMemberController;
 use App\Http\Controllers\Api\V1\Teams\TeamsController;
 use App\Http\Controllers\Api\V1\Tournaments\TournamentController;
+use App\Http\Controllers\Api\V1\Tournaments\TournamentTeamController;
 use App\Http\Controllers\Api\V1\Users\PasswordController;
 use App\Http\Controllers\Api\V1\Users\UserController;
 use Illuminate\Support\Facades\Route;
@@ -46,6 +47,12 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::put('teams/{id}', [TeamsController::class, 'updateTeam'])->whereNumber('id')->name('teams.update');
     Route::delete('teams/{id}', [TeamsController::class, 'deleteTeam'])->whereNumber('id')->name('teams.destroy');
 
+    // A POST for the same reason as users/lookup, and they share a limit:
+    // both tell whether an email has an account.
+    Route::post('teams/lookup', [TeamsController::class, 'lookupTeams'])
+        ->middleware('throttle:user-lookup')
+        ->name('teams.lookup');
+
     Route::get('teams/{id}/members', [TeamMemberController::class, 'getTeamMembers'])->whereNumber('id')->name('teams.members.index');
     Route::post('teams/members/add', [TeamMemberController::class, 'addUserToTeam'])->name('teams.members.add');
     Route::post('teams/members/drop', [TeamMemberController::class, 'dropUserFromTeam'])->name('teams.members.drop');
@@ -63,4 +70,10 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
         ->name('leagues.tournaments.store');
     Route::put('tournaments/{id}', [TournamentController::class, 'updateTournament'])->whereNumber('id')->name('tournaments.update');
     Route::delete('tournaments/{id}', [TournamentController::class, 'deleteTournament'])->whereNumber('id')->name('tournaments.destroy');
+
+    Route::get('tournaments/{id}/teams', [TournamentTeamController::class, 'getTeams'])->whereNumber('id')->name('tournaments.teams.index');
+    Route::post('tournaments/{id}/teams', [TournamentTeamController::class, 'addTeam'])->whereNumber('id')->name('tournaments.teams.store');
+    Route::delete('tournaments/{id}/teams/{teamId}', [TournamentTeamController::class, 'removeTeam'])
+        ->whereNumber(['id', 'teamId'])
+        ->name('tournaments.teams.destroy');
 });

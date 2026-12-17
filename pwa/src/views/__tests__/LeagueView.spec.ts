@@ -101,6 +101,21 @@ describe('LeagueView', () => {
     })
   })
 
+  it('opens each tournament for anyone', async () => {
+    fakeApi({
+      '/leagues': () => ok([ligaNorte]),
+      '/leagues/3/tournaments': () => ok([torneoApertura]),
+    })
+    const { wrapper } = await mountApp('/leagues/3', { token: '1|abc' })
+
+    await vi.waitFor(() =>
+      expect(link(wrapper, 'Ver equipos')?.attributes()).toMatchObject({
+        href: '/leagues/3/tournaments/11',
+        'aria-label': 'Ver equipos de Apertura 2027',
+      }),
+    )
+  })
+
   it('offers none of it to anyone else', async () => {
     const fetchMock = fakeApi({
       '/leagues': () => ok([ligaNorte]),

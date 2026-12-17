@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\Teams;
 
 use App\Http\Controllers\Controller;
 use App\Models\Team;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -71,6 +72,31 @@ class TeamsController extends Controller
         $teams = Team::whereHas('members', fn ($members) => $members->where('user_id', Auth::id()))
             ->orderBy('team_name')
             ->get();
+
+        return response()->json(['success' => true, 'data' => $teams], $this->successStatus);
+    }
+
+    /**
+     * The teams captained by whoever has this exact email, by name, so a
+     * league's responsible user can find the one to put in a tournament.
+     */
+    public function lookupTeams(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'email' => 'required|string|email',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
+        }
+
+        $captain = User::findByEmail($request->string('email')->value());
+
+        if (null === $captain) {
+            return response()->json(['success' => false, 'message' => 'No encontramos a nadie con ese correo.'], $this->notFoundStatus);
+        }
+
+        $teams = $captain->captainedTeams()->orderBy('team_name')->orderBy('id')->get();
 
         return response()->json(['success' => true, 'data' => $teams], $this->successStatus);
     }

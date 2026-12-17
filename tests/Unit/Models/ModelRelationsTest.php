@@ -7,6 +7,7 @@ use App\Models\Profile;
 use App\Models\Team;
 use App\Models\TeamMember;
 use App\Models\Tournament;
+use App\Models\TournamentTeam;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -33,6 +34,9 @@ class ModelRelationsTest extends TestCase
             'league belongs to responsible user' => [League::class, 'responsible', BelongsTo::class, User::class, 'responsible_user_id'],
             'league has many tournaments' => [League::class, 'tournaments', HasMany::class, Tournament::class, 'league_id'],
             'tournament belongs to league' => [Tournament::class, 'league', BelongsTo::class, League::class, 'league_id'],
+            'tournament has many team entries' => [Tournament::class, 'teamEntries', HasMany::class, TournamentTeam::class, 'tournament_id'],
+            'tournament team belongs to tournament' => [TournamentTeam::class, 'tournament', BelongsTo::class, Tournament::class, 'tournament_id'],
+            'tournament team belongs to team' => [TournamentTeam::class, 'team', BelongsTo::class, Team::class, 'team_id'],
         ];
     }
 

@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Str;
 use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
@@ -73,6 +74,15 @@ class User extends Authenticatable
     public function profile(): HasOne
     {
         return $this->hasOne(Profile::class);
+    }
+
+    /**
+     * Emails are kept as typed at sign-up, so "Ana@Example.com" finds
+     * "ana@example.com" too, whatever the database's collation.
+     */
+    public static function findByEmail(string $email): ?self
+    {
+        return self::whereRaw('lower(email) = ?', [Str::lower($email)])->first();
     }
 
     /**

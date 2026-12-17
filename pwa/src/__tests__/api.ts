@@ -129,6 +129,12 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
       return ok([])
     }
 
+    if (/^\/tournaments\/\d+\/teams(\/\d+)?$/.test(path)) {
+      return init.method === 'POST' || init.method === 'DELETE'
+        ? jsonResponse(200, { success: true, message: 'Listo.' })
+        : ok([])
+    }
+
     if (/^\/teams\/\d+\/members$/.test(path)) {
       return members([])
     }
