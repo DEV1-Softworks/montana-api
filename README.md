@@ -148,6 +148,7 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | PUT    | `/api/v1/teams/{id}`                  | Yes  |
 | DELETE | `/api/v1/teams/{id}`                  | Yes  |
 | GET    | `/api/v1/teams/{id}/members`          | Yes  |
+| POST   | `/api/v1/teams/lookup`                | Yes  |
 | POST   | `/api/v1/teams/members/add`           | Yes  |
 | POST   | `/api/v1/teams/members/drop`          | Yes  |
 | GET    | `/api/v1/leagues`                     | Yes  |
@@ -158,6 +159,9 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | POST   | `/api/v1/leagues/{leagueId}/tournaments` | Yes |
 | PUT    | `/api/v1/tournaments/{id}`            | Yes  |
 | DELETE | `/api/v1/tournaments/{id}`            | Yes  |
+| GET    | `/api/v1/tournaments/{id}/teams`      | Yes  |
+| POST   | `/api/v1/tournaments/{id}/teams`      | Yes  |
+| DELETE | `/api/v1/tournaments/{id}/teams/{teamId}` | Yes |
 
 Run `php artisan route:list --path=api` for the full list.
 
@@ -281,6 +285,23 @@ A tournament belongs to one league, and only that league's responsible user may 
 - Listing the tournaments of an unknown or deleted league, or creating one in it, gets `404` ("Liga no encontrada."). An unknown or deleted tournament gets `404` ("Torneo no encontrado."), and so does a tournament whose league was deleted: nobody is left to manage it.
 - A deleted tournament leaves its league's list.
 
+### Teams in a tournament
+
+| Endpoint                                       | Who may call it               |
+|------------------------------------------------|-------------------------------|
+| `GET /api/v1/tournaments/{id}/teams`           | Any signed-in user            |
+| `POST /api/v1/tournaments/{id}/teams`          | The league's responsible user |
+| `DELETE /api/v1/tournaments/{id}/teams/{teamId}` | The league's responsible user |
+| `POST /api/v1/teams/lookup`                    | Any signed-in user            |
+
+Only the league's responsible user puts teams in a tournament or takes them out. Captains don't sign their teams up, and aren't asked first. Anyone else gets `403` ("Solo el responsable de la liga puede agregar equipos a sus torneos." or "… quitar equipos de sus torneos."), before their input is checked.
+
+- To find a team, `POST /api/v1/teams/lookup` with its captain's email, `{"email": "beto@example.com"}`, lists the teams they captain, by name, under `data`. It follows the rules of [finding a player](#finding-a-player-by-email): the whole email must match, nobody with that email gets `404`, and both share one limit of 10 lookups a minute. Someone who captains no team gets an empty list.
+- Adding takes `team_id`. A team that doesn't exist, or was deleted, gets `400` ("Ese equipo ya no existe.").
+- A team is in a tournament at most once, but may play several. Adding one that is already in, or removing one that isn't, answers `200` and changes nothing, so doing it from two phones never causes an error.
+- The list is by name. A deleted team leaves it.
+- An unknown or deleted tournament, or one whose league was deleted, gets `404` ("Torneo no encontrado.").
+
 ## Tests
 
 The suite runs against an in-memory SQLite database (see `phpunit.xml`).
@@ -341,9 +362,10 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/teams/{id}`       | Signed in  | A team: foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
 | `/app/teams/{id}/edit`  | The team's captain | Change a team's name and foundation date (`PUT /teams/{id}`) or delete it, after confirming (`DELETE /teams/{id}`), with or without signal. Anyone else is told that only the captain can |
 | `/app/leagues/new`      | Signed in  | Create a league, which the user becomes responsible for: its name, address and coordinates, pasted as maps apps copy them, with a link to check them on the map (`POST /leagues`), with or without signal |
-| `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their rules (`GET /leagues/{id}/tournaments`). The league's responsible user can edit it, and create and edit its tournaments, from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
+| `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their rules (`GET /leagues/{id}/tournaments`). Each tournament opens its teams. The league's responsible user can edit the league, and create and edit its tournaments, from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
 | `/app/leagues/{id}/edit` | The league's responsible user | Change a league (`PUT /leagues/{id}`) or delete it, after confirming (`DELETE /leagues/{id}`), with or without signal. Anyone else is told that only the responsible user can |
 | `/app/leagues/{id}/tournaments/new` | The league's responsible user | Create a tournament in the league: its name, a description and an `https://` link to its rules (`POST /leagues/{id}/tournaments`), with or without signal |
+| `/app/leagues/{id}/tournaments/{tournamentId}` | Signed in | A tournament: its description, rules and teams by name (`GET /tournaments/{id}/teams`). The league's responsible user can add a team found by its captain's email (`POST /teams/lookup`, which needs a connection, then `POST /tournaments/{id}/teams`) and remove one, after confirming (`DELETE /tournaments/{id}/teams/{teamId}`). Adding and removing work with or without signal: a team waiting to be added shows as "Por enviar" |
 | `/app/leagues/{id}/tournaments/{tournamentId}/edit` | The league's responsible user | Change a tournament (`PUT /tournaments/{id}`) or delete it, after confirming (`DELETE /tournaments/{id}`), with or without signal. Anyone else is told that only the responsible user can |
 
 A visitor who opens a signed-in screen from a link, such as `/app/leagues/3`, is asked to sign in and then taken there. Signed-in users who open a visitor screen go home.
