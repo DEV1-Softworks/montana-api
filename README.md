@@ -50,8 +50,27 @@ Authorization: Bearer <access_token>
 | Signing in with a wrong email or password                  | `401`                                               |
 | A 6th sign-in attempt in a minute, same email and address  | `429`, with `Retry-After` and a Spanish `message`   |
 
-- The minimum (`User::MIN_PASSWORD_LENGTH`) counts characters, so an emoji is one. Only registration checks it: accounts created with a shorter password before it existed still sign in. The web app checks it too, before sending.
+- The minimum (`User::MIN_PASSWORD_LENGTH`) counts characters, so an emoji is one. Registering and resetting a password check it, and signing in doesn't: accounts created with a shorter password before it existed still sign in. The web app checks it too, before sending.
 - The sign-in limit (`AppServiceProvider::LOGIN_ATTEMPTS_PER_MINUTE`) counts every attempt, right password or not, and ignores upper and lower case in the email. Someone guessing one account's password from one address gets 5 tries a minute; that email from other addresses, and other emails from that address, are not held back. On top of it, every API route allows 60 requests a minute per user or IP address.
+
+### Forgotten passwords
+
+1. `POST /api/v1/password/forgot` with an `email` sends that account a link to choose a new password. It always answers `200` with the same `message`, whether or not the email has an account, and sends the email after answering, so the answer doesn't tell.
+2. The link opens the web app at `/app/password/reset#token=…&email=…`. What follows the `#` is never sent to a server, so the token stays out of logs.
+3. `POST /api/v1/password/reset` with `email`, `token`, `password` and `c_password` sets the new password and ends every session of the account. The user then signs in with it.
+
+| Situation                                                  | Answer                                              |
+|------------------------------------------------------------|-----------------------------------------------------|
+| A link that was used, is over an hour old, or was replaced by a newer one | `400`, with a Spanish `message`      |
+| An email, password or other field that isn't valid         | `400`, with the messages under `error`; the link still works |
+| An 11th link in a minute from one address, or a 6th in an hour for one email | `429`, with `Retry-After` and a Spanish `message` |
+
+- An account gets one link a minute at most. Asking again sooner answers `200` but sends nothing.
+- The lifetime (`expire`) and that minute (`throttle`) are in `config/auth.php`; the limits are in `AppServiceProvider`. The scheduler deletes expired links daily.
+- The email is `App\Notifications\ResetPassword`. Its link is built from `APP_URL`, never from the request's `Host` header, which whoever sends the request controls.
+- If the email can't be sent, the answer is still `200` and the error goes to the log.
+
+In development, `MAIL_MAILER=log` (the default in `.env.example`) writes emails to `storage/logs/laravel.log`, where the link can be copied from. See [Deployment](#deployment) for sending them.
 
 ### Security headers
 
@@ -115,6 +134,8 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 |--------|---------------------------------------|------|
 | POST   | `/api/v1/register`                    | No   |
 | POST   | `/api/v1/login`                       | No   |
+| POST   | `/api/v1/password/forgot`             | No   |
+| POST   | `/api/v1/password/reset`              | No   |
 | POST   | `/api/v1/logout`                      | Yes  |
 | GET    | `/api/v1/user`                        | Yes  |
 | GET    | `/api/v1/user/profile`                | Yes  |
@@ -312,6 +333,8 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/welcome`          | Visitors   | What Montana is, with links to create an account or sign in. Visitors opening `/app/` land here. |
 | `/app/login`            | Visitors   | Sign in                                                                                         |
 | `/app/register`         | Visitors   | Create an account                                                                               |
+| `/app/password/forgot`  | Anyone     | Ask for an email with a link to choose a new password (`POST /password/forgot`)                 |
+| `/app/password/reset`   | Anyone with the link | Choose the new password (`POST /password/reset`). If that account is signed in on the device, it signs in again and keeps its unsent changes; another account stays signed in |
 | `/app/`                 | Signed in  | Home: greeting (`GET /user`), the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
 | `/app/profile`          | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
 | `/app/teams/new`        | Signed in  | Create a team, which the user captains: its name and foundation date (`POST /teams`), with or without signal |
@@ -335,11 +358,15 @@ A visitor who opens a signed-in screen from a link, such as `/app/leagues/3`, is
 - **Sessions:** the session survives restarts and works offline. Signing out works offline too; revoking the token waits in the queue. If the API rejects the token, queued changes are kept and sent once the same account signs in again. Signing in with a different account discards them, along with the data saved on the device.
 - **Size:** the first download is kept under 100 KB gzip (CI enforces it), and the app uses system fonts.
 
-Signing in and creating an account need a connection.
+Signing in, creating an account and recovering a password need a connection.
 
 ### Deployment
 
-The build must run on deploy (`cd pwa && npm ci && npm run build`), since `public/app` is not committed. For the web server:
+The build must run on deploy (`cd pwa && npm ci && npm run build`), since `public/app` is not committed.
+
+For the emails that recover passwords, set `APP_NAME=Montana`, `APP_URL` to the public `https://` address (their links are built from it), `MAIL_MAILER` and its credentials, and `MAIL_FROM_ADDRESS` to an address the mail service lets you send from.
+
+For the web server:
 
 - Serve over HTTPS: browsers only run service workers on secure origins (and `localhost`).
 - Send `Cache-Control: no-cache` for `/app/`, `/app/index.html` and `/app/sw.js`, so new versions are picked up. Laravel sends it for deep links such as `/app/register`, but the web server answers `/app/` and the other files itself.

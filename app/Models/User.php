@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Notifications\ResetPassword;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -16,8 +17,9 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     /**
-     * Shortest password a new account may have. Only registration checks
-     * it, so accounts created before it was added still sign in.
+     * Shortest password an account may choose, on registering or resetting
+     * it. Signing in doesn't check it, so accounts created before it was
+     * added still sign in.
      */
     public const MIN_PASSWORD_LENGTH = 8;
 
@@ -53,6 +55,16 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    /**
+     * Emails the link to choose a new password, in Montana's own words.
+     *
+     * @param  string  $token
+     */
+    public function sendPasswordResetNotification(#[\SensitiveParameter] $token): void
+    {
+        $this->notify(new ResetPassword($token));
     }
 
     /**

@@ -7,6 +7,7 @@ import AppTextField from '@/components/AppTextField.vue'
 import { isOnline } from '@/lib/connectivity'
 import { errorMessage, firstFieldErrors } from '@/lib/errors'
 import { ApiError } from '@/lib/http'
+import { MIN_PASSWORD_LENGTH, newPasswordErrors } from '@/lib/password'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -20,9 +21,6 @@ const submitting = ref(false)
 /** API field names that differ from the form's. */
 const API_FIELDS = { c_password: 'passwordConfirmation' }
 
-/** The API's `User::MIN_PASSWORD_LENGTH`. */
-const MIN_PASSWORD_LENGTH = 8
-
 /** Catch obvious mistakes before spending a round trip on a slow connection. */
 function validate(): boolean {
   const errors: Record<string, string> = {}
@@ -35,17 +33,7 @@ function validate(): boolean {
     errors.email = 'Escribe un correo electrónico válido.'
   }
 
-  if (form.password === '') {
-    errors.password = 'Escribe una contraseña.'
-  } else if ([...form.password].length < MIN_PASSWORD_LENGTH) {
-    // Spread counts characters, as the API does: an emoji is one, not two.
-    errors.password = `La contraseña debe tener al menos ${MIN_PASSWORD_LENGTH} caracteres.`
-  }
-
-  if (form.passwordConfirmation !== form.password) {
-    errors.passwordConfirmation = 'Las contraseñas no coinciden.'
-  }
-
+  Object.assign(errors, newPasswordErrors(form.password, form.passwordConfirmation))
   fieldErrors.value = errors
 
   return Object.keys(errors).length === 0

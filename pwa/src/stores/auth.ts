@@ -76,6 +76,20 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /**
+   * Choose a new password with an emailed link. The API ends every session
+   * of that account, so if it is the one signed in here, it has to sign in
+   * again; its unsent changes are kept for then. Another account stays
+   * signed in.
+   */
+  async function resetPassword(input: authApi.PasswordReset): Promise<void> {
+    await authApi.resetPassword(input)
+
+    if (token.value !== null && (await kvGet<string>(ACCOUNT_KEY)) === accountKey(input.email)) {
+      await expireSession()
+    }
+  }
+
+  /**
    * Sign out on this device right away, signal or not. Unsent changes and
    * cached data are removed so the next person starts clean, and revoking
    * the token on the API waits in the outbox until there is a connection.
@@ -116,6 +130,7 @@ export const useAuthStore = defineStore('auth', () => {
     restore,
     login,
     register,
+    resetPassword,
     logout,
     expireSession,
   }

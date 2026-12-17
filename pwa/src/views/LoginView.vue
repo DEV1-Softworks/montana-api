@@ -120,6 +120,9 @@ async function submit(): Promise<void> {
     </form>
 
     <p class="muted">
+      <RouterLink :to="{ name: 'password-forgot' }">¿Olvidaste tu contraseña?</RouterLink>
+    </p>
+    <p class="muted">
       ¿No tienes cuenta?
       <RouterLink :to="{ name: 'register' }"> Regístrate </RouterLink>
     </p>

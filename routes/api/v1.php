@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\Leagues\LeaguesController;
 use App\Http\Controllers\Api\V1\Teams\TeamMemberController;
 use App\Http\Controllers\Api\V1\Teams\TeamsController;
 use App\Http\Controllers\Api\V1\Tournaments\TournamentController;
+use App\Http\Controllers\Api\V1\Users\PasswordController;
 use App\Http\Controllers\Api\V1\Users\UserController;
 use Illuminate\Support\Facades\Route;
 
@@ -20,6 +21,10 @@ Route::post('login', [UserController::class, 'login'])
     ->middleware('throttle:login')
     ->name('login');
 Route::post('register', [UserController::class, 'register'])->name('register');
+Route::post('password/forgot', [PasswordController::class, 'forgotPassword'])
+    ->middleware('throttle:password-forgot')
+    ->name('password.forgot');
+Route::post('password/reset', [PasswordController::class, 'resetPassword'])->name('password.reset');
 Route::get('unauthorized', [UserController::class, 'unauthorized'])->name('unauthorized');
 
 // Writes here can carry an Idempotency-Key header to be safely retried

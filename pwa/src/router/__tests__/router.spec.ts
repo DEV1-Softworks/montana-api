@@ -106,6 +106,14 @@ describe('router', () => {
   )
 
   it.each([
+    ['/password/forgot', 'password-forgot'],
+    ['/password/reset#token=abc&email=ana%40example.com', 'password-reset'],
+  ])('opens %s for visitors and signed-in users alike', async (path, name) => {
+    expect((await visit(path)).name).toBe(name)
+    expect((await visit(path, '1|abc')).name).toBe(name)
+  })
+
+  it.each([
     '/no-existe',
     '/leagues/abc',
     '/leagues/abc/edit',

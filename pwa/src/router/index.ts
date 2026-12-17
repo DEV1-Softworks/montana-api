@@ -90,6 +90,18 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('@/views/RegisterView.vue'),
     meta: { guestOnly: true },
   },
+  // Open to signed-in users too: someone can forget their password while
+  // still signed in here, and open the emailed link on this device.
+  {
+    path: '/password/forgot',
+    name: 'password-forgot',
+    component: () => import('@/views/ForgotPasswordView.vue'),
+  },
+  {
+    path: '/password/reset',
+    name: 'password-reset',
+    component: () => import('@/views/ResetPasswordView.vue'),
+  },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 

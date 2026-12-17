@@ -151,6 +151,57 @@ describe('auth store', () => {
     expect(pendingCount.value).toBe(1)
   })
 
+  const reset = {
+    email: 'Ana@Example.com',
+    token: 'abc',
+    password: 'new-password',
+    passwordConfirmation: 'new-password',
+  }
+
+  it('asks to sign in again after resetting the password of the account signed in', async () => {
+    failingFetch()
+    const auth = await signedIn()
+    await enqueue(createTeam)
+    await flush()
+    mockFetch(() => jsonResponse(200, { success: true }))
+
+    await auth.resetPassword(reset)
+
+    expect(auth.isAuthenticated).toBe(false)
+    expect(auth.sessionExpired).toBe(true)
+    await expect(kvGet('auth.token')).resolves.toBeUndefined()
+    await expect(outboxEntries()).resolves.toHaveLength(1)
+  })
+
+  it('stays signed in after resetting the password of another account', async () => {
+    const auth = await signedIn('2|bob', 'bob@example.com')
+    mockFetch(() => jsonResponse(200, { success: true }))
+
+    await auth.resetPassword(reset)
+
+    expect(auth.token).toBe('2|bob')
+    expect(auth.sessionExpired).toBe(false)
+  })
+
+  it('stays signed in when the API refuses the reset', async () => {
+    const auth = await signedIn()
+    mockFetch(() => jsonResponse(400, { success: false, message: 'Enlace no válido.' }))
+
+    await expect(auth.resetPassword(reset)).rejects.toBeInstanceOf(ApiError)
+
+    expect(auth.token).toBe('1|old')
+  })
+
+  it('does not say a session ended when nobody was signed in', async () => {
+    const auth = useAuthStore()
+    await auth.restore()
+    mockFetch(() => jsonResponse(200, { success: true }))
+
+    await auth.resetPassword(reset)
+
+    expect(auth.sessionExpired).toBe(false)
+  })
+
   it('sends those changes once the same account signs in again', async () => {
     const auth = await expiredSessionWithChange()
     const fetchMock = mockFetch((url) =>
