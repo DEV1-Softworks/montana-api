@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Models;
 
+use App\Models\Fixture;
 use App\Models\League;
 use App\Models\Profile;
 use App\Models\Team;
@@ -37,6 +38,10 @@ class ModelRelationsTest extends TestCase
             'tournament has many team entries' => [Tournament::class, 'teamEntries', HasMany::class, TournamentTeam::class, 'tournament_id'],
             'tournament team belongs to tournament' => [TournamentTeam::class, 'tournament', BelongsTo::class, Tournament::class, 'tournament_id'],
             'tournament team belongs to team' => [TournamentTeam::class, 'team', BelongsTo::class, Team::class, 'team_id'],
+            'tournament has many fixtures' => [Tournament::class, 'fixtures', HasMany::class, Fixture::class, 'tournament_id'],
+            'fixture belongs to tournament' => [Fixture::class, 'tournament', BelongsTo::class, Tournament::class, 'tournament_id'],
+            'fixture belongs to home team' => [Fixture::class, 'homeTeam', BelongsTo::class, Team::class, 'home_team_id'],
+            'fixture belongs to away team' => [Fixture::class, 'awayTeam', BelongsTo::class, Team::class, 'away_team_id'],
         ];
     }
 

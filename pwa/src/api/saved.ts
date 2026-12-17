@@ -1,4 +1,5 @@
 import type { OutboxEntry } from '@/lib/db'
+import { updateSavedFixtures } from './fixtures'
 import { updateSavedLeagues } from './leagues'
 import { rememberSavedProfile } from './profile'
 import { updateSavedTeams } from './teams'
@@ -15,4 +16,5 @@ export async function updateSavedData(entry: OutboxEntry, response: unknown): Pr
   await updateSavedLeagues(entry, response)
   await updateSavedTournaments(entry, response)
   await updateSavedTournamentTeams(entry)
+  await updateSavedFixtures(entry, response)
 }

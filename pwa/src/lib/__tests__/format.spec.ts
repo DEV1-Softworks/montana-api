@@ -3,6 +3,7 @@ import {
   calendarDate,
   formatDate,
   formatDateTime,
+  formatDay,
   isCalendarDate,
   isHttpsUrl,
   mapUrl,
@@ -25,6 +26,13 @@ describe('formatDate', () => {
       expect(formatDate(value)).toBeNull()
     },
   )
+})
+
+describe('formatDay', () => {
+  it('gives the day of the week too', () => {
+    expect(formatDay('2027-01-16')).toBe('sábado, 16 de enero')
+    expect(formatDay('2027-02-30')).toBeNull()
+  })
 })
 
 describe('calendarDate', () => {

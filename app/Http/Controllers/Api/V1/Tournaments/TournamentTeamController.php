@@ -13,7 +13,9 @@ use Illuminate\Support\Facades\Validator;
 
 /**
  * The teams that play a tournament. Only the responsible user of its league
- * puts them in or takes them out: captains don't sign their teams up.
+ * puts them in or takes them out: captains don't sign their teams up. While
+ * the tournament has fixtures its teams stay as they are, because every team
+ * has its place in them.
  */
 class TournamentTeamController extends Controller
 {
@@ -22,6 +24,8 @@ class TournamentTeamController extends Controller
     private const ADD_NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede agregar equipos a sus torneos.';
 
     private const REMOVE_NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede quitar equipos de sus torneos.';
+
+    private const HAS_FIXTURES_MESSAGE = 'El torneo ya tiene partidos. Elimínalos para poder agregar o quitar equipos.';
 
     /**
      * The tournament's teams, by name. Deleted teams are left out.
@@ -69,7 +73,21 @@ class TournamentTeamController extends Controller
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        $tournament->teamEntries()->firstOrCreate(['team_id' => $request->integer('team_id')]);
+        $isIn = $tournament->whileLocked(function (Tournament $tournament) use ($request): bool {
+            $team = ['team_id' => $request->integer('team_id')];
+
+            if ($tournament->fixtures()->exists()) {
+                return $tournament->teamEntries()->where($team)->exists();
+            }
+
+            $tournament->teamEntries()->firstOrCreate($team);
+
+            return true;
+        });
+
+        if (! $isIn) {
+            return response()->json(['success' => false, 'message' => self::HAS_FIXTURES_MESSAGE], $this->conflictStatus);
+        }
 
         return response()->json(['success' => true, 'message' => 'Equipo agregado al torneo correctamente.'], $this->successStatus);
     }
@@ -90,7 +108,16 @@ class TournamentTeamController extends Controller
             return response()->json(['success' => false, 'message' => self::REMOVE_NOT_RESPONSIBLE_MESSAGE], $this->forbiddenStatus);
         }
 
-        $removed = $tournament->teamEntries()->where('team_id', $teamId)->delete();
+        // How many were removed, or null when the team has to stay.
+        $removed = $tournament->whileLocked(function (Tournament $tournament) use ($teamId): ?int {
+            $entry = $tournament->teamEntries()->where('team_id', $teamId);
+
+            return $entry->exists() && $tournament->fixtures()->exists() ? null : $entry->delete();
+        });
+
+        if (null === $removed) {
+            return response()->json(['success' => false, 'message' => self::HAS_FIXTURES_MESSAGE], $this->conflictStatus);
+        }
 
         return response()->json([
             'success' => true,

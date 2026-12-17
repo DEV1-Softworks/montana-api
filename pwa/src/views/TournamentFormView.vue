@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { fetchFixtures, fixturesKey, hasSchedule, scheduleWithPendingChanges } from '@/api/fixtures'
 import {
   fetchLeagueTournaments,
   fetchLeagues,
@@ -22,6 +23,7 @@ import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppSelectField from '@/components/AppSelectField.vue'
 import AppTextField from '@/components/AppTextField.vue'
+import TournamentFacts from '@/components/TournamentFacts.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { isOnline } from '@/lib/connectivity'
 import { errorMessage } from '@/lib/errors'
@@ -51,9 +53,26 @@ const tournaments = useAccountResource(leagueTournamentsKey(leagueId), (token) =
 )
 const needed = editing ? [leagues, me, tournaments] : [leagues, me]
 
+// Not needed to show the form: without them the API still refuses what
+// can't change, and the app says why.
+const fixtures =
+  tournamentId === null
+    ? null
+    : useAccountResource(fixturesKey(tournamentId), (token) => fetchFixtures(token, tournamentId))
+
 onMounted(() => {
   needed.forEach((resource) => void resource.load())
+  void fixtures?.load()
 })
+
+/** The start date and format can't change: the tournament's fixtures were made from them. */
+const isScheduled = computed(
+  () =>
+    tournamentId !== null &&
+    hasSchedule(
+      scheduleWithPendingChanges(fixtures?.data.value ?? [], pendingEntries.value, tournamentId),
+    ),
+)
 
 /** Nothing is known yet about something the screen needs. */
 const loading = computed(() => needed.some((resource) => resource.data.value === undefined))
@@ -115,6 +134,14 @@ watch(
   },
   { immediate: true },
 )
+
+// Found out after the user changed them: back to what they have to be.
+watch(isScheduled, (scheduled) => {
+  if (scheduled && tournament.value) {
+    form.startDate = tournament.value.start_date ?? ''
+    form.format = knownCode(TOURNAMENT_FORMATS, tournament.value.format)
+  }
+})
 
 /** Why there is no form to show, once everything it needs is known. */
 const problem = computed(() => {
@@ -299,20 +326,28 @@ async function remove(): Promise<void> {
           required
           :error="fieldErrors.description"
         />
-        <AppTextField
-          v-model="form.startDate"
-          label="Fecha de inicio"
-          type="date"
-          required
-          :error="fieldErrors.startDate"
-        />
-        <AppSelectField
-          v-model="form.format"
-          label="Formato"
-          :options="TOURNAMENT_FORMATS"
-          required
-          :error="fieldErrors.format"
-        />
+        <div v-if="isScheduled && tournament">
+          <TournamentFacts :start-date="tournament.start_date" :format="tournament.format" />
+          <p class="muted">
+            Para cambiar la fecha de inicio o el formato, elimina antes los partidos.
+          </p>
+        </div>
+        <template v-else>
+          <AppTextField
+            v-model="form.startDate"
+            label="Fecha de inicio"
+            type="date"
+            required
+            :error="fieldErrors.startDate"
+          />
+          <AppSelectField
+            v-model="form.format"
+            label="Formato"
+            :options="TOURNAMENT_FORMATS"
+            required
+            :error="fieldErrors.format"
+          />
+        </template>
         <AppTextField
           v-model="form.rulesUrl"
           label="Enlace al reglamento"

@@ -111,9 +111,9 @@ describe('LeagueView', () => {
     const { wrapper } = await mountApp('/leagues/3', { token: '1|abc' })
 
     await vi.waitFor(() =>
-      expect(link(wrapper, 'Ver equipos')?.attributes()).toMatchObject({
+      expect(link(wrapper, 'Ver equipos y partidos')?.attributes()).toMatchObject({
         href: '/leagues/3/tournaments/11',
-        'aria-label': 'Ver equipos de Apertura 2027',
+        'aria-label': 'Ver equipos y partidos de Apertura 2027',
       }),
     )
   })

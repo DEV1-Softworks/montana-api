@@ -1,0 +1,258 @@
+import type { VueWrapper } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import { ana, fakeApi, ligaNorte, ok, rexHalcones, teamRex, torneoApertura } from '@/__tests__/api'
+import { mountApp } from '@/__tests__/app'
+import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
+import type { Fixture } from '@/api/fixtures'
+import { CURRENT_USER_KEY } from '@/api/profile'
+import { writeCache } from '@/lib/cache'
+import { resetConnectivity } from '@/lib/connectivity'
+import { flush, pendingCount } from '@/lib/outbox'
+
+const PATH = '/leagues/3/tournaments/11/fixtures'
+const ligaDeAna = { ...ligaNorte, responsible_user_id: ana.id }
+const halcones = { ...teamRex, id: 8, team_name: 'Halcones' }
+const toros = { id: 9, team_name: 'Toros' }
+const halconesToros: Fixture = {
+  ...rexHalcones,
+  id: 22,
+  round: 2,
+  match_date: '2027-01-23',
+  match_time: '18:30',
+  field_name: 'Cancha 2',
+  home_team: rexHalcones.away_team,
+  away_team: toros,
+}
+const drawn = [rexHalcones, halconesToros]
+
+type Answers = Parameters<typeof fakeApi>[0]
+
+/** Apertura 2027 as Ana, responsible for its league, sees it: its schedule starts as given. */
+function apertura(initial: Fixture[] = [], answers: Answers = {}) {
+  let fixtures = initial
+
+  return fakeApi({
+    '/leagues': () => ok([ligaDeAna]),
+    '/leagues/3/tournaments': () => ok([torneoApertura]),
+    '/tournaments/11/teams': () => ok([teamRex, halcones]),
+    '/tournaments/11/fixtures': (init) => {
+      if (init.method === 'POST') {
+        fixtures = drawn
+      } else if (init.method === 'DELETE') {
+        fixtures = []
+      }
+
+      return ok(fixtures)
+    },
+    ...answers,
+  })
+}
+
+const open = async () => (await mountApp(PATH, { token: '1|abc' })).wrapper
+
+function findButton(wrapper: VueWrapper, text: string) {
+  return wrapper.findAll('button').find((candidate) => candidate.text() === text)
+}
+
+async function press(wrapper: VueWrapper, text: string) {
+  await vi.waitFor(() => expect(findButton(wrapper, text), text).toBeDefined())
+  await findButton(wrapper, text)!.trigger('click')
+}
+
+function shownRounds(wrapper: VueWrapper) {
+  return wrapper.findAll('section[aria-labelledby^="round-"]').map((round) => round.text())
+}
+
+function calls(fetchMock: ReturnType<typeof fakeApi>, method: string) {
+  return fetchMock.mock.calls.filter(
+    ([url, init]) => String(url).endsWith('/tournaments/11/fixtures') && init?.method === method,
+  )
+}
+
+describe('FixturesView', () => {
+  it('shows each round to anyone, with nothing to change', async () => {
+    apertura(drawn, { '/leagues': () => ok([ligaNorte]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(2))
+    await settle()
+    const [first, second] = shownRounds(wrapper)
+    expect(first).toContain('Jornada 1')
+    expect(first).toContain('Team Rex vs. Halcones')
+    expect(first).toContain('sábado, 16 de enero')
+    expect(first).toContain('Descansa: Toros')
+    expect(second).toContain('Halcones vs. Toros')
+    expect(second).toContain('sábado, 23 de enero · 18:30 · Cancha 2')
+    expect(second).toContain('Descansa: Team Rex')
+    expect(wrapper.text()).not.toContain('Editar')
+    expect(wrapper.text()).not.toContain('Eliminar')
+    expect(wrapper.get('.back-link').text()).toBe('‹ Apertura 2027')
+    expect(wrapper.get('.back-link').attributes('href')).toBe('/leagues/3/tournaments/11')
+  })
+
+  it('tells anyone else when there are none yet', async () => {
+    apertura([], { '/leagues': () => ok([ligaNorte]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain('Este torneo todavía no tiene partidos.'),
+    )
+    await settle()
+    expect(findButton(wrapper, 'Crear partidos')).toBeUndefined()
+  })
+
+  it('keeps showing the saved ones without signal', async () => {
+    await writeCache('leagues', [ligaDeAna])
+    await writeCache('league-tournaments:3', [torneoApertura])
+    await writeCache('tournament-fixtures:11', drawn)
+    failingFetch()
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(2))
+  })
+
+  it('says why when they cannot be loaded and none are saved', async () => {
+    apertura([], { '/tournaments/11/fixtures': () => jsonResponse(500, {}) })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Montana tiene un problema temporal.'))
+    // Not knowing whether there are any, it doesn't offer to make them.
+    expect(findButton(wrapper, 'Crear partidos')).toBeUndefined()
+  })
+
+  it.each<[string, Answers]>([
+    ['the tournament is not in its league', { '/leagues/3/tournaments': () => ok([]) }],
+    ['the league was deleted', { '/leagues': () => ok([]) }],
+  ])('says it was not found when %s', async (_case, answers) => {
+    apertura(drawn, answers)
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('No encontramos este torneo.'))
+    expect(shownRounds(wrapper)).toEqual([])
+  })
+})
+
+describe('FixturesView, creating the schedule', () => {
+  it('makes it with one tap and shows it', async () => {
+    const fetchMock = apertura()
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('desde el 16 de enero de 2027'))
+    await press(wrapper, 'Crear partidos')
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(2))
+    expect(calls(fetchMock, 'POST')).toHaveLength(1)
+    expect(calls(fetchMock, 'POST')[0]![1]?.headers).toMatchObject({
+      'Idempotency-Key': expect.any(String),
+    })
+  })
+
+  it('makes it once the signal returns', async () => {
+    apertura()
+    const wrapper = await open()
+    await vi.waitFor(() => expect(findButton(wrapper, 'Crear partidos')).toBeDefined())
+    failingFetch()
+
+    await press(wrapper, 'Crear partidos')
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        'Sin señal: los partidos se crearán en cuanto vuelva la conexión.',
+      ),
+    )
+    expect(findButton(wrapper, 'Crear partidos')).toBeUndefined()
+    expect(pendingCount.value).toBe(1)
+
+    const fetchMock = apertura()
+    resetConnectivity()
+    await flush()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(2))
+    expect(calls(fetchMock, 'POST')).toHaveLength(1)
+  })
+
+  it('offers it again and explains why when the API refuses', async () => {
+    const message = 'El torneo necesita al menos dos equipos para crear los partidos.'
+    apertura([], {
+      '/tournaments/11/fixtures': (init) =>
+        init.method === 'POST' ? jsonResponse(409, { success: false, message }) : ok([]),
+    })
+    const wrapper = await open()
+
+    await press(wrapper, 'Crear partidos')
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        `No se pudo guardar «Crear los partidos del torneo Apertura 2027»: ${message}`,
+      ),
+    )
+    expect(findButton(wrapper, 'Crear partidos')).toBeDefined()
+  })
+
+  it.each([{ start_date: null }, { format: null }])(
+    'asks to complete the tournament first when it has %j',
+    async (missing) => {
+      apertura([], { '/leagues/3/tournaments': () => ok([{ ...torneoApertura, ...missing }]) })
+      const wrapper = await open()
+
+      await vi.waitFor(() =>
+        expect(wrapper.text()).toContain('Antes elige la fecha de inicio y el formato del torneo.'),
+      )
+      expect(findButton(wrapper, 'Crear partidos')).toBeUndefined()
+      expect(wrapper.get('a.button').attributes('href')).toBe('/leagues/3/tournaments/11/edit')
+    },
+  )
+
+  it('asks for two teams first', async () => {
+    apertura([], { '/tournaments/11/teams': () => ok([teamRex]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain('Antes agrega al menos dos equipos al torneo.'),
+    )
+    expect(findButton(wrapper, 'Crear partidos')).toBeUndefined()
+    expect(wrapper.get('a.button').attributes('href')).toBe('/leagues/3/tournaments/11')
+  })
+})
+
+describe('FixturesView, deleting the schedule', () => {
+  it('asks first, and can be cancelled', async () => {
+    const fetchMock = apertura(drawn)
+    const wrapper = await open()
+
+    await press(wrapper, 'Eliminar partidos')
+    expect(wrapper.text()).toContain('¿Eliminar todos los partidos?')
+    await press(wrapper, 'Cancelar')
+
+    expect(wrapper.text()).not.toContain('¿Eliminar')
+    expect(shownRounds(wrapper)).toHaveLength(2)
+    expect(calls(fetchMock, 'DELETE')).toHaveLength(0)
+  })
+
+  it('deletes it once confirmed, and offers to make another', async () => {
+    const fetchMock = apertura(drawn)
+    const wrapper = await open()
+
+    await press(wrapper, 'Eliminar partidos')
+    await press(wrapper, 'Sí, eliminar')
+
+    await vi.waitFor(() => expect(findButton(wrapper, 'Crear partidos')).toBeDefined())
+    expect(shownRounds(wrapper)).toEqual([])
+    await vi.waitFor(() => expect(calls(fetchMock, 'DELETE')).toHaveLength(1))
+  })
+
+  it('works without signal: it is gone at once', async () => {
+    await writeCache('leagues', [ligaDeAna])
+    await writeCache('league-tournaments:3', [torneoApertura])
+    await writeCache('tournament-fixtures:11', drawn)
+    await writeCache(CURRENT_USER_KEY, ana)
+    failingFetch()
+    const wrapper = await open()
+
+    await press(wrapper, 'Eliminar partidos')
+    await press(wrapper, 'Sí, eliminar')
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toEqual([]))
+    expect(pendingCount.value).toBe(1)
+  })
+})

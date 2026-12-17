@@ -25,6 +25,12 @@ class TournamentController extends Controller
 
     private const DELETE_NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede eliminar sus torneos.';
 
+    /** Why a field can't change while the tournament has fixtures. */
+    private const FIXED_BY_FIXTURES_ERRORS = [
+        'start_date' => ['El torneo ya tiene partidos. Elimínalos para poder cambiar la fecha de inicio.'],
+        'format' => ['El torneo ya tiene partidos. Elimínalos para poder cambiar el formato.'],
+    ];
+
     /**
      * Deleting a league takes its tournaments with it: they can't be listed
      * any more, as they can't be changed (see findTournament).
@@ -75,7 +81,8 @@ class TournamentController extends Controller
 
     /**
      * Only the responsible user of the tournament's league may change it,
-     * and never which league it belongs to.
+     * and never which league it belongs to. While it has fixtures, its start
+     * date and format stay too: the fixtures were made from them.
      */
     public function updateTournament(int $id, Request $request): JsonResponse
     {
@@ -95,7 +102,23 @@ class TournamentController extends Controller
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        $tournament->update($validator->validated());
+        $errors = $tournament->whileLocked(function (Tournament $tournament) use ($validator): array {
+            $tournament->fill($validator->validated());
+
+            $errors = array_intersect_key(self::FIXED_BY_FIXTURES_ERRORS, $tournament->getDirty());
+
+            if ([] !== $errors && $tournament->fixtures()->exists()) {
+                return $errors;
+            }
+
+            $tournament->save();
+
+            return [];
+        });
+
+        if ([] !== $errors) {
+            return response()->json(['success' => false, 'error' => $errors], $this->badRequestStatus);
+        }
 
         return response()->json(['success' => true, 'message' => 'Torneo actualizado correctamente.'], $this->successStatus);
     }

@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\Leagues\LeaguesController;
 use App\Http\Controllers\Api\V1\Teams\TeamMemberController;
 use App\Http\Controllers\Api\V1\Teams\TeamsController;
+use App\Http\Controllers\Api\V1\Tournaments\FixtureController;
 use App\Http\Controllers\Api\V1\Tournaments\TournamentController;
 use App\Http\Controllers\Api\V1\Tournaments\TournamentTeamController;
 use App\Http\Controllers\Api\V1\Users\PasswordController;
@@ -76,4 +77,11 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::delete('tournaments/{id}/teams/{teamId}', [TournamentTeamController::class, 'removeTeam'])
         ->whereNumber(['id', 'teamId'])
         ->name('tournaments.teams.destroy');
+
+    Route::get('tournaments/{id}/fixtures', [FixtureController::class, 'getFixtures'])->whereNumber('id')->name('tournaments.fixtures.index');
+    Route::post('tournaments/{id}/fixtures', [FixtureController::class, 'generateFixtures'])->whereNumber('id')->name('tournaments.fixtures.store');
+    Route::delete('tournaments/{id}/fixtures', [FixtureController::class, 'deleteFixtures'])->whereNumber('id')->name('tournaments.fixtures.destroy');
+    Route::put('tournaments/{id}/fixtures/{fixtureId}', [FixtureController::class, 'updateFixture'])
+        ->whereNumber(['id', 'fixtureId'])
+        ->name('tournaments.fixtures.update');
 });

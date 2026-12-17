@@ -1,12 +1,18 @@
 const dateFormat = new Intl.DateTimeFormat('es-MX', { dateStyle: 'long', timeZone: 'UTC' })
+const dayFormat = new Intl.DateTimeFormat('es-MX', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  timeZone: 'UTC',
+})
 const dateTimeFormat = new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short' })
 
 /**
- * A calendar date from the API ("2023-08-19" or "2023-08-19 00:00:00") as
- * "19 de agosto de 2023". Read as UTC so it never shifts a day with the
- * phone's time zone. Null when unreadable.
+ * A calendar date from the API ("2023-08-19" or "2023-08-19 00:00:00"),
+ * read as UTC so it never shifts a day with the phone's time zone. Null
+ * when unreadable.
  */
-export function formatDate(value: string): string | null {
+function readDate(value: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value)
 
   if (!match) {
@@ -21,7 +27,21 @@ export function formatDate(value: string): string | null {
     return null
   }
 
-  return dateFormat.format(date)
+  return date
+}
+
+/** A calendar date from the API as "19 de agosto de 2023". Null when unreadable. */
+export function formatDate(value: string): string | null {
+  const date = readDate(value)
+
+  return date && dateFormat.format(date)
+}
+
+/** A calendar date from the API as "sábado, 16 de enero". Null when unreadable. */
+export function formatDay(value: string): string | null {
+  const date = readDate(value)
+
+  return date && dayFormat.format(date)
 }
 
 /** A date field's value that is a real day, "2026-12-05": not empty, not "2026-02-30". */

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import { fetchFixtures, fixturesKey, hasSchedule, scheduleWithPendingChanges } from '@/api/fixtures'
 import {
   fetchLeagueTournaments,
   fetchLeagues,
@@ -47,6 +48,9 @@ const tournaments = useAccountResource(leagueTournamentsKey(leagueId), (token) =
 const teams = useAccountResource(tournamentTeamsKey(tournamentId), (token) =>
   fetchTournamentTeams(token, tournamentId),
 )
+const fixtures = useAccountResource(fixturesKey(tournamentId), (token) =>
+  fetchFixtures(token, tournamentId),
+)
 // Who is signed in: only the league's responsible user adds and removes teams.
 const me = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 
@@ -54,6 +58,7 @@ onMounted(() => {
   void leagues.load()
   void tournaments.load()
   void teams.load()
+  void fixtures.load()
   void me.load()
 })
 
@@ -91,6 +96,15 @@ const listed = computed(() =>
 const teamCount = computed(() =>
   listed.value.length === 1 ? '1 equipo' : `${listed.value.length} equipos`,
 )
+
+// While the tournament has fixtures, or is about to, its teams stay as they
+// are: the API refuses to change them, so it isn't offered.
+const teamsAreSettled = computed(() =>
+  hasSchedule(
+    scheduleWithPendingChanges(fixtures.data.value ?? [], pendingEntries.value, tournamentId),
+  ),
+)
+const canChangeTeams = computed(() => canManage.value && !teamsAreSettled.value)
 
 function isListed(teamId: number): boolean {
   return listed.value.some((team) => team.id === teamId)
@@ -236,12 +250,37 @@ async function add(team: Team): Promise<void> {
     </ResourceBlock>
 
     <DataFreshness
-      :resources="isGone ? [leagues, tournaments, me] : [leagues, tournaments, teams, me]"
+      :resources="isGone ? [leagues, tournaments, me] : [leagues, tournaments, teams, fixtures, me]"
     />
+
+    <section v-if="!isGone" class="card" aria-labelledby="fixtures-title">
+      <h2 id="fixtures-title" class="card__title">Partidos</h2>
+      <!-- Nothing saved yet: still loading, or why it couldn't. -->
+      <ResourceBlock
+        v-if="fixtures.data.value === undefined"
+        :resource="fixtures"
+        loading-text="Cargando los partidos…"
+        empty-text=""
+      />
+      <template v-else>
+        <p v-if="!teamsAreSettled" class="muted">Este torneo todavía no tiene partidos.</p>
+        <AppButton
+          v-if="teamsAreSettled || canManage"
+          :to="{ name: 'fixtures', params: { id: leagueId, tournamentId } }"
+          variant="secondary"
+          block
+        >
+          {{ teamsAreSettled ? 'Ver partidos' : 'Crear partidos' }}
+        </AppButton>
+      </template>
+    </section>
 
     <section v-if="!isGone" class="card" aria-labelledby="teams-title">
       <h2 id="teams-title" class="card__title">Equipos</h2>
       <AppAlert v-if="removeNotice" tone="success">{{ removeNotice }}</AppAlert>
+      <p v-if="canManage && teamsAreSettled" class="muted">
+        Para agregar o quitar equipos, elimina antes los partidos.
+      </p>
       <template v-if="listed.length > 0">
         <p class="muted">{{ teamCount }}</p>
         <ul class="list">
@@ -252,7 +291,7 @@ async function add(team: Team): Promise<void> {
                 <span v-if="team.pending" class="muted team__note">Por enviar</span>
               </span>
               <AppButton
-                v-if="canManage && confirming !== team.id"
+                v-if="canChangeTeams && confirming !== team.id"
                 variant="secondary"
                 :aria-label="`Quitar a ${team.team_name}`"
                 @click="confirming = team.id"
@@ -260,7 +299,7 @@ async function add(team: Team): Promise<void> {
                 Quitar
               </AppButton>
             </div>
-            <div v-if="canManage && confirming === team.id" class="confirm">
+            <div v-if="canChangeTeams && confirming === team.id" class="confirm">
               <p>¿Quitar a {{ team.team_name }} del torneo?</p>
               <div class="confirm__actions">
                 <AppButton @click="remove(team)">Sí, quitar</AppButton>
@@ -282,7 +321,7 @@ async function add(team: Team): Promise<void> {
       />
     </section>
 
-    <section v-if="canManage && !isGone" class="card" aria-labelledby="add-title">
+    <section v-if="canChangeTeams && !isGone" class="card" aria-labelledby="add-title">
       <h2 id="add-title" class="card__title">Agregar equipo</h2>
       <AppAlert v-if="addNotice" tone="success">{{ addNotice }}</AppAlert>
       <AppAlert v-if="!isOnline" tone="info">Necesitas conexión para buscar equipos.</AppAlert>

@@ -115,9 +115,9 @@ function rulesUrl(tournament: ListedTournament): string | undefined {
                 params: { id: leagueId, tournamentId: tournament.id },
               }"
               variant="secondary"
-              :aria-label="`Ver equipos de ${tournament.tournament_name}`"
+              :aria-label="`Ver equipos y partidos de ${tournament.tournament_name}`"
             >
-              Ver equipos
+              Ver equipos y partidos
             </AppButton>
             <AppButton
               v-if="canManage"

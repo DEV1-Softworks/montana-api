@@ -1,6 +1,6 @@
 import type { VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import { ana, fakeApi, ligaNorte, ok, teamRex, torneoApertura } from '@/__tests__/api'
+import { ana, fakeApi, ligaNorte, ok, rexHalcones, teamRex, torneoApertura } from '@/__tests__/api'
 import { mountApp } from '@/__tests__/app'
 import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
 import { readCache, writeCache } from '@/lib/cache'
@@ -298,5 +298,53 @@ describe('TournamentView, removing teams', () => {
       expect(calls(fetchMock, 'DELETE', '/tournaments/11/teams/7')).toHaveLength(1),
     )
     await vi.waitFor(async () => expect((await readCache('tournament-teams:11'))?.data).toEqual([]))
+  })
+})
+
+describe('TournamentView, fixtures', () => {
+  const link = (wrapper: VueWrapper) => wrapper.find('[aria-labelledby="fixtures-title"] a')
+
+  it('says there are none yet, and lets only the responsible user create them', async () => {
+    apertura()
+    const visitor = await open()
+    await vi.waitFor(() =>
+      expect(visitor.text()).toContain('Este torneo todavía no tiene partidos.'),
+    )
+    await settle()
+    expect(link(visitor).exists()).toBe(false)
+
+    anaManages()
+    const wrapper = await open()
+    await vi.waitFor(() => expect(link(wrapper).text()).toBe('Crear partidos'))
+    expect(link(wrapper).attributes('href')).toBe('/leagues/3/tournaments/11/fixtures')
+  })
+
+  it('opens them for anyone, and leaves the teams as they are', async () => {
+    apertura({ '/tournaments/11/fixtures': () => ok([rexHalcones]) })
+    const visitor = await open()
+    await vi.waitFor(() => expect(link(visitor).text()).toBe('Ver partidos'))
+    expect(visitor.text()).not.toContain('elimina antes los partidos')
+
+    anaManages({ '/tournaments/11/fixtures': () => ok([rexHalcones]) })
+    const wrapper = await open()
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        'Para agregar o quitar equipos, elimina antes los partidos.',
+      ),
+    )
+    expect(teamNames(wrapper)).toEqual(['Team Rex'])
+    expect(findButton(wrapper, 'Quitar a Team Rex')).toBeUndefined()
+    expect(wrapper.find('form').exists()).toBe(false)
+  })
+
+  it('says why when they cannot be loaded and none are saved', async () => {
+    apertura({ '/tournaments/11/fixtures': () => jsonResponse(500, {}) })
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(wrapper.get('[aria-labelledby="fixtures-title"] [role="alert"]').text()).toContain(
+        'Montana tiene un problema temporal.',
+      ),
+    )
   })
 })
