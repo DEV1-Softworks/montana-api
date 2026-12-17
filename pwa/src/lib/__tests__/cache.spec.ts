@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { effectScope } from 'vue'
+import { deferred } from '@/__tests__/app'
 import { NetworkError } from '../http'
 import { clearCache, readCache, updateCache, useCachedResource, writeCache } from '../cache'
 
@@ -70,6 +71,86 @@ describe('useCachedResource', () => {
     await resource.refresh()
     expect(resource.error.value).toBeNull()
     expect(resource.data.value).toBe('ok')
+  })
+})
+
+describe('answers that arrive out of order', () => {
+  it('asks again when a change was accepted while the data was on its way', async () => {
+    await writeCache('scores', ['0 – 0'])
+    const late = deferred<string[]>()
+    const loader = vi
+      .fn<() => Promise<string[]>>()
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce(['2 – 0', 'from the API'])
+    const resource = useCachedResource('scores', loader)
+    const loading = resource.load()
+    await vi.waitFor(() => expect(loader).toHaveBeenCalledTimes(1))
+
+    await updateCache<string[]>('scores', () => ['2 – 0'])
+    // Read by the API before it accepted the change.
+    late.resolve(['0 – 0'])
+    await loading
+
+    expect(loader).toHaveBeenCalledTimes(2)
+    expect(resource.data.value).toEqual(['2 – 0', 'from the API'])
+    await expect(readCache('scores')).resolves.toMatchObject({ data: ['2 – 0', 'from the API'] })
+  })
+
+  it('keeps the change when asking again fails', async () => {
+    await writeCache('scores', ['0 – 0'])
+    const late = deferred<string[]>()
+    const failure = new NetworkError('offline')
+    const loader = vi
+      .fn<() => Promise<string[]>>()
+      .mockReturnValueOnce(late.promise)
+      .mockRejectedValueOnce(failure)
+    const scope = effectScope()
+    const resource = scope.run(() => useCachedResource('scores', loader))!
+    const loading = resource.load()
+    await vi.waitFor(() => expect(loader).toHaveBeenCalledTimes(1))
+
+    await updateCache<string[]>('scores', () => ['2 – 0'])
+    late.resolve(['0 – 0'])
+    await loading
+
+    expect(resource.data.value).toEqual(['2 – 0'])
+    expect(resource.error.value).toBe(failure)
+    await expect(readCache('scores')).resolves.toMatchObject({ data: ['2 – 0'] })
+    scope.stop()
+  })
+
+  it('does not ask again for a change to something else', async () => {
+    const late = deferred<string>()
+    const loader = vi.fn(() => late.promise)
+    const resource = useCachedResource('scores', loader)
+    const loading = resource.load()
+    await vi.waitFor(() => expect(loader).toHaveBeenCalledTimes(1))
+
+    await updateCache('other', (data) => data)
+    late.resolve('0 – 0')
+    await loading
+
+    expect(loader).toHaveBeenCalledTimes(1)
+    expect(resource.data.value).toBe('0 – 0')
+  })
+
+  it('never replaces a later refresh with an earlier one', async () => {
+    const late = deferred<string>()
+    const resource = useCachedResource(
+      'table',
+      vi
+        .fn<() => Promise<string>>()
+        .mockReturnValueOnce(late.promise)
+        .mockResolvedValueOnce('newer'),
+    )
+    const first = resource.refresh()
+    await resource.refresh()
+
+    late.resolve('older')
+    await first
+
+    expect(resource.data.value).toBe('newer')
+    await expect(readCache('table')).resolves.toMatchObject({ data: 'newer' })
   })
 })
 

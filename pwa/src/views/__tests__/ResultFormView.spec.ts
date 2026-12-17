@@ -2,7 +2,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { ana, fakeApi, ligaNorte, ok, rexHalcones, torneoApertura } from '@/__tests__/api'
 import { deferred, mountApp } from '@/__tests__/app'
-import { failingFetch, jsonResponse } from '@/__tests__/helpers'
+import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
 import type { Fixture } from '@/api/fixtures'
 import { writeCache } from '@/lib/cache'
 import { flush, pendingCount } from '@/lib/outbox'
@@ -16,12 +16,30 @@ const missed: Fixture = { ...rexHalcones, home_score: 3, away_score: 0, no_show_
 
 type Answers = Parameters<typeof fakeApi>[0]
 
-/** Team Rex vs. Halcones as Ana, responsible for the league, sees it. */
-function apertura(fixture: Fixture = rexHalcones, answers: Answers = {}) {
+/**
+ * Team Rex vs. Halcones as Ana, responsible for the league, sees it. The
+ * API keeps its result, as the schedule is loaded again after saving it.
+ */
+function apertura(initial: Fixture = rexHalcones, answers: Answers = {}) {
+  let fixture = initial
+
   return fakeApi({
     '/leagues': () => ok([ligaDeAna]),
     '/leagues/3/tournaments': () => ok([torneoApertura]),
     '/tournaments/11/fixtures': () => ok([fixture]),
+    [API_RESULT]: (init) => {
+      const result = init.method === 'PUT' ? JSON.parse(String(init.body)) : {}
+      const missing = result.no_show_team_id ?? null
+
+      fixture = {
+        ...fixture,
+        home_score: missing === null ? (result.home_score ?? null) : missing === 7 ? 0 : 3,
+        away_score: missing === null ? (result.away_score ?? null) : missing === 7 ? 3 : 0,
+        no_show_team_id: missing,
+      }
+
+      return jsonResponse(200, { success: true })
+    },
     ...answers,
   })
 }
@@ -77,6 +95,9 @@ describe('ResultFormView', () => {
     await vi.waitFor(() =>
       expect(sent(fetchMock)).toEqual([['PUT', { home_score: 2, away_score: 0 }]]),
     )
+    // Still there after the schedule has been loaded again.
+    await settle()
+    expect(wrapper.text()).toContain('Team Rex 2 – 0 Halcones')
   })
 
   it.each([

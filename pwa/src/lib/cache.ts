@@ -6,6 +6,9 @@ type CacheListener = (entry: CacheEntry) => void
 /** Resources on screen, by cache key, so a change to their saved copy shows at once. */
 const listeners = new Map<string, Set<CacheListener>>()
 
+/** How many accepted changes each saved copy has had, by cache key (see refresh). */
+const changeCounts = new Map<string, number>()
+
 export async function readCache<T>(key: string): Promise<CacheEntry<T> | undefined> {
   return (await (await getDb()).get('cache', key)) as CacheEntry<T> | undefined
 }
@@ -24,6 +27,8 @@ export async function writeCache<T>(key: string, data: T): Promise<CacheEntry<T>
  * happens when nothing is saved under the key.
  */
 export async function updateCache<T>(key: string, change: (data: T) => T): Promise<void> {
+  changeCounts.set(key, (changeCounts.get(key) ?? 0) + 1)
+
   const tx = (await getDb()).transaction('cache', 'readwrite')
   const saved = (await tx.store.get(key)) as CacheEntry<T> | undefined
 
@@ -94,11 +99,40 @@ export function useCachedResource<T>(key: string, loader: () => Promise<T>): Cac
     )
   }
 
+  /** Refreshes are numbered as they start, to know which answer is newer. */
+  let started = 0
+  let newestShown = 0
+
+  /**
+   * The API's data, from after every change it has accepted. On a slow
+   * connection it can read the data, accept a change, and have the two
+   * answers arrive the other way round: the data would undo the change on
+   * this device. So if a change was accepted meanwhile, ask again.
+   */
+  async function loadSettled(): Promise<T> {
+    for (;;) {
+      const changes = changeCounts.get(key)
+      const fresh = await loader()
+
+      if (changeCounts.get(key) === changes) {
+        return fresh
+      }
+    }
+  }
+
   async function refresh(): Promise<void> {
+    const turn = ++started
     refreshing.value = true
 
     try {
-      const fresh = await loader()
+      const fresh = await loadSettled()
+
+      // A refresh that started later has already answered.
+      if (turn < newestShown) {
+        return
+      }
+
+      newestShown = turn
       const entry = await writeCache(key, fresh)
       data.value = fresh
       storedAt.value = entry.storedAt
