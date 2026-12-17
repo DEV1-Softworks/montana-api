@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\TournamentFormat;
+use App\Support\Standings;
 use Closure;
 use Database\Factories\TournamentFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -11,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class Tournament extends Model
 {
@@ -70,6 +72,56 @@ class Tournament extends Model
     public function fixtures(): HasMany
     {
         return $this->hasMany(Fixture::class);
+    }
+
+    /**
+     * Its matches with their teams' names, round by round, each in the
+     * order it is played. The ones without a time come last in their day.
+     *
+     * @return HasMany<Fixture, $this>
+     */
+    public function schedule(): HasMany
+    {
+        return $this->fixtures()
+            ->with(['homeTeam:id,team_name', 'awayTeam:id,team_name'])
+            ->orderBy('round')
+            ->orderBy('match_date')
+            ->orderByRaw('match_time is null')
+            ->orderBy('match_time')
+            ->orderBy('id');
+    }
+
+    /**
+     * Its table, as the API sends it: every team in the regular rounds,
+     * first to last. The playoffs don't count for it.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function standings(): array
+    {
+        $fixtures = $this->fixtures()->regular()->get();
+
+        // With the ones deleted since, which keep their matches. By name, as
+        // teams that share a position are listed.
+        $teams = Team::withTrashed()
+            ->whereIn('id', $fixtures->pluck('home_team_id')->merge($fixtures->pluck('away_team_id'))->unique())
+            ->get(['id', 'team_name'])
+            ->sortBy(fn (Team $team): string => Str::lower(Str::ascii($team->team_name)))
+            ->keyBy('id');
+
+        $results = $fixtures->whereNotNull('home_score')->map(fn (Fixture $fixture): array => [
+            'home' => $fixture->home_team_id,
+            'away' => $fixture->away_team_id,
+            'home_score' => $fixture->home_score,
+            'away_score' => $fixture->away_score,
+        ]);
+
+        return array_map(function (array $row) use ($teams): array {
+            ['position' => $position, 'team_id' => $teamId] = $row;
+            unset($row['position'], $row['team_id']);
+
+            return ['position' => $position, 'team' => $teams[$teamId]->only(['id', 'team_name']), ...$row];
+        }, Standings::table($teams->modelKeys(), $results->values()->all()));
     }
 
     /**

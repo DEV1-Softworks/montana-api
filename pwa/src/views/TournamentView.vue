@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import {
+  champion,
   fetchFixtures,
   fixturesKey,
   hasResults,
@@ -108,6 +109,7 @@ const teamCount = computed(() =>
 const schedule = computed(() =>
   scheduleWithPendingChanges(fixtures.data.value ?? [], pendingEntries.value, tournamentId),
 )
+const winner = computed(() => champion(schedule.value.fixtures))
 const teamsAreSettled = computed(() => hasSchedule(schedule.value))
 const canChangeTeams = computed(() => canManage.value && !teamsAreSettled.value)
 
@@ -268,6 +270,9 @@ async function add(team: Team): Promise<void> {
         empty-text=""
       />
       <template v-else>
+        <p v-if="winner">
+          Campeón: <strong>{{ winner.team_name }}</strong>
+        </p>
         <p v-if="!teamsAreSettled" class="muted">Este torneo todavía no tiene partidos.</p>
         <AppButton
           v-if="teamsAreSettled || canManage"

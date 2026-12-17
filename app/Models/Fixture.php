@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\Stage;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -18,6 +19,8 @@ class Fixture extends Model
     protected $fillable = [
         'tournament_id',
         'round',
+        'stage',
+        'bracket_position',
         'home_team_id',
         'away_team_id',
         'match_date',
@@ -25,6 +28,8 @@ class Fixture extends Model
         'field_name',
         'home_score',
         'away_score',
+        'home_penalties',
+        'away_penalties',
         'no_show_team_id',
     ];
 
@@ -42,11 +47,15 @@ class Fixture extends Model
         return [
             'tournament_id' => 'integer',
             'round' => 'integer',
+            'stage' => Stage::class,
+            'bracket_position' => 'integer',
             'home_team_id' => 'integer',
             'away_team_id' => 'integer',
             'match_date' => 'date:Y-m-d',
             'home_score' => 'integer',
             'away_score' => 'integer',
+            'home_penalties' => 'integer',
+            'away_penalties' => 'integer',
             'no_show_team_id' => 'integer',
         ];
     }
@@ -68,6 +77,48 @@ class Fixture extends Model
     protected function withResult(Builder $query): void
     {
         $query->whereNotNull('home_score');
+    }
+
+    /**
+     * The regular rounds, which make the standings.
+     *
+     * @param  Builder<Fixture>  $query
+     */
+    #[Scope]
+    protected function regular(Builder $query): void
+    {
+        $query->where('stage', Stage::Regular);
+    }
+
+    /**
+     * @param  Builder<Fixture>  $query
+     */
+    #[Scope]
+    protected function playoffs(Builder $query): void
+    {
+        $query->where('stage', '!=', Stage::Regular);
+    }
+
+    public function isPlayoff(): bool
+    {
+        return Stage::Regular !== $this->stage;
+    }
+
+    /**
+     * The team that won it, on penalties if it came to that. Null without a
+     * result, or after a draw.
+     */
+    public function winnerId(): ?int
+    {
+        if (null === $this->home_score || null === $this->away_score) {
+            return null;
+        }
+
+        return match ([$this->home_score, $this->home_penalties] <=> [$this->away_score, $this->away_penalties]) {
+            1 => $this->home_team_id,
+            -1 => $this->away_team_id,
+            default => null,
+        };
     }
 
     /**

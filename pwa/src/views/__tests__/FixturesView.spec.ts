@@ -285,3 +285,157 @@ describe('FixturesView, deleting the schedule', () => {
     expect(pendingCount.value).toBe(1)
   })
 })
+
+describe('FixturesView, playoffs', () => {
+  const API = '/tournaments/11/playoffs'
+  const over = drawn.map((fixture) => ({ ...fixture, home_score: 1, away_score: 0 }))
+  const final: Fixture = {
+    ...rexHalcones,
+    id: 31,
+    round: 3,
+    stage: 5,
+    bracket_position: 1,
+    match_date: '2027-01-30',
+  }
+  const card = (wrapper: VueWrapper) => wrapper.find('[aria-labelledby="playoffs-title"]')
+
+  /** A tournament whose API makes and deletes the final. */
+  function withPlayoffs(initial: Fixture[], answers: Answers = {}) {
+    let fixtures = initial
+
+    return apertura([], {
+      '/tournaments/11/fixtures': () => ok(fixtures),
+      [API]: (init) => {
+        fixtures = init.method === 'POST' ? [...over, final] : over
+
+        return ok(fixtures)
+      },
+      ...answers,
+    })
+  }
+
+  function sent(fetchMock: ReturnType<typeof fakeApi>) {
+    return fetchMock.mock.calls
+      .filter(([url]) => String(url).endsWith(API))
+      .map(([, init]) => [init?.method, init?.body ? JSON.parse(String(init.body)) : undefined])
+  }
+
+  it('wait for every result', async () => {
+    withPlayoffs([over[0]!, halconesToros])
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(card(wrapper).text()).toContain(
+        'Podrás crearla cuando todos los partidos tengan resultado.',
+      ),
+    )
+    expect(findButton(wrapper, 'Crear liguilla')).toBeUndefined()
+  })
+
+  it('are created with one tap and shown first', async () => {
+    const fetchMock = withPlayoffs(over)
+    const wrapper = await open()
+    await vi.waitFor(() => expect(card(wrapper).find('form').exists()).toBe(true))
+    expect(card(wrapper).get('select').element.value).toBe('2')
+
+    await card(wrapper).get('form').trigger('submit')
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(3))
+    expect(shownRounds(wrapper)[0]).toContain('Final')
+    expect(shownRounds(wrapper)[0]).not.toContain('Descansa')
+    await vi.waitFor(() => expect(sent(fetchMock)).toEqual([['POST', { teams: 2 }]]))
+    // The results they were made from stay.
+    const results = wrapper.findAll('[aria-label^="Resultado de"]')
+    expect(results).toHaveLength(1)
+    expect(results[0]!.attributes('href')).toContain('/fixtures/31/result')
+  })
+
+  it('offer every number of teams there is, leaving someone out at first', async () => {
+    const teams = Array.from({ length: 8 }, (_, id) => ({ id, team_name: `Equipo ${id}` }))
+    const fixtures = [0, 2, 4, 6].map((id) => ({
+      ...over[0]!,
+      id,
+      home_team: teams[id]!,
+      away_team: teams[id + 1]!,
+    }))
+    const fetchMock = withPlayoffs(fixtures)
+    const wrapper = await open()
+    await vi.waitFor(() => expect(card(wrapper).find('select').exists()).toBe(true))
+    const select = card(wrapper).get('select')
+
+    expect(select.element.value).toBe('4')
+    expect(select.findAll('option').map((option) => option.text())).toEqual(
+      expect.arrayContaining([
+        '2 equipos: solo la final',
+        '4 equipos: desde semifinales',
+        '8 equipos: desde cuartos de final',
+      ]),
+    )
+    await select.setValue('8')
+    await card(wrapper).get('form').trigger('submit')
+
+    await vi.waitFor(() => expect(sent(fetchMock)).toEqual([['POST', { teams: 8 }]]))
+  })
+
+  it('are created once the signal returns', async () => {
+    await writeCache('leagues', [ligaDeAna])
+    await writeCache('league-tournaments:3', [torneoApertura])
+    await writeCache('tournament-fixtures:11', over)
+    await writeCache(CURRENT_USER_KEY, ana)
+    failingFetch()
+    const wrapper = await open()
+    await vi.waitFor(() => expect(card(wrapper).find('form').exists()).toBe(true))
+
+    await card(wrapper).get('form').trigger('submit')
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        'Sin señal: la liguilla se creará en cuanto vuelva la conexión.',
+      ),
+    )
+    expect(card(wrapper).exists()).toBe(false)
+
+    withPlayoffs(over)
+    resetConnectivity()
+    await flush()
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(3))
+    expect(pendingCount.value).toBe(0)
+  })
+
+  it('are deleted after asking, while they have no results', async () => {
+    const fetchMock = withPlayoffs([...over, final])
+    const wrapper = await open()
+
+    await press(wrapper, 'Eliminar liguilla')
+    await press(wrapper, 'Cancelar')
+    expect(sent(fetchMock)).toEqual([])
+
+    await press(wrapper, 'Eliminar liguilla')
+    await press(wrapper, 'Sí, eliminar')
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(2))
+    await vi.waitFor(() => expect(sent(fetchMock)).toEqual([['DELETE', undefined]]))
+  })
+
+  it('name the champion, and can no longer be deleted', async () => {
+    withPlayoffs([
+      ...over,
+      { ...final, home_score: 1, away_score: 1, home_penalties: 3, away_penalties: 4 },
+    ])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Campeón: Halcones'))
+    await settle()
+    expect(shownRounds(wrapper)[0]).toContain('Team Rex 1 (3) – (4) 1 Halcones')
+    expect(card(wrapper).exists()).toBe(false)
+  })
+
+  it('are only looked at by anyone else', async () => {
+    withPlayoffs([...over, final], { '/leagues': () => ok([ligaNorte]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(3))
+    await settle()
+    expect(card(wrapper).exists()).toBe(false)
+  })
+})

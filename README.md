@@ -169,6 +169,8 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | PUT    | `/api/v1/tournaments/{id}/fixtures/{fixtureId}/result` | Yes |
 | DELETE | `/api/v1/tournaments/{id}/fixtures/{fixtureId}/result` | Yes |
 | GET    | `/api/v1/tournaments/{id}/standings`  | Yes  |
+| POST   | `/api/v1/tournaments/{id}/playoffs`   | Yes  |
+| DELETE | `/api/v1/tournaments/{id}/playoffs`   | Yes  |
 
 Run `php artisan route:list --path=api` for the full list.
 
@@ -338,17 +340,22 @@ Only the league's responsible user puts teams in a tournament or takes them out.
   "id": 21,
   "tournament_id": 11,
   "round": 1,
+  "stage": 1,
+  "bracket_position": null,
   "match_date": "2027-01-16",
   "match_time": null,
   "field_name": null,
   "home_score": null,
   "away_score": null,
+  "home_penalties": null,
+  "away_penalties": null,
   "no_show_team_id": null,
   "home_team": { "id": 7, "team_name": "Team Rex" },
   "away_team": { "id": 8, "team_name": "Halcones" }
 }
 ```
 
+- `stage` is `1` in these rounds. The others, `bracket_position` and the penalties belong to the [playoffs](#playoffs).
 - Every team plays every other once, or home and away, depending on the [format](#tournaments). A team plays at most once a round. With an odd number of teams, one rests in each round. Home matches are shared out evenly. `App\Support\RoundRobin` decides who plays whom, and the order of the teams is drawn at random each time.
 - The first round is on the tournament's start date, and the others follow one week apart.
 - It takes at least two teams, a start date and a format; without them it gets `409` with the reason under `message`. Deleted teams don't count.
@@ -385,7 +392,36 @@ Only the league's responsible user puts teams in a tournament or takes them out.
 
 - A win gives 3 points and a draw 1. Teams go by points, then goal difference, then goals scored.
 - Teams level on all three go by the same measures in the matches between them alone. Any still level share their `position`, and are listed by name.
-- It is worked out from the results each time, by `App\Support\Standings`.
+- It is worked out from the results each time, by `App\Support\Standings`. The [playoffs](#playoffs) don't count for it.
+
+### Playoffs
+
+| Endpoint                                   | Who may call it               |
+|--------------------------------------------|-------------------------------|
+| `POST /api/v1/tournaments/{id}/playoffs`   | The league's responsible user |
+| `DELETE /api/v1/tournaments/{id}/playoffs` | The league's responsible user |
+
+The knockout rounds ("liguilla") after the regular ones. `POST` takes `teams`, how many go on (`2`, `4`, `8` or `16`), and answers with the whole schedule under `data`. Their matches are [fixtures](#fixtures) like any other: they are listed, moved and given results at the same addresses. These fields tell them apart:
+
+| `stage` | Round                         |
+|---------|-------------------------------|
+| `1`     | Regular rounds                |
+| `2`     | Round of 16                   |
+| `3`     | Quarterfinals                 |
+| `4`     | Semifinals                    |
+| `5`     | Final                         |
+
+`bracket_position` is the match's place in its stage, from 1: the winners of matches 1 and 2 play match 1 of the next stage, and so on.
+
+- Every regular match needs a result first, and there must be enough teams; otherwise it gets `409` with the reason under `message`.
+- The first teams in the standings go on. The order of teams that share a position is drawn at random. A deleted team leaves its place to the next one.
+- Each pair plays one match, at the better-placed team's home. The best plays the worst, and the best two can only meet in the final. `App\Support\Playoffs` lays them out.
+- The first stage is a week after the last regular match, and each match after that a week after the last one of the stage before. All can be moved.
+- A match of the next stage is made once both its teams are known. If a result is corrected its teams change with it, and if one is taken back the match goes. So `PUT` and `DELETE` of a playoff result answer with all the playoff matches under `data`.
+- A draw also needs `home_penalties` and `away_penalties` (0 to 99, and different). With any other score they are ignored. A team that doesn't show up loses 3-0, as in the regular rounds.
+- A result can't change once the next match has one: `409` ("El siguiente partido de la liguilla ya tiene resultado. Quítalo para poder cambiar este."). Regular results can't change while there are playoffs (`409`).
+- A tournament that already has playoffs keeps them: `POST` answers `200` with the schedule as it is.
+- `DELETE` removes them, unless one of their matches has a result (`409`). It succeeds when there are none.
 
 ## Tests
 
@@ -451,9 +487,9 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/leagues/{id}/edit` | The league's responsible user | Change a league (`PUT /leagues/{id}`) or delete it, after confirming (`DELETE /leagues/{id}`), with or without signal. Anyone else is told that only the responsible user can |
 | `/app/leagues/{id}/tournaments/new` | The league's responsible user | Create a tournament in the league: its name, a description, its start date and format, and an `https://` link to its rules (`POST /leagues/{id}/tournaments`), with or without signal |
 | `/app/leagues/{id}/tournaments/{tournamentId}` | Signed in | A tournament: its description, start date, format, rules and teams by name (`GET /tournaments/{id}/teams`). The league's responsible user can add a team found by its captain's email (`POST /teams/lookup`, which needs a connection, then `POST /tournaments/{id}/teams`) and remove one, after confirming (`DELETE /tournaments/{id}/teams/{teamId}`). Adding and removing work with or without signal: a team waiting to be added shows as "Por enviar". Once the tournament has fixtures it opens them and the standings, and its teams can't change |
-| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures` | Signed in | A tournament's matches, round by round, with their results and the team that rests in each (`GET /tournaments/{id}/fixtures`). It opens the standings. The league's responsible user can create them all with one tap (`POST /tournaments/{id}/fixtures`), edit each one, record its result, and delete them all while none has a result, after confirming (`DELETE /tournaments/{id}/fixtures`), with or without signal. Only the API can draw them, so without signal they appear once it returns |
+| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures` | Signed in | A tournament's matches, round by round, with their results and the team that rests in each (`GET /tournaments/{id}/fixtures`). It opens the standings. The league's responsible user can create them all with one tap (`POST /tournaments/{id}/fixtures`), edit each one, record its result, and delete them all while none has a result, after confirming (`DELETE /tournaments/{id}/fixtures`), with or without signal. Only the API can draw them, so without signal they appear once it returns. Once every match has a result, the responsible user can create the playoffs, choosing how many teams go on (`POST /tournaments/{id}/playoffs`), and delete them while none has a result (`DELETE` on the same address). They are listed first, with the champion once there is one |
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/edit` | The league's responsible user | Change a match's day, time and field (`PUT /tournaments/{id}/fixtures/{fixtureId}`), with or without signal. Anyone else is told that only the responsible user can |
-| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/result` | The league's responsible user | Record or correct a match's score, or the team that didn't show up (`PUT /tournaments/{id}/fixtures/{fixtureId}/result`), and take it back, after confirming (`DELETE` on the same address), with or without signal. Anyone else is told that only the responsible user can |
+| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/result` | The league's responsible user | Record or correct a match's score, or the team that didn't show up (`PUT /tournaments/{id}/fixtures/{fixtureId}/result`), with the penalties when a playoff match is a draw, and take it back, after confirming (`DELETE` on the same address), with or without signal. Anyone else is told that only the responsible user can |
 | `/app/leagues/{id}/tournaments/{tournamentId}/standings` | Signed in | The tournament's table (`GET /tournaments/{id}/standings`). Only the API works it out, so it says when results are still waiting to be sent, and refreshes once they are |
 | `/app/leagues/{id}/tournaments/{tournamentId}/edit` | The league's responsible user | Change a tournament (`PUT /tournaments/{id}`) or delete it, after confirming (`DELETE /tournaments/{id}`), with or without signal. Its start date and format can't change while it has fixtures. Anyone else is told that only the responsible user can |
 

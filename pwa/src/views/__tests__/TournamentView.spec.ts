@@ -354,6 +354,14 @@ describe('TournamentView, fixtures', () => {
     expect(standings?.attributes('href')).toBe('/leagues/3/tournaments/11/standings')
   })
 
+  it('names the champion once the final has a result', async () => {
+    const final = { ...rexHalcones, stage: 5, bracket_position: 1, home_score: 0, away_score: 1 }
+    apertura({ '/tournaments/11/fixtures': () => ok([final]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Campeón: Halcones'))
+  })
+
   it('says why when they cannot be loaded and none are saved', async () => {
     apertura({ '/tournaments/11/fixtures': () => jsonResponse(500, {}) })
     const wrapper = await open()

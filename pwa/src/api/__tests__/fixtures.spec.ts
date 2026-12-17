@@ -5,15 +5,23 @@ import { readCache, writeCache } from '@/lib/cache'
 import type { OutboxEntry } from '@/lib/db'
 import type { NewChange } from '@/lib/outbox'
 import {
+  champion,
   clearResult,
+  createPlayoffs,
   deleteFixtures,
+  deletePlayoffs,
   fixtureTitle,
   generateFixtures,
+  hasPlayoffs,
   hasResults,
   hasSchedule,
   missingTeam,
   pendingResults,
+  playoffSizes,
   recordResult,
+  regularRoundsAreOver,
+  resultLock,
+  roundName,
   rounds,
   scheduleWithPendingChanges,
   updateFixture,
@@ -101,6 +109,7 @@ describe('a schedule with the changes waiting to be sent', () => {
     expect(scheduleWithPendingChanges(all, [], 11)).toEqual({
       fixtures: all.map((fixture) => listed(fixture)),
       generating: false,
+      creatingPlayoffs: false,
     })
   })
 
@@ -115,10 +124,12 @@ describe('a schedule with the changes waiting to be sent', () => {
     expect(scheduleWithPendingChanges([], [generate()], 11)).toEqual({
       fixtures: [],
       generating: true,
+      creatingPlayoffs: false,
     })
     expect(scheduleWithPendingChanges([], [generate(), remove()], 11)).toEqual({
       fixtures: [],
       generating: false,
+      creatingPlayoffs: false,
     })
     expect(scheduleWithPendingChanges(all, [remove()], 11).fixtures).toEqual([])
     expect(scheduleWithPendingChanges(all, [remove(), generate()], 11).generating).toBe(true)
@@ -128,6 +139,7 @@ describe('a schedule with the changes waiting to be sent', () => {
     expect(scheduleWithPendingChanges([rexHalcones], [generate()], 11)).toEqual({
       fixtures: [listed(rexHalcones)],
       generating: false,
+      creatingPlayoffs: false,
     })
   })
 
@@ -274,9 +286,19 @@ describe('rounds', () => {
     const { fixtures } = scheduleWithPendingChanges(all, [], 11)
 
     expect(rounds(fixtures)).toEqual([
-      { number: 1, fixtures: [listed(rexHalcones)], resting: [toros] },
-      { number: 2, fixtures: [listed(halconesToros)], resting: [rexHalcones.home_team] },
-      { number: 3, fixtures: [listed(torosRex)], resting: [rexHalcones.away_team] },
+      { number: 1, name: 'Jornada 1', fixtures: [listed(rexHalcones)], resting: [toros] },
+      {
+        number: 2,
+        name: 'Jornada 2',
+        fixtures: [listed(halconesToros)],
+        resting: [rexHalcones.home_team],
+      },
+      {
+        number: 3,
+        name: 'Jornada 3',
+        fixtures: [listed(torosRex)],
+        resting: [rexHalcones.away_team],
+      },
     ])
   })
 
@@ -335,5 +357,176 @@ describe('the saved fixtures once the API accepts a change', () => {
     )
 
     expect(await saved()).toEqual(all)
+  })
+})
+
+describe('playoffs', () => {
+  const KEY = 'tournament-fixtures:11'
+  const saved = async () => (await readCache<Fixture[]>(KEY))?.data
+  const [rex, halcones] = [rexHalcones.home_team, rexHalcones.away_team]
+  const pumas = { id: 10, team_name: 'Pumas' }
+  const regular = all.map((fixture) => ({ ...fixture, home_score: 1, away_score: 0 }))
+  const playoff = (id: number, stage: number, position: number, fields: Partial<Fixture> = {}) => ({
+    ...rexHalcones,
+    id,
+    round: stage,
+    stage,
+    bracket_position: position,
+    ...fields,
+  })
+  // Rex vs. Pumas and Halcones vs. Toros, then Rex vs. Halcones.
+  const first: Fixture = playoff(31, 4, 1, { away_team: pumas, home_score: 2, away_score: 0 })
+  const second: Fixture = playoff(32, 4, 2, {
+    home_team: halcones,
+    away_team: toros,
+    home_score: 1,
+    away_score: 1,
+    home_penalties: 4,
+    away_penalties: 3,
+  })
+  const final: Fixture = playoff(33, 5, 1)
+  const finished: Fixture = { ...final, home_score: 0, away_score: 1 }
+  const create = (teams = 4) => queued(createPlayoffs(torneoApertura, teams))
+  const undo = () => queued(deletePlayoffs(torneoApertura))
+  const after = (fixtures: Fixture[], entries: OutboxEntry[] = []) =>
+    scheduleWithPendingChanges(fixtures, entries, 11)
+  const ids = (fixtures: Fixture[] | undefined) => fixtures?.map(({ id }) => id)
+
+  it('are created with a number of teams, and deleted', () => {
+    expect(createPlayoffs(torneoApertura, 8)).toEqual({
+      method: 'POST',
+      path: '/tournaments/11/playoffs',
+      body: { teams: 8 },
+      label: 'Crear la liguilla del torneo Apertura 2027',
+    })
+    expect(deletePlayoffs(torneoApertura)).toEqual({
+      method: 'DELETE',
+      path: '/tournaments/11/playoffs',
+      label: 'Eliminar la liguilla del torneo Apertura 2027',
+    })
+  })
+
+  it('are on their way after being asked for, and gone after being deleted', () => {
+    expect(after(regular, [create()]).creatingPlayoffs).toBe(true)
+    expect(hasPlayoffs(after(regular, [create()]))).toBe(true)
+    expect(hasPlayoffs(after(regular, [create(), undo()]))).toBe(false)
+    expect(after([...regular, final], [create()]).creatingPlayoffs).toBe(false)
+    expect(hasPlayoffs(after([...regular, final]))).toBe(true)
+    expect(ids(after([...regular, final], [undo()]).fixtures)).toEqual([21, 22, 23])
+    expect(
+      hasPlayoffs(after(regular, [queued(createPlayoffs({ ...torneoApertura, id: 1 }, 2))])),
+    ).toBe(false)
+  })
+
+  it('need every regular result, and offer only as many teams as there are', () => {
+    expect(regularRoundsAreOver(after([]))).toBe(false)
+    expect(regularRoundsAreOver(after([...regular.slice(1), rexHalcones]))).toBe(false)
+    expect(regularRoundsAreOver(after([...regular, final]))).toBe(true)
+
+    expect(playoffSizes(after(regular))).toEqual([{ teams: 2, from: 'Final' }])
+    const many = Array.from({ length: 8 }, (_, index) => ({
+      ...rexHalcones,
+      id: index,
+      home_team: { id: 100 + index, team_name: `Local ${index}` },
+      away_team: { id: 200 + index, team_name: `Visitante ${index}` },
+    }))
+    expect(playoffSizes(after(many))).toEqual([
+      { teams: 2, from: 'Final' },
+      { teams: 4, from: 'Semifinales' },
+      { teams: 8, from: 'Cuartos de final' },
+      { teams: 16, from: 'Octavos de final' },
+    ])
+  })
+
+  it('go before the regular rounds, by name and with nobody resting', () => {
+    const listedRounds = rounds(after([...regular, first, second, final]).fixtures)
+
+    expect(listedRounds.map(({ name }) => name)).toEqual([
+      'Semifinales',
+      'Final',
+      'Jornada 1',
+      'Jornada 2',
+      'Jornada 3',
+    ])
+    expect(listedRounds[1]!.resting).toEqual([])
+    expect(roundName(rexHalcones)).toBe('Jornada 1')
+  })
+
+  it('are missing from fixtures saved before the API sent them', () => {
+    const { stage, bracket_position, home_penalties, away_penalties, ...old } = rexHalcones
+    expect([stage, bracket_position, home_penalties, away_penalties]).toEqual([1, null, null, null])
+
+    expect(after([old as Fixture]).fixtures).toEqual([listed(rexHalcones)])
+  })
+
+  it('have a champion once the final has a result', () => {
+    expect(champion(regular)).toBeUndefined()
+    expect(champion([...regular, first, second, final])).toBeUndefined()
+    expect(champion([finished])).toEqual(halcones)
+    expect(
+      champion([{ ...final, home_score: 1, away_score: 1, home_penalties: 5, away_penalties: 4 }]),
+    ).toEqual(rex)
+  })
+
+  it('show the penalties next to the score, before they are sent too', () => {
+    expect(fixtureTitle(second)).toBe('Halcones 1 (4) – (3) 1 Toros')
+
+    const result = { home_score: 0, away_score: 0, home_penalties: 2, away_penalties: 4 }
+    const { fixtures } = after([final], [queued(recordResult(final, result))])
+    expect(fixtureTitle(fixtures[0]!)).toBe('Team Rex 0 (2) – (4) 0 Halcones')
+    expect(champion(fixtures)).toEqual(halcones)
+  })
+
+  it('keep the results they come from as they are', () => {
+    const lockOf = (fixture: Fixture, fixtures: Fixture[], entries: OutboxEntry[] = []) =>
+      resultLock(fixture, after(fixtures, entries))
+
+    expect(lockOf(regular[0]!, regular)).toBeNull()
+    expect(lockOf(regular[0]!, regular, [create()])).toContain('ya tiene liguilla')
+    expect(lockOf(regular[0]!, [...regular, final])).toContain('ya tiene liguilla')
+    expect(lockOf(first, [first, second, final])).toBeNull()
+    expect(lockOf(first, [first, second, finished])).toContain('ya tiene resultado')
+    expect(lockOf(second, [first, second, finished])).toContain('ya tiene resultado')
+    expect(lockOf(finished, [first, second, finished])).toBeNull()
+  })
+
+  it('leave out a match whose teams are no longer the right ones', () => {
+    const correct = (home: number, away: number) =>
+      queued(recordResult(first, { home_score: home, away_score: away }))
+    const left = (entry: OutboxEntry) => ids(after([first, second, final], [entry]).fixtures)
+
+    expect(left(correct(5, 0))).toEqual([31, 32, 33])
+    // Pumas would play it, but only the API makes the match.
+    expect(left(correct(0, 1))).toEqual([31, 32])
+    expect(left(queued(clearResult(second)))).toEqual([31, 32])
+  })
+
+  it('are not counted as results the standings wait for', () => {
+    const entries = [
+      queued(recordResult(final, { home_score: 1, away_score: 0 })),
+      queued(clearResult(final)),
+      queued(recordResult(rexHalcones, { home_score: 1, away_score: 0 })),
+    ]
+
+    expect(pendingResults(entries, 11)).toBe(1)
+  })
+
+  it('are saved as the API answers', async () => {
+    const open = { ...second, home_score: null, away_score: null }
+    await writeCache(KEY, regular)
+
+    await updateSavedData(create(), { success: true, data: [...regular, first, open] })
+    expect(ids(await saved())).toEqual([21, 22, 23, 31, 32])
+
+    // With the next match, which only the API can make.
+    const result = { home_score: 1, away_score: 1, home_penalties: 4, away_penalties: 3 }
+    await updateSavedData(queued(recordResult(open, result)), {
+      success: true,
+      data: [first, second, final],
+    })
+    expect(await saved()).toEqual([...regular, first, second, final])
+
+    await updateSavedData(undo(), { success: true })
+    expect(await saved()).toEqual(regular)
   })
 })

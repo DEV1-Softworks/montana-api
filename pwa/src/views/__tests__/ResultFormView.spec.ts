@@ -266,3 +266,84 @@ describe('ResultFormView', () => {
     expect(wrapper.find('form').exists()).toBe(false)
   })
 })
+
+describe('ResultFormView, playoffs', () => {
+  const semifinal: Fixture = { ...rexHalcones, round: 4, stage: 4, bracket_position: 1 }
+  const final: Fixture = { ...semifinal, id: 22, round: 5, stage: 5 }
+
+  it('asks for the penalties of a draw', async () => {
+    const fetchMock = apertura(semifinal)
+    const { wrapper } = await openForm()
+    expect(wrapper.text()).toContain('Semifinales')
+    expect(goals(wrapper)).toHaveLength(2)
+
+    await score(wrapper, '1', '1')
+    expect(wrapper.text()).toContain('Penales de Team Rex')
+    expect(wrapper.text()).toContain('Penales de Halcones')
+    await submit(wrapper)
+    expect(wrapper.text()).toContain('Escribe los penales anotados, de 0 a 99.')
+
+    const penalties = () => wrapper.findAll('input').slice(2)
+    await penalties()[0]!.setValue('4')
+    await penalties()[1]!.setValue('4')
+    await submit(wrapper)
+    expect(wrapper.text()).toContain('Los penales no pueden terminar en empate.')
+    expect(sent(fetchMock)).toEqual([])
+
+    await penalties()[1]!.setValue(' 3 ')
+    await submit(wrapper)
+
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([
+        ['PUT', { home_score: 1, away_score: 1, home_penalties: 4, away_penalties: 3 }],
+      ]),
+    )
+  })
+
+  it('opens with the penalties, and lets go of them with the draw', async () => {
+    const fetchMock = apertura({
+      ...semifinal,
+      home_score: 1,
+      away_score: 1,
+      home_penalties: 4,
+      away_penalties: 3,
+    })
+    const { wrapper } = await openForm()
+    expect(goals(wrapper)).toEqual(['1', '1', '4', '3'])
+
+    await score(wrapper, '2', '1')
+    expect(goals(wrapper)).toEqual(['2', '1'])
+    await submit(wrapper)
+
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([['PUT', { home_score: 2, away_score: 1 }]]),
+    )
+  })
+
+  it('never asks for them in a regular match', async () => {
+    apertura()
+    const { wrapper } = await openForm()
+
+    await score(wrapper, '1', '1')
+
+    expect(goals(wrapper)).toHaveLength(2)
+  })
+
+  it.each<[string, Fixture[], string]>([
+    ['the tournament has playoffs', [played, final], 'El torneo ya tiene liguilla.'],
+    [
+      'the next match has a result',
+      [
+        { ...semifinal, home_score: 1, away_score: 0 },
+        { ...final, home_score: 1, away_score: 0 },
+      ],
+      'El siguiente partido de la liguilla ya tiene resultado.',
+    ],
+  ])('says why it cannot change when %s', async (_case, fixtures, reason) => {
+    apertura(rexHalcones, { '/tournaments/11/fixtures': () => ok(fixtures) })
+    const { wrapper } = await mountApp(RESULT, { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain(reason))
+    expect(wrapper.find('form').exists()).toBe(false)
+  })
+})
