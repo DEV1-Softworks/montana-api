@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest'
+import { ok, rexHalcones, teamRex, torneoApertura } from '@/__tests__/api'
+import { jsonResponse, mockFetch, sentHeaders } from '@/__tests__/helpers'
+import type { OutboxEntry } from '@/lib/db'
+import { ApiError } from '@/lib/http'
+import {
+  deleteFixtures,
+  pendingFixtureChanges,
+  recordResult,
+  updateFixture,
+  whenAndWhere,
+  winnerOf,
+} from '../fixtures'
+import {
+  fetchTeamFixtures,
+  outcome,
+  teamFixturesKey,
+  teamMatches,
+  type TeamFixture,
+} from '../teamFixtures'
+import { addTeamToTournament } from '../tournamentTeams'
+
+const TODAY = '2027-01-20'
+const apertura = { id: 11, league_id: 3, tournament_name: 'Apertura 2027', sport: 1 }
+
+/** A match of Team Rex (id 7) on a day, numbered by it. */
+function match(day: string, result: Partial<TeamFixture> = {}): TeamFixture {
+  return {
+    ...rexHalcones,
+    id: Number(day.replaceAll('-', '')),
+    match_date: day,
+    tournament: apertura,
+    ...result,
+  }
+}
+
+function days(fixtures: TeamFixture[]): string[] {
+  return fixtures.map((fixture) => fixture.match_date)
+}
+
+describe('a team’s matches', () => {
+  it('are asked for with the session token', async () => {
+    const fetchMock = mockFetch(() => ok([match('2027-01-23')]))
+
+    await expect(fetchTeamFixtures('1|abc', 7)).resolves.toEqual([match('2027-01-23')])
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/teams\/7\/fixtures$/)
+    expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|abc')
+  })
+
+  it('pass errors on', async () => {
+    mockFetch(() => jsonResponse(404, { success: false, message: 'No se encontró el equipo.' }))
+
+    await expect(fetchTeamFixtures('1|abc', 7)).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('are saved by team', () => {
+    expect(teamFixturesKey(7)).toBe('team-fixtures:7')
+  })
+})
+
+describe('teamMatches', () => {
+  it('puts the next one first, then the rest to come, then the ones behind, latest first', () => {
+    const played = { home_score: 2, away_score: 1 }
+    const matches = teamMatches(
+      [
+        match('2027-01-02', played),
+        match('2027-01-09', played),
+        match('2027-01-23'),
+        match('2027-01-30'),
+        match('2027-02-06'),
+      ],
+      TODAY,
+    )
+
+    expect(matches.next?.match_date).toBe('2027-01-23')
+    expect(days(matches.upcoming)).toEqual(['2027-01-30', '2027-02-06'])
+    expect(days(matches.past)).toEqual(['2027-01-09', '2027-01-02'])
+  })
+
+  it('orders them by day and time itself, the ones without a time last in their day', () => {
+    const matches = teamMatches(
+      [
+        match('2027-01-30'),
+        { ...match('2027-01-23'), id: 3 },
+        { ...match('2027-01-23', { match_time: '18:30' }), id: 2 },
+        { ...match('2027-01-23', { match_time: '09:00' }), id: 4 },
+        { ...match('2027-01-23'), id: 1 },
+      ],
+      TODAY,
+    )
+
+    expect([matches.next, ...matches.upcoming].map((fixture) => fixture?.id)).toEqual([
+      4, 2, 1, 3, 20270130,
+    ])
+  })
+
+  it('counts today’s match as still to come', () => {
+    expect(teamMatches([match(TODAY)], TODAY).next?.match_date).toBe(TODAY)
+  })
+
+  it('leaves a match whose day passed behind, though it has no result yet', () => {
+    const matches = teamMatches([match('2027-01-19'), match('2027-01-23')], TODAY)
+
+    expect(matches.next?.match_date).toBe('2027-01-23')
+    expect(days(matches.past)).toEqual(['2027-01-19'])
+  })
+
+  it('leaves a match with a result behind, even one recorded ahead of its day', () => {
+    const matches = teamMatches([match('2027-01-23', { home_score: 0, away_score: 0 })], TODAY)
+
+    expect(matches.next).toBeUndefined()
+    expect(matches.upcoming).toEqual([])
+    expect(days(matches.past)).toEqual(['2027-01-23'])
+  })
+
+  it('has nothing for a team without matches', () => {
+    expect(teamMatches([])).toEqual({ next: undefined, upcoming: [], past: [] })
+  })
+
+  it('goes by the phone’s day when none is given', () => {
+    expect(teamMatches([match('2000-01-01')]).past).toHaveLength(1)
+    expect(teamMatches([match('2999-01-01')]).next).toBeDefined()
+  })
+})
+
+describe('outcome', () => {
+  // Team Rex (7) is at home against Halcones (8).
+  it.each([
+    [{ home_score: 2, away_score: 1 }, 'Victoria', 'Derrota'],
+    [{ home_score: 0, away_score: 3 }, 'Derrota', 'Victoria'],
+    [{ home_score: 1, away_score: 1 }, 'Empate', 'Empate'],
+    [
+      { home_score: 1, away_score: 1, home_penalties: 3, away_penalties: 4 },
+      'Derrota en penales',
+      'Victoria en penales',
+    ],
+  ])('tells each team how %o went', (result, home, away) => {
+    expect(outcome(match('2027-01-16', result), 7)).toBe(home)
+    expect(outcome(match('2027-01-16', result), 8)).toBe(away)
+  })
+
+  it('is unknown until there is a result', () => {
+    expect(outcome(match('2027-01-16'), 7)).toBeNull()
+  })
+})
+
+describe('what the lists of matches share', () => {
+  it('say when and where a match is played, as far as it is known', () => {
+    expect(whenAndWhere(match('2027-01-16'))).toBe('sábado, 16 de enero')
+    expect(whenAndWhere(match('2027-01-16', { match_time: '18:30', field_name: 'Cancha 2' }))).toBe(
+      'sábado, 16 de enero · 18:30 · Cancha 2',
+    )
+  })
+
+  it('know who won, on penalties if it came to that', () => {
+    expect(winnerOf(match('2027-01-16', { home_score: 2, away_score: 1 }))?.id).toBe(7)
+    expect(
+      winnerOf(
+        match('2027-01-16', {
+          home_score: 1,
+          away_score: 1,
+          home_penalties: 3,
+          away_penalties: 4,
+        }),
+      )?.id,
+    ).toBe(8)
+    expect(winnerOf(match('2027-01-16', { home_score: 1, away_score: 1 }))).toBeUndefined()
+  })
+
+  it('count the changes to any tournament’s matches that wait to be sent', () => {
+    const waiting = [
+      recordResult(rexHalcones, { home_score: 2, away_score: 1 }, 1),
+      updateFixture(rexHalcones, { match_date: '2027-01-17', match_time: null, field_name: null }),
+      deleteFixtures({ ...torneoApertura, id: 12 }),
+      // Not about matches.
+      addTeamToTournament(torneoApertura, teamRex),
+    ].map((change, id) => ({ ...change, id }) as unknown as OutboxEntry)
+
+    expect(pendingFixtureChanges(waiting)).toBe(3)
+    expect(pendingFixtureChanges([])).toBe(0)
+  })
+})

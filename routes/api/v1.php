@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\Leagues\LeaguesController;
+use App\Http\Controllers\Api\V1\Teams\TeamFixtureController;
 use App\Http\Controllers\Api\V1\Teams\TeamMemberController;
 use App\Http\Controllers\Api\V1\Teams\TeamsController;
 use App\Http\Controllers\Api\V1\Tournaments\FixtureController;
@@ -60,6 +61,8 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::get('teams/{id}/members', [TeamMemberController::class, 'getTeamMembers'])->whereNumber('id')->name('teams.members.index');
     Route::post('teams/members/add', [TeamMemberController::class, 'addUserToTeam'])->name('teams.members.add');
     Route::post('teams/members/drop', [TeamMemberController::class, 'dropUserFromTeam'])->name('teams.members.drop');
+
+    Route::get('teams/{id}/fixtures', [TeamFixtureController::class, 'getFixtures'])->whereNumber('id')->name('teams.fixtures.index');
 
     Route::get('leagues', [LeaguesController::class, 'getAllLeagues'])->name('leagues.index');
     Route::post('leagues', [LeaguesController::class, 'createLeague'])->name('leagues.store');

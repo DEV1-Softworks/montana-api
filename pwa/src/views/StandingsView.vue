@@ -103,13 +103,13 @@ function signed(difference: number): string {
               <th scope="row" class="standings__team">
                 {{ row.team.team_name }}
                 <span class="muted standings__detail">
-                  {{ row.won }} G · {{ row.drawn }} E · {{ row.lost }} P · {{ row.goals_for }}:{{
-                    row.goals_against
+                  {{ row.won }} G · {{ row.drawn }} E · {{ row.lost }} P · {{ row.score_for }}:{{
+                    row.score_against
                   }}
                 </span>
               </th>
               <td>{{ row.played }}</td>
-              <td>{{ signed(row.goal_difference) }}</td>
+              <td>{{ signed(row.score_difference) }}</td>
               <td class="standings__points">{{ row.points }}</td>
             </tr>
           </tbody>

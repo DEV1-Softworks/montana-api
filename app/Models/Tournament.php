@@ -97,10 +97,7 @@ class Tournament extends Model
         return $this->fixtures()
             ->with(['homeTeam:id,team_name', 'awayTeam:id,team_name'])
             ->orderBy('round')
-            ->orderBy('match_date')
-            ->orderByRaw('match_time is null')
-            ->orderBy('match_time')
-            ->orderBy('id');
+            ->asPlayed();
     }
 
     /**

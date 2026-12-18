@@ -38,9 +38,9 @@ class StandingsTest extends TestCase
     public function test_it_counts_each_teams_matches_goals_and_points(): void
     {
         $this->assertSame([
-            ['position' => 1, 'team_id' => 2, 'played' => 2, 'won' => 1, 'drawn' => 1, 'lost' => 0, 'goals_for' => 4, 'goals_against' => 2, 'goal_difference' => 2, 'points' => 4],
-            ['position' => 2, 'team_id' => 3, 'played' => 1, 'won' => 0, 'drawn' => 1, 'lost' => 0, 'goals_for' => 1, 'goals_against' => 1, 'goal_difference' => 0, 'points' => 1],
-            ['position' => 3, 'team_id' => 1, 'played' => 1, 'won' => 0, 'drawn' => 0, 'lost' => 1, 'goals_for' => 1, 'goals_against' => 3, 'goal_difference' => -2, 'points' => 0],
+            ['position' => 1, 'team_id' => 2, 'played' => 2, 'won' => 1, 'drawn' => 1, 'lost' => 0, 'score_for' => 4, 'score_against' => 2, 'score_difference' => 2, 'points' => 4],
+            ['position' => 2, 'team_id' => 3, 'played' => 1, 'won' => 0, 'drawn' => 1, 'lost' => 0, 'score_for' => 1, 'score_against' => 1, 'score_difference' => 0, 'points' => 1],
+            ['position' => 3, 'team_id' => 1, 'played' => 1, 'won' => 0, 'drawn' => 0, 'lost' => 1, 'score_for' => 1, 'score_against' => 3, 'score_difference' => -2, 'points' => 0],
         ], $this->table([1, 2, 3], [[1, 2, 1, 3], [2, 3, 1, 1]]));
     }
 
@@ -50,7 +50,7 @@ class StandingsTest extends TestCase
         $this->assertSame([], $this->table([], []));
     }
 
-    public function test_points_come_before_goal_difference(): void
+    public function test_points_come_before_score_difference(): void
     {
         // 1 wins twice by one; 2 wins once by nine.
         $this->assertSame(
@@ -59,12 +59,12 @@ class StandingsTest extends TestCase
         );
     }
 
-    public function test_goal_difference_comes_before_goals_scored(): void
+    public function test_score_difference_comes_before_the_score_for(): void
     {
         $this->assertSame([[1, 2], [2, 1]], array_slice($this->order([1, 2, 3, 4], [[1, 3, 5, 4], [2, 4, 2, 0]]), 0, 2));
     }
 
-    public function test_goals_scored_come_before_the_match_between_the_teams(): void
+    public function test_the_score_for_comes_before_the_match_between_the_teams(): void
     {
         // 1 beat 2, and both have three points and no goal difference; 2 scored more.
         $results = [[1, 2, 1, 0], [3, 1, 1, 0], [2, 4, 5, 4]];

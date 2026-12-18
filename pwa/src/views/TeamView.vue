@@ -3,6 +3,7 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { CURRENT_USER_KEY, fetchCurrentUser, lookUpUser, type PublicUser } from '@/api/profile'
 import { sportName } from '@/api/sports'
+import { fetchTeamFixtures, teamFixturesKey } from '@/api/teamFixtures'
 import {
   addPlayer,
   dropPlayer,
@@ -24,6 +25,7 @@ import AppButton from '@/components/AppButton.vue'
 import AppTextField from '@/components/AppTextField.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
+import TeamFixturesCard from '@/components/TeamFixturesCard.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { isOnline } from '@/lib/connectivity'
 import { errorMessage, firstFieldErrors } from '@/lib/errors'
@@ -39,6 +41,10 @@ const team = useAccountResource(teamCacheKey(teamId), (token) => fetchTeam(token
 const members = useAccountResource(rosterCacheKey(teamId), (token) =>
   fetchTeamMembers(token, teamId),
 )
+// Its matches in every tournament it is in: anyone signed in may see them.
+const fixtures = useAccountResource(teamFixturesKey(teamId), (token) =>
+  fetchTeamFixtures(token, teamId),
+)
 // The teams the user captains: only their captain may drop players.
 const myTeams = useAccountResource(MY_TEAMS_KEY, fetchMyTeams)
 // Who is signed in: a player on the team may leave it.
@@ -47,6 +53,7 @@ const me = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 onMounted(() => {
   void team.load()
   void members.load()
+  void fixtures.load()
   void myTeams.load()
   void me.load()
 })
@@ -229,7 +236,9 @@ async function leave(): Promise<void> {
       <p v-else class="muted">No encontramos este equipo.</p>
     </ResourceBlock>
 
-    <DataFreshness :resources="[team, members, myTeams, me]" />
+    <DataFreshness :resources="[team, members, fixtures, myTeams, me]" />
+
+    <TeamFixturesCard v-if="shownTeam !== null" :team-id="teamId" :fixtures="fixtures" />
 
     <section v-if="shownTeam !== null" class="card" aria-labelledby="players-title">
       <h2 id="players-title" class="card__title">Jugadores</h2>

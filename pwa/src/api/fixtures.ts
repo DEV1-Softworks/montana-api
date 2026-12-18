@@ -1,4 +1,5 @@
 import { updateCache } from '@/lib/cache'
+import { formatDay } from '@/lib/format'
 import type { OutboxEntry } from '@/lib/db'
 import { request } from '@/lib/http'
 import type { NewChange } from '@/lib/outbox'
@@ -247,12 +248,19 @@ export function fixtureTitle(fixture: Fixture): string {
   return `${fixture.home_team.team_name} ${score} ${fixture.away_team.team_name}`
 }
 
-/** The team that won a match, on penalties if it came to that. */
-function winnerOf(fixture: Fixture): FixtureTeam | undefined {
+/** The team that won a match, on penalties if it came to that. None without a result, or after a draw. */
+export function winnerOf(fixture: Fixture): FixtureTeam | undefined {
   const { home_score: home, away_score: away, home_penalties, away_penalties } = fixture
   const lead = (home ?? 0) - (away ?? 0) || (home_penalties ?? 0) - (away_penalties ?? 0)
 
   return lead === 0 ? undefined : lead > 0 ? fixture.home_team : fixture.away_team
+}
+
+/** When and where a match is played, as far as it is known: "sábado, 16 de enero · 18:30 · Cancha 2". */
+export function whenAndWhere(fixture: FixtureFields): string {
+  return [formatDay(fixture.match_date), fixture.match_time, fixture.field_name]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 /** Who won the tournament, once its final has a result. */
@@ -544,6 +552,15 @@ export function pendingResults(entries: OutboxEntry[], tournamentId: number): nu
   return entries.filter(
     (entry) => path.test(entry.path) && !(isRecord(entry.details) && entry.details.playoff),
   ).length
+}
+
+/**
+ * How many changes to any tournament's matches are waiting to be sent. A
+ * team's own list of matches comes from the API, so it doesn't show them
+ * until then.
+ */
+export function pendingFixtureChanges(entries: OutboxEntry[]): number {
+  return entries.filter((entry) => fixtureChange(entry) !== null).length
 }
 
 /** The teams that play in a schedule, by their id. */

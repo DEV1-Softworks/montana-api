@@ -7,7 +7,7 @@ use App\Enums\Sport;
 /**
  * A tournament's table, from its matches.
  *
- * Teams go by points, then goal difference, then goals scored. Teams level
+ * Teams go by points, then score difference, then what they scored. Teams level
  * on all three go by the same measures in the matches between them alone.
  * Any still level share their position, and are listed as they were given.
  *
@@ -15,7 +15,7 @@ use App\Enums\Sport;
  * it scores: in American football, points.
  *
  * @phpstan-type Result array{home: int, away: int, home_score: int, away_score: int}
- * @phpstan-type Row array{played: int, won: int, drawn: int, lost: int, goals_for: int, goals_against: int, goal_difference: int, points: int}
+ * @phpstan-type Row array{played: int, won: int, drawn: int, lost: int, score_for: int, score_against: int, score_difference: int, points: int}
  */
 class Standings
 {
@@ -24,9 +24,9 @@ class Standings
         'won' => 0,
         'drawn' => 0,
         'lost' => 0,
-        'goals_for' => 0,
-        'goals_against' => 0,
-        'goal_difference' => 0,
+        'score_for' => 0,
+        'score_against' => 0,
+        'score_difference' => 0,
         'points' => 0,
     ];
 
@@ -68,7 +68,7 @@ class Standings
         foreach (self::rows($teams, $results, $sport) as $team => $row) {
             // Padded, so the keys sort as the numbers do. Goal difference
             // can be negative: it is moved up to start from zero.
-            $key = sprintf('%09d %09d %09d', $row['points'], $row['goal_difference'] + 100_000_000, $row['goals_for']);
+            $key = sprintf('%09d %09d %09d', $row['points'], $row['score_difference'] + 100_000_000, $row['score_for']);
             $groups[$key][] = $team;
         }
 
@@ -125,9 +125,9 @@ class Standings
     private static function count(array &$row, int $scored, int $conceded, Sport $sport): void
     {
         $row['played']++;
-        $row['goals_for'] += $scored;
-        $row['goals_against'] += $conceded;
-        $row['goal_difference'] += $scored - $conceded;
+        $row['score_for'] += $scored;
+        $row['score_against'] += $conceded;
+        $row['score_difference'] += $scored - $conceded;
 
         if ($scored > $conceded) {
             $row['won']++;

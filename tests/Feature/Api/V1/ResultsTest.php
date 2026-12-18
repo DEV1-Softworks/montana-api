@@ -211,7 +211,7 @@ class ResultsTest extends TestCase
             'position' => $position,
             'team' => ['id' => $team->id, 'team_name' => $team->team_name],
             ...array_combine(
-                ['played', 'won', 'drawn', 'lost', 'goals_for', 'goals_against', 'goal_difference', 'points'],
+                ['played', 'won', 'drawn', 'lost', 'score_for', 'score_against', 'score_difference', 'points'],
                 $numbers,
             ),
         ];
@@ -346,6 +346,6 @@ class ResultsTest extends TestCase
         $table = collect($this->getJson($this->url('/standings'))->assertOk()->json('data'))->keyBy('team.team_name');
 
         $this->assertSame([2, 1, 1], [$table['Team Rex']['points'], $table['Halcones']['points'], $table['Águilas']['points']]);
-        $this->assertSame([21, 14, 7], [$table['Team Rex']['goals_for'], $table['Team Rex']['goals_against'], $table['Team Rex']['goal_difference']]);
+        $this->assertSame([21, 14, 7], [$table['Team Rex']['score_for'], $table['Team Rex']['score_against'], $table['Team Rex']['score_difference']]);
     }
 }
