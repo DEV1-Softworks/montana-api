@@ -148,6 +148,7 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | PUT    | `/api/v1/teams/{id}`                  | Yes  |
 | DELETE | `/api/v1/teams/{id}`                  | Yes  |
 | GET    | `/api/v1/teams/{id}/members`          | Yes  |
+| GET    | `/api/v1/teams/{id}/fixtures`         | Yes  |
 | POST   | `/api/v1/teams/lookup`                | Yes  |
 | POST   | `/api/v1/teams/members/add`           | Yes  |
 | POST   | `/api/v1/teams/members/drop`          | Yes  |
@@ -443,6 +444,40 @@ The knockout rounds after the regular ones: the "liguilla" in soccer and the "po
 - A tournament that already has playoffs keeps them: `POST` answers `200` with the schedule as it is.
 - `DELETE` removes them, unless one of their matches has a result (`409`). It succeeds when there are none.
 
+### A team's matches
+
+| Endpoint                           | Who may call it    |
+|------------------------------------|--------------------|
+| `GET /api/v1/teams/{id}/fixtures`  | Any signed-in user |
+
+Every match of a team, at home and away, in all the tournaments it is in: so its players see when they play without opening each schedule. Each is a match as [fixtures](#fixtures) lists it, result included, plus its tournament:
+
+```json
+{
+  "id": 21,
+  "tournament_id": 11,
+  "round": 1,
+  "stage": 1,
+  "bracket_position": null,
+  "match_date": "2027-01-16",
+  "match_time": "18:30",
+  "field_name": "Cancha 2",
+  "home_score": null,
+  "away_score": null,
+  "home_penalties": null,
+  "away_penalties": null,
+  "no_show_team_id": null,
+  "home_team": { "id": 7, "team_name": "Team Rex" },
+  "away_team": { "id": 8, "team_name": "Halcones" },
+  "tournament": { "id": 11, "league_id": 3, "tournament_name": "Apertura 2027", "sport": 1 }
+}
+```
+
+- They come in the order they are played, whatever their tournament: by day, then by time, with the ones without a time last in their day.
+- Regular and [playoff](#playoffs) matches are listed alike; a playoff match appears once both its teams are known.
+- A tournament that was deleted, or whose league was, takes its matches with it. A rival deleted later keeps its name.
+- A team without matches gets an empty list. One that doesn't exist, or was deleted, gets `404` ("No se encontró el equipo.").
+
 ## Tests
 
 The suite runs against an in-memory SQLite database (see `phpunit.xml`).
@@ -500,7 +535,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/`                 | Signed in  | Home: greeting (`GET /user`), the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
 | `/app/profile`          | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
 | `/app/teams/new`        | Signed in  | Create a team, which the user captains: its name, sport and foundation date (`POST /teams`), with or without signal |
-| `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
+| `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
 | `/app/teams/{id}/edit`  | The team's captain | Change a team's name, sport and foundation date (`PUT /teams/{id}`) or delete it, after confirming (`DELETE /teams/{id}`), with or without signal. Anyone else is told that only the captain can |
 | `/app/leagues/new`      | Signed in  | Create a league, which the user becomes responsible for: its name, address and coordinates, pasted as maps apps copy them, with a link to check them on the map (`POST /leagues`), with or without signal |
 | `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their start date, format and rules (`GET /leagues/{id}/tournaments`). Each tournament opens its teams and fixtures. The league's responsible user can edit the league, and create and edit its tournaments, from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
