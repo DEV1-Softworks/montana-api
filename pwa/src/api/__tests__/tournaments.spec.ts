@@ -17,6 +17,7 @@ import {
 
 const clausura: TournamentFields = {
   tournament_name: 'Clausura 2027',
+  sport: 2,
   description: 'Liguilla a ida y vuelta.',
   rules_url: 'https://example.com/clausura.pdf',
   start_date: '2027-07-31',
@@ -96,6 +97,7 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
         key: '11',
         id: 11,
         tournament_name: 'Apertura 2027',
+        sport: 1,
         description: 'Torneo de 8 jornadas.',
         rules_url: 'https://example.com/reglamento.pdf',
         start_date: '2027-01-16',

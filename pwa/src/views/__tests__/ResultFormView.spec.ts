@@ -4,6 +4,7 @@ import { ana, fakeApi, ligaNorte, ok, rexHalcones, torneoApertura } from '@/__te
 import { deferred, mountApp } from '@/__tests__/app'
 import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
 import type { Fixture } from '@/api/fixtures'
+import { CURRENT_USER_KEY } from '@/api/profile'
 import { writeCache } from '@/lib/cache'
 import { flush, pendingCount } from '@/lib/outbox'
 
@@ -344,6 +345,101 @@ describe('ResultFormView, playoffs', () => {
     const { wrapper } = await mountApp(RESULT, { token: '1|abc' })
 
     await vi.waitFor(() => expect(wrapper.text()).toContain(reason))
+    expect(wrapper.find('form').exists()).toBe(false)
+  })
+})
+
+describe('ResultFormView, American football', () => {
+  const football = { '/leagues/3/tournaments': () => ok([{ ...torneoApertura, sport: 2 }]) }
+  const semifinal: Fixture = { ...rexHalcones, round: 4, stage: 4, bracket_position: 1 }
+
+  it('asks for points', async () => {
+    const fetchMock = apertura(rexHalcones, football)
+    const { wrapper } = await openForm()
+
+    expect(wrapper.text()).toContain('Puntos de Team Rex')
+    expect(wrapper.text()).toContain('Puntos de Halcones')
+    expect(wrapper.text()).not.toContain('Goles')
+    await submit(wrapper)
+    expect(wrapper.text()).toContain('Escribe los puntos, de 0 a 99.')
+
+    await score(wrapper, '21', '14')
+    await submit(wrapper)
+
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([['PUT', { home_score: 21, away_score: 14 }]]),
+    )
+  })
+
+  it('gives the win by one point when a team does not show up', async () => {
+    await writeCache('leagues', [ligaDeAna])
+    await writeCache('league-tournaments:3', [{ ...torneoApertura, sport: 2 }])
+    await writeCache('tournament-fixtures:11', [rexHalcones])
+    await writeCache(CURRENT_USER_KEY, ana)
+    failingFetch()
+    const { wrapper } = await openForm()
+
+    await wrapper.get('select').setValue('8')
+    expect(wrapper.text()).toContain('Team Rex gana 1 a 0.')
+    await submit(wrapper)
+
+    // Shown at once, as the API will record it.
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Team Rex 1 – 0 Halcones'))
+    expect(wrapper.text()).toContain('Halcones no se presentó.')
+  })
+
+  it('takes no draw in the postseason, and has no penalties', async () => {
+    const fetchMock = apertura(semifinal, football)
+    const { wrapper } = await openForm()
+
+    await score(wrapper, '14', '14')
+    expect(goals(wrapper)).toHaveLength(2)
+    expect(wrapper.text()).not.toContain('Penales')
+    await submit(wrapper)
+
+    expect(wrapper.text()).toContain(
+      'En la postemporada no puede haber empate: escribe el marcador con el tiempo extra.',
+    )
+    expect(sent(fetchMock)).toEqual([])
+
+    await score(wrapper, '14', '17')
+    await submit(wrapper)
+
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([['PUT', { home_score: 14, away_score: 17 }]]),
+    )
+  })
+
+  it('still takes a draw in the regular rounds', async () => {
+    const fetchMock = apertura(rexHalcones, football)
+    const { wrapper } = await openForm()
+
+    await score(wrapper, '7', '7')
+    await submit(wrapper)
+
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([['PUT', { home_score: 7, away_score: 7 }]]),
+    )
+  })
+
+  it('says why a result cannot change, in its words', async () => {
+    const final: Fixture = { ...semifinal, id: 22, round: 5, stage: 5 }
+    apertura(rexHalcones, {
+      ...football,
+      '/tournaments/11/fixtures': () => ok([played, final]),
+    })
+    const { wrapper } = await mountApp(RESULT, { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('El torneo ya tiene postemporada.'))
+  })
+})
+
+describe('ResultFormView, the tournament', () => {
+  it('has to be known: its sport decides what a result is', async () => {
+    apertura(rexHalcones, { '/leagues/3/tournaments': () => ok([]) })
+    const { wrapper } = await mountApp(RESULT, { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('No encontramos este partido.'))
     expect(wrapper.find('form').exists()).toBe(false)
   })
 })

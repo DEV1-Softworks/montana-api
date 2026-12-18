@@ -27,7 +27,7 @@ class IdempotencyTest extends TestCase
 
     private function teamPayload(array $overrides = []): array
     {
-        return array_merge(['team_name' => 'Team Rex', 'foundation_date' => '2023-08-19'], $overrides);
+        return array_merge(['team_name' => 'Team Rex', 'sport' => 1, 'foundation_date' => '2023-08-19'], $overrides);
     }
 
     private function createTeam(string $key, array $payload = [])

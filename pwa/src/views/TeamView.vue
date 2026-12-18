@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { CURRENT_USER_KEY, fetchCurrentUser, lookUpUser, type PublicUser } from '@/api/profile'
+import { sportName } from '@/api/sports'
 import {
   addPlayer,
   dropPlayer,
@@ -215,6 +216,7 @@ async function leave(): Promise<void> {
       <header v-if="shownTeam" class="intro">
         <h1 class="page__title">{{ shownTeam.team_name }}</h1>
         <p v-if="shownTeam.pending" class="muted">Por enviar</p>
+        <p v-if="sportName(shownTeam.sport)" class="muted">{{ sportName(shownTeam.sport) }}</p>
         <p v-if="formatDate(shownTeam.foundation_date)" class="muted">
           Fundado el {{ formatDate(shownTeam.foundation_date) }}
         </p>

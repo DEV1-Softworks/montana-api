@@ -439,3 +439,56 @@ describe('FixturesView, playoffs', () => {
     expect(card(wrapper).exists()).toBe(false)
   })
 })
+
+describe('FixturesView, American football', () => {
+  const over = drawn.map((fixture) => ({ ...fixture, home_score: 21, away_score: 14 }))
+  const final: Fixture = { ...rexHalcones, id: 31, round: 3, stage: 5, bracket_position: 1 }
+  const card = (wrapper: VueWrapper) => wrapper.find('[aria-labelledby="playoffs-title"]')
+  const football = { '/leagues/3/tournaments': () => ok([{ ...torneoApertura, sport: 2 }]) }
+
+  it('calls its playoffs the postseason, played until someone wins', async () => {
+    let fixtures: Fixture[] = over
+    const fetchMock = apertura([], {
+      ...football,
+      '/tournaments/11/fixtures': () => ok(fixtures),
+      '/tournaments/11/playoffs': () => {
+        fixtures = [...over, final]
+
+        return ok(fixtures)
+      },
+    })
+    const wrapper = await open()
+    await vi.waitFor(() => expect(card(wrapper).find('form').exists()).toBe(true))
+
+    expect(card(wrapper).get('h2').text()).toBe('Postemporada')
+    expect(card(wrapper).text()).toContain('se juega tiempo extra hasta que alguien gane')
+    expect(card(wrapper).text()).toContain('Mientras haya postemporada')
+    expect(card(wrapper).text()).not.toContain('penales')
+    expect(findButton(wrapper, 'Crear postemporada')).toBeDefined()
+    await card(wrapper).get('form').trigger('submit')
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(3))
+    await vi.waitFor(() => expect(findButton(wrapper, 'Eliminar postemporada')).toBeDefined())
+    expect(
+      fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/tournaments/11/playoffs')),
+    ).toHaveLength(1)
+  })
+
+  it('says so too while they wait for the signal', async () => {
+    await writeCache('leagues', [ligaDeAna])
+    await writeCache('league-tournaments:3', [{ ...torneoApertura, sport: 2 }])
+    await writeCache('tournament-fixtures:11', over)
+    await writeCache(CURRENT_USER_KEY, ana)
+    failingFetch()
+    const wrapper = await open()
+    await vi.waitFor(() => expect(card(wrapper).find('form').exists()).toBe(true))
+
+    await card(wrapper).get('form').trigger('submit')
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        'Sin señal: la postemporada se creará en cuanto vuelva la conexión.',
+      ),
+    )
+  })
+})

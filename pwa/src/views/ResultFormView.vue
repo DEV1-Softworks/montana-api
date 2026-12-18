@@ -8,7 +8,6 @@ import {
   fixturesKey,
   hasResult,
   isPlayoff,
-  NO_SHOW_SCORE,
   recordResult,
   resultLock,
   roundName,
@@ -16,8 +15,16 @@ import {
   type Fixture,
   type NewResult,
 } from '@/api/fixtures'
-import { fetchLeagues, LEAGUES_KEY, leaguesWithPendingChanges } from '@/api/leagues'
+import {
+  fetchLeagueTournaments,
+  fetchLeagues,
+  LEAGUES_KEY,
+  leaguesWithPendingChanges,
+  leagueTournamentsKey,
+} from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
+import { sportRules } from '@/api/sports'
+import { tournamentsWithPendingChanges } from '@/api/tournaments'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppSelectField from '@/components/AppSelectField.vue'
@@ -44,7 +51,12 @@ const me = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 const fixtures = useAccountResource(fixturesKey(tournamentId), (token) =>
   fetchFixtures(token, tournamentId),
 )
-const needed = [leagues, me, fixtures]
+// The tournament's sport decides what a result is: goals or points, what a
+// team that doesn't show up loses by, and how a playoff draw is settled.
+const tournaments = useAccountResource(leagueTournamentsKey(leagueId), (token) =>
+  fetchLeagueTournaments(token, leagueId),
+)
+const needed = [leagues, me, fixtures, tournaments]
 
 onMounted(() => {
   needed.forEach((resource) => void resource.load())
@@ -71,6 +83,13 @@ const schedule = computed(() =>
   scheduleWithPendingChanges(fixtures.data.value ?? [], pendingEntries.value, tournamentId),
 )
 const fixture = computed(() => schedule.value.fixtures.find(({ id }) => id === fixtureId))
+
+const tournament = computed(() =>
+  tournamentsWithPendingChanges(tournaments.data.value ?? [], pendingEntries.value, leagueId).find(
+    (candidate) => candidate.id === tournamentId,
+  ),
+)
+const rules = computed(() => sportRules(tournament.value?.sport))
 
 const form = reactive({
   missing: PLAYED as number | null,
@@ -129,9 +148,13 @@ const winner = computed(() => {
 })
 
 const GOALS = /^\d{1,2}$/
+/** "Goles" or "Puntos". */
+const scoreLabel = computed(
+  () => rules.value.scoreName.charAt(0).toUpperCase() + rules.value.scoreName.slice(1),
+)
 
-/** A playoff match has to have a winner: a draw is decided on penalties. */
-const needsPenalties = computed(() => {
+/** A playoff match that is level as the form stands: it has to have a winner. */
+const isPlayoffDraw = computed(() => {
   const [home, away] = [form.home.trim(), form.away.trim()]
 
   return (
@@ -142,15 +165,17 @@ const needsPenalties = computed(() => {
     Number(home) === Number(away)
   )
 })
+/** In the sports that have them, penalties decide it. In the others the score has to. */
+const needsPenalties = computed(() => isPlayoffDraw.value && rules.value.hasPenalties)
 
 /** Why there is no form to show, once everything it needs is known. */
 const problem = computed(() => {
-  if (!league.value || !fixture.value) {
+  if (!league.value || !fixture.value || !tournament.value) {
     return 'No encontramos este partido.'
   }
 
   return league.value.responsible_user_id === me.data.value?.id
-    ? resultLock(fixture.value, schedule.value)
+    ? resultLock(fixture.value, schedule.value, tournament.value.sport)
     : 'Solo el responsable de la liga puede registrar los resultados de sus torneos.'
 })
 
@@ -166,8 +191,12 @@ function validated(): NewResult | null {
 
   for (const side of ['home', 'away'] as const) {
     if (!GOALS.test(form[side])) {
-      errors[side] = 'Escribe los goles, de 0 a 99.'
+      errors[side] = `Escribe los ${rules.value.scoreName}, de 0 a 99.`
     }
+  }
+
+  if (isPlayoffDraw.value && !rules.value.hasPenalties) {
+    errors.away = `En la ${rules.value.playoffsName} no puede haber empate: escribe el marcador con el tiempo extra.`
   }
 
   if (needsPenalties.value) {
@@ -236,7 +265,7 @@ async function submit(): Promise<void> {
   try {
     // Saving without a change sends nothing.
     if (!isUnchanged(current, result)) {
-      await enqueue(recordResult(current, result))
+      await enqueue(recordResult(current, result, tournament.value?.sport))
     }
 
     await router.replace(fixturesRoute)
@@ -295,24 +324,24 @@ async function clear(): Promise<void> {
           :options="attendance"
           required
         />
-        <p v-if="winner">{{ winner.team_name }} gana {{ NO_SHOW_SCORE }} a 0.</p>
+        <p v-if="winner">{{ winner.team_name }} gana {{ rules.noShowScore }} a 0.</p>
         <template v-else>
           <AppTextField
             v-model="form.home"
-            :label="`Goles de ${fixture.home_team.team_name}`"
+            :label="`${scoreLabel} de ${fixture.home_team.team_name}`"
             inputmode="numeric"
             required
             :error="fieldErrors.home"
           />
           <AppTextField
             v-model="form.away"
-            :label="`Goles de ${fixture.away_team.team_name}`"
+            :label="`${scoreLabel} de ${fixture.away_team.team_name}`"
             inputmode="numeric"
             required
             :error="fieldErrors.away"
           />
           <template v-if="needsPenalties">
-            <p>En la liguilla no puede haber empate. ¿Cómo quedaron los penales?</p>
+            <p>En la {{ rules.playoffsName }} no puede haber empate. ¿Cómo quedaron los penales?</p>
             <AppTextField
               v-model="form.homePenalties"
               :label="`Penales de ${fixture.home_team.team_name}`"

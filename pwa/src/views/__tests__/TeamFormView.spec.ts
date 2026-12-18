@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ana, anaOnRex, fakeApi, members, ok, teamRex } from '@/__tests__/api'
 import { deferred, mountApp } from '@/__tests__/app'
 import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
-import type { Team } from '@/api/teams'
+import { MY_TEAMS_KEY, type Team } from '@/api/teams'
 import { readCache, writeCache } from '@/lib/cache'
 import { resetConnectivity } from '@/lib/connectivity'
 import { calendarDate } from '@/lib/format'
@@ -57,9 +57,10 @@ function fields(wrapper: VueWrapper) {
   return { name: name!, date: date! }
 }
 
-async function fillIn(wrapper: VueWrapper, name: string, date = '2024-02-01') {
+async function fillIn(wrapper: VueWrapper, name: string, date = '2024-02-01', sport = '1') {
   await vi.waitFor(() => expect(wrapper.find('form').exists()).toBe(true))
   await fields(wrapper).name.setValue(name)
+  await wrapper.get('select').setValue(sport)
   await fields(wrapper).date.setValue(date)
   await wrapper.get('form').trigger('submit')
 }
@@ -96,6 +97,7 @@ describe('TeamFormView, creating', () => {
     const [, init] = createCalls(fetchMock)[0]!
     expect(JSON.parse(String(init?.body))).toEqual({
       team_name: 'Halcones',
+      sport: 1,
       foundation_date: '2024-02-01',
     })
     expect(init?.headers).toMatchObject({ 'Idempotency-Key': expect.any(String) })
@@ -212,6 +214,7 @@ describe('TeamFormView, creating', () => {
     const fetchMock = failingFetch()
     const { wrapper, router } = await mountApp('/teams/new', { token: '1|abc' })
     await fields(wrapper).name.setValue('Halcones')
+    await wrapper.get('select').setValue('1')
 
     await wrapper.get('form').trigger('submit')
     await wrapper.get('form').trigger('submit')
@@ -332,6 +335,7 @@ describe('TeamFormView, editing', () => {
     const [, init] = calls(fetchMock, 'PUT')[0]!
     expect(JSON.parse(String(init?.body))).toEqual({
       team_name: 'Rex Varonil',
+      sport: 1,
       foundation_date: '2024-02-01',
     })
     expect(init?.headers).toMatchObject({ 'Idempotency-Key': expect.any(String) })
@@ -531,5 +535,70 @@ describe('TeamFormView, deleting', () => {
       ),
     )
     await vi.waitFor(() => expect(captainedCard(wrapper).text()).toContain('Team Rex'))
+  })
+})
+
+describe('TeamFormView, the team’s sport', () => {
+  it('has to be chosen for a new team', async () => {
+    const fetchMock = apiCreatingHalcones()
+    const { wrapper, router } = await mountApp('/teams/new', { token: '1|abc' })
+    await vi.waitFor(() => expect(wrapper.find('form').exists()).toBe(true))
+    // Nothing is picked for them.
+    expect(['1', '2']).not.toContain(wrapper.get('select').element.value)
+    expect(
+      wrapper
+        .get('select')
+        .findAll('option')
+        .map((option) => option.text()),
+    ).toEqual(expect.arrayContaining(['Fútbol soccer', 'Fútbol americano']))
+
+    await fields(wrapper).name.setValue('Halcones')
+    await wrapper.get('form').trigger('submit')
+
+    expect(wrapper.text()).toContain('Elige el deporte del equipo.')
+    expect(router.currentRoute.value.name).toBe('team-new')
+    expect(createCalls(fetchMock)).toHaveLength(0)
+  })
+
+  it('is sent with a new team, and shown with it while it waits', async () => {
+    const fetchMock = apiCreatingHalcones()
+    const { wrapper, router } = await mountApp('/teams/new', { token: '1|abc' })
+
+    await fillIn(wrapper, 'Halcones', '2024-02-01', '2')
+
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'))
+    await vi.waitFor(() => expect(createCalls(fetchMock)).toHaveLength(1))
+    expect(JSON.parse(String(createCalls(fetchMock)[0]![1]?.body))).toEqual({
+      team_name: 'Halcones',
+      sport: 2,
+      foundation_date: '2024-02-01',
+    })
+  })
+
+  it('opens with the team’s, which can be changed', async () => {
+    const fetchMock = apiOfRex()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+    expect(wrapper.get('select').element.value).toBe('1')
+    expect(wrapper.text()).toContain('No se puede cambiar mientras el equipo esté en un torneo.')
+
+    await wrapper.get('select').setValue('2')
+    await wrapper.get('form').trigger('submit')
+
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/teams/7'))
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT')).toHaveLength(1))
+    expect(JSON.parse(String(calls(fetchMock, 'PUT')[0]![1]?.body))).toMatchObject({ sport: 2 })
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Fútbol americano'))
+  })
+
+  it('is soccer for a team saved before the API sent it', async () => {
+    const { sport, ...old } = teamRex
+    expect(sport).toBe(1)
+    await writeCache(MY_TEAMS_KEY, [old])
+    failingFetch()
+    const { wrapper } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+
+    expect(wrapper.get('select').element.value).toBe('1')
   })
 })

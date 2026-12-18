@@ -68,6 +68,7 @@ describe('HomeView', () => {
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('Team Rex'))
     const teams = card(wrapper, 'Equipos que capitaneas')
+    expect(teams.text()).toContain('Fútbol soccer')
     expect(teams.text()).toContain('Fundado el 19 de agosto de 2023')
     expect(teams.get('a').attributes('href')).toBe('/teams/7')
 
@@ -166,7 +167,7 @@ describe('HomeView', () => {
 
   it('lists teams waiting to be created, even before the saved teams load', async () => {
     const fetchMock = failingFetch()
-    await enqueue(createTeam({ team_name: 'Halcones', foundation_date: '2024-02-01' }))
+    await enqueue(createTeam({ team_name: 'Halcones', sport: 1, foundation_date: '2024-02-01' }))
     const { wrapper } = await mountApp('/', { token: '1|abc' })
 
     const teams = card(wrapper, 'Equipos que capitaneas')

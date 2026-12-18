@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Tournaments;
 
+use App\Enums\Sport;
 use App\Enums\TournamentFormat;
 use App\Http\Controllers\Controller;
 use App\Models\League;
@@ -29,6 +30,11 @@ class TournamentController extends Controller
     private const FIXED_BY_FIXTURES_ERRORS = [
         'start_date' => ['El torneo ya tiene partidos. Elimínalos para poder cambiar la fecha de inicio.'],
         'format' => ['El torneo ya tiene partidos. Elimínalos para poder cambiar el formato.'],
+    ];
+
+    /** Why the sport can't change while the tournament has teams: it is theirs. */
+    private const FIXED_BY_TEAMS_ERRORS = [
+        'sport' => ['El torneo ya tiene equipos. Quítalos para poder cambiar el deporte.'],
     ];
 
     /**
@@ -82,7 +88,8 @@ class TournamentController extends Controller
     /**
      * Only the responsible user of the tournament's league may change it,
      * and never which league it belongs to. While it has fixtures, its start
-     * date and format stay too: the fixtures were made from them.
+     * date and format stay too: the fixtures were made from them. So does
+     * its sport while it has teams.
      */
     public function updateTournament(int $id, Request $request): JsonResponse
     {
@@ -105,9 +112,13 @@ class TournamentController extends Controller
         $errors = $tournament->whileLocked(function (Tournament $tournament) use ($validator): array {
             $tournament->fill($validator->validated());
 
-            $errors = array_intersect_key(self::FIXED_BY_FIXTURES_ERRORS, $tournament->getDirty());
+            $changed = $tournament->getDirty();
+            $errors = [
+                ...($tournament->hasTeams() ? array_intersect_key(self::FIXED_BY_TEAMS_ERRORS, $changed) : []),
+                ...($tournament->fixtures()->exists() ? array_intersect_key(self::FIXED_BY_FIXTURES_ERRORS, $changed) : []),
+            ];
 
-            if ([] !== $errors && $tournament->fixtures()->exists()) {
+            if ([] !== $errors) {
                 return $errors;
             }
 
@@ -156,6 +167,7 @@ class TournamentController extends Controller
     {
         return [
             'tournament_name' => 'required|string|max:255',
+            'sport' => ['bail', 'required', 'integer', Rule::enum(Sport::class)],
             'description' => 'required|string|max:255',
             'rules_url' => 'required|string|max:255|url:https',
             'start_date' => 'required|date_format:Y-m-d',

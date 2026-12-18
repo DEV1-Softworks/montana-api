@@ -94,7 +94,7 @@ describe('StandingsView', () => {
     await writeCache('tournament-standings:11', [rex, halcones])
     failingFetch()
     const wrapper = await open()
-    await enqueue(recordResult(rexHalcones, { home_score: 2, away_score: 1 }))
+    await enqueue(recordResult(rexHalcones, { home_score: 2, away_score: 1 }, 1))
 
     await vi.waitFor(() => expect(wrapper.text()).toContain(WAITING))
     expect(table(wrapper)[0]![4]).toBe('7')
@@ -104,5 +104,33 @@ describe('StandingsView', () => {
 
     await vi.waitFor(() => expect(table(wrapper)[0]![4]).toBe('10'))
     expect(wrapper.text()).not.toContain(WAITING)
+  })
+})
+
+describe('StandingsView, sports', () => {
+  it('counts goals in soccer, where a win gives 3 points', async () => {
+    apertura()
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(table(wrapper)).toHaveLength(2))
+    expect(wrapper.get('thead').text()).toContain('DG')
+    expect(wrapper.find('abbr[title="Diferencia de goles"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('DG: diferencia de goles.')
+    expect(wrapper.text()).toContain('se deciden por diferencia de goles, luego por goles a favor')
+    expect(wrapper.text()).toContain('Ganar da 3 puntos de la tabla y empatar, 1.')
+    expect(wrapper.text()).toContain('goles a favor y en contra')
+  })
+
+  it('counts points in American football, where a win gives 2 and the difference is the average', async () => {
+    apertura({ '/leagues/3/tournaments': () => ok([{ ...torneoApertura, sport: 2 }]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.find('abbr[title="Average"]').exists()).toBe(true))
+    expect(wrapper.get('thead').text()).toContain('AVG')
+    expect(wrapper.get('thead').text()).not.toContain('DG')
+    expect(wrapper.text()).toContain('AVG: average, los puntos a favor menos los puntos en contra.')
+    expect(wrapper.text()).toContain('Ganar da 2 puntos de la tabla y empatar, 1.')
+    expect(wrapper.text()).toContain('se deciden por average, luego por puntos a favor')
+    expect(wrapper.text()).not.toContain('goles')
   })
 })

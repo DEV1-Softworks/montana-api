@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Enums\Sport;
 use App\Enums\TournamentFormat;
 use App\Models\League;
 use App\Models\Tournament;
@@ -22,6 +23,7 @@ class TournamentFactory extends Factory
         return [
             'league_id' => League::factory(),
             'tournament_name' => 'Torneo '.fake()->unique()->word(),
+            'sport' => Sport::Soccer,
             'description' => fake()->sentence(),
             'rules_url' => fake()->url(),
             'start_date' => fake()->date(),

@@ -14,6 +14,8 @@ const ligaDeAna = { ...ligaNorte, responsible_user_id: ana.id }
 
 const clausura = {
   tournament_name: 'Clausura 2027',
+  // American football.
+  sport: 2 as number | null,
   description: 'Liguilla a ida y vuelta.',
   rules_url: 'https://example.com/clausura.pdf',
   start_date: '2027-07-31',
@@ -72,11 +74,15 @@ function calls(fetchMock: ReturnType<typeof fakeApi>, method: string, path: stri
 function fields(wrapper: VueWrapper) {
   const [name, description, start, rules] = wrapper.findAll('input')
 
+  // The sport comes first. It is left out once the tournament has teams.
+  const selects = wrapper.findAll('select')
+
   return {
     name: name!,
+    sport: selects[0]!,
     description: description!,
     start: start!,
-    format: wrapper.get('select'),
+    format: selects.at(-1)!,
     rules: rules!,
   }
 }
@@ -90,6 +96,10 @@ async function fillIn(wrapper: VueWrapper, tournament: Partial<typeof clausura> 
 
   if (tournament.tournament_name !== undefined) {
     await fields(wrapper).name.setValue(tournament.tournament_name)
+  }
+
+  if (tournament.sport !== undefined && tournament.sport !== null) {
+    await fields(wrapper).sport.setValue(String(tournament.sport))
   }
 
   if (tournament.description !== undefined) {
@@ -271,6 +281,7 @@ describe('TournamentFormView, creating', () => {
     [{ tournament_name: 'a'.repeat(256) }, 'El nombre puede tener hasta 255 caracteres.'],
     [{ description: '' }, 'Escribe una descripción del torneo.'],
     [{ description: 'a'.repeat(256) }, 'La descripción puede tener hasta 255 caracteres.'],
+    [{ sport: null }, 'Elige el deporte del torneo.'],
     [{ start_date: '' }, 'Elige la fecha de inicio.'],
     [{ format: null }, 'Elige el formato del torneo.'],
     [{ rules_url: '' }, 'Escribe el enlace al reglamento.'],
@@ -333,6 +344,7 @@ describe('TournamentFormView, creating', () => {
     await formShown(wrapper)
     failingFetch()
     await fields(wrapper).name.setValue(clausura.tournament_name)
+    await fields(wrapper).sport.setValue(String(clausura.sport))
     await fields(wrapper).description.setValue(clausura.description)
     await fields(wrapper).start.setValue(clausura.start_date)
     await fields(wrapper).format.setValue(String(clausura.format))
@@ -442,6 +454,7 @@ describe('TournamentFormView, editing', () => {
     const [, init] = calls(fetchMock, 'PUT', '/tournaments/11')[0]!
     expect(JSON.parse(String(init?.body))).toEqual({
       tournament_name: 'Apertura 2027 (varonil)',
+      sport: 1,
       description: 'Torneo de 8 jornadas.',
       rules_url: 'https://example.com/reglamento.pdf',
       start_date: '2027-01-16',
@@ -619,6 +632,7 @@ describe('TournamentFormView, editing a tournament with fixtures', () => {
     await vi.waitFor(() => expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(1))
     expect(JSON.parse(String(calls(fetchMock, 'PUT', '/tournaments/11')[0]![1]?.body))).toEqual({
       tournament_name: 'Apertura 2027 A',
+      sport: 1,
       description: torneoApertura.description,
       rules_url: torneoApertura.rules_url,
       start_date: '2027-01-16',
@@ -756,5 +770,62 @@ describe('TournamentFormView, deleting', () => {
     await inLeague(router)
     expect(pendingCount.value).toBe(1)
     await settle()
+  })
+})
+
+describe('TournamentFormView, the tournament’s sport', () => {
+  const NOTE = 'Para cambiar el deporte, quita antes los equipos del torneo.'
+
+  it('opens with the tournament’s, and changes while it has no teams', async () => {
+    const fetchMock = apiOfLiga({ '/tournaments/11/teams': () => ok([]) })
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+    await settle()
+    expect(fields(wrapper).sport.element.value).toBe('1')
+    expect(wrapper.text()).not.toContain(NOTE)
+
+    await fillIn(wrapper, { sport: 2 })
+
+    await inLeague(router)
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(1))
+    expect(
+      JSON.parse(String(calls(fetchMock, 'PUT', '/tournaments/11')[0]![1]?.body)),
+    ).toMatchObject({ sport: 2 })
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Fútbol americano'))
+  })
+
+  it('stays while the tournament has teams', async () => {
+    const fetchMock = apiOfLiga({
+      '/tournaments/11/teams': () => ok([{ id: 7, team_name: 'Team Rex', sport: 1 }]),
+    })
+    const { wrapper } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain(NOTE))
+    expect(wrapper.text()).toContain('Fútbol soccer')
+    // Only the format is left to pick.
+    expect(wrapper.findAll('select')).toHaveLength(1)
+
+    await fillIn(wrapper, { tournament_name: 'Apertura 2027 A' })
+
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(1))
+    expect(
+      JSON.parse(String(calls(fetchMock, 'PUT', '/tournaments/11')[0]![1]?.body)),
+    ).toMatchObject({ tournament_name: 'Apertura 2027 A', sport: 1 })
+  })
+
+  it('goes back to what it has to be when the teams arrive late', async () => {
+    const late = deferred<Response>()
+    apiOfLiga({ '/tournaments/11/teams': () => late.promise })
+    const { wrapper } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+    await fields(wrapper).sport.setValue('2')
+
+    late.resolve(ok([{ id: 7, team_name: 'Team Rex', sport: 1 }]))
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain(NOTE))
+    await wrapper.get('form').trigger('submit')
+    await settle()
+    expect(wrapper.text()).not.toContain('Fútbol americano')
   })
 })

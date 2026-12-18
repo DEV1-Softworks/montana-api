@@ -373,3 +373,43 @@ describe('TournamentView, fixtures', () => {
     )
   })
 })
+
+describe('TournamentView, sports', () => {
+  const americano = { ...halcones, id: 9, team_name: 'Gladiadores', sport: 2 }
+
+  it('shows the tournament’s sport', async () => {
+    apertura({ '/leagues/3/tournaments': () => ok([{ ...torneoApertura, sport: 2 }]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.get('.intro').text()).toContain('Fútbol americano'))
+  })
+
+  it('only offers to add the teams that play it', async () => {
+    const fetchMock = anaManages({ '/teams/lookup': () => ok([americano, halcones]) })
+    const wrapper = await open()
+
+    await searchFor(wrapper, 'beto@example.com')
+
+    const found = () => wrapper.get('[aria-label="Equipos encontrados"]')
+    await vi.waitFor(() => expect(found().text()).toContain('Gladiadores'))
+    expect(found().text()).toContain('Fútbol americano')
+    expect(found().text()).toContain('Juega otro deporte')
+    expect(findButton(wrapper, 'Agregar a Gladiadores')).toBeUndefined()
+    expect(findButton(wrapper, 'Agregar a Halcones')).toBeDefined()
+    expect(calls(fetchMock, 'POST', '/tournaments/11/teams')).toHaveLength(0)
+  })
+
+  it('offers the other ones in a tournament of their sport', async () => {
+    anaManages({
+      '/leagues/3/tournaments': () => ok([{ ...torneoApertura, sport: 2 }]),
+      '/tournaments/11/teams': () => ok([]),
+      '/teams/lookup': () => ok([americano, halcones]),
+    })
+    const wrapper = await open()
+
+    await searchFor(wrapper, 'beto@example.com')
+
+    await vi.waitFor(() => expect(findButton(wrapper, 'Agregar a Gladiadores')).toBeDefined())
+    expect(findButton(wrapper, 'Agregar a Halcones')).toBeUndefined()
+  })
+})

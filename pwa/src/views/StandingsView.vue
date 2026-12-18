@@ -3,6 +3,7 @@ import { computed, onMounted, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { pendingResults } from '@/api/fixtures'
 import { fetchLeagueTournaments, leagueTournamentsKey } from '@/api/leagues'
+import { sportRules } from '@/api/sports'
 import { fetchStandings, standingsKey } from '@/api/standings'
 import { tournamentsWithPendingChanges } from '@/api/tournaments'
 import AppAlert from '@/components/AppAlert.vue'
@@ -34,6 +35,14 @@ const tournament = computed(() =>
 )
 const isGone = computed(
   () => tournaments.data.value !== undefined && tournament.value === undefined,
+)
+
+// A sport's table counts what it scores, and gives a win what it is worth.
+const rules = computed(() => sportRules(tournament.value?.sport))
+/** What a team scored less what it let in: "DG" in soccer, "AVG" in American football. */
+const difference = computed(() => rules.value.difference)
+const differenceTitle = computed(
+  () => difference.value.name.charAt(0).toUpperCase() + difference.value.name.slice(1),
 )
 
 // Only the API works the table out, so results waiting to be sent aren't in
@@ -82,7 +91,9 @@ function signed(difference: number): string {
               <th scope="col"><abbr title="Posición">#</abbr></th>
               <th scope="col" class="standings__team">Equipo</th>
               <th scope="col"><abbr title="Partidos jugados">PJ</abbr></th>
-              <th scope="col"><abbr title="Diferencia de goles">DG</abbr></th>
+              <th scope="col">
+                <abbr :title="differenceTitle">{{ difference.short }}</abbr>
+              </th>
               <th scope="col"><abbr title="Puntos">Pts</abbr></th>
             </tr>
           </thead>
@@ -105,12 +116,14 @@ function signed(difference: number): string {
         </table>
         <div class="standings__legend">
           <p class="muted">
-            PJ: partidos jugados. DG: diferencia de goles. Pts: puntos. Bajo cada equipo: ganados
-            (G), empatados (E), perdidos (P) y goles a favor y en contra.
+            PJ: partidos jugados. {{ difference.short }}: {{ difference.meaning }}. Pts: puntos de
+            la tabla. Bajo cada equipo: ganados (G), empatados (E), perdidos (P) y
+            {{ rules.scoreName }} a favor y en contra.
           </p>
           <p class="muted">
-            Ganar da 3 puntos y empatar, 1. Los empates en la tabla se deciden por diferencia de
-            goles, luego por goles a favor y luego por los partidos entre esos equipos.
+            Ganar da {{ rules.pointsForWin }} puntos de la tabla y empatar, 1. Los empates en la
+            tabla se deciden por {{ difference.name }}, luego por {{ rules.scoreName }} a favor y
+            luego por los partidos entre esos equipos.
           </p>
         </div>
       </ResourceBlock>

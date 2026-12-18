@@ -409,6 +409,7 @@ class FixturesTest extends TestCase
         $this->generate()->assertOk();
         $same = [
             'tournament_name' => 'Clausura 2027',
+            'sport' => 1,
             'description' => 'Con otro nombre.',
             'rules_url' => 'https://example.com/reglamento.pdf',
             'start_date' => '2027-01-16',

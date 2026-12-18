@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use App\Enums\Sport;
+
 /**
  * A tournament's table, from its matches.
  *
@@ -9,15 +11,14 @@ namespace App\Support;
  * on all three go by the same measures in the matches between them alone.
  * Any still level share their position, and are listed as they were given.
  *
+ * What a win and a draw are worth is up to the sport. "Goals" are whatever
+ * it scores: in American football, points.
+ *
  * @phpstan-type Result array{home: int, away: int, home_score: int, away_score: int}
  * @phpstan-type Row array{played: int, won: int, drawn: int, lost: int, goals_for: int, goals_against: int, goal_difference: int, points: int}
  */
 class Standings
 {
-    public const POINTS_FOR_WIN = 3;
-
-    public const POINTS_FOR_DRAW = 1;
-
     private const EMPTY_ROW = [
         'played' => 0,
         'won' => 0,
@@ -36,12 +37,12 @@ class Standings
      * @param  list<Result>  $results  only of matches that have one
      * @return list<array{position: int, team_id: int}&Row>
      */
-    public static function table(array $teams, array $results): array
+    public static function table(array $teams, array $results, Sport $sport = Sport::Soccer): array
     {
-        $rows = self::rows($teams, $results);
+        $rows = self::rows($teams, $results, $sport);
         $table = [];
 
-        foreach (self::ranked($teams, $results) as $level) {
+        foreach (self::ranked($teams, $results, $sport) as $level) {
             $position = count($table) + 1;
 
             foreach ($level as $team) {
@@ -60,11 +61,11 @@ class Standings
      * @param  list<Result>  $results  all of them between these teams
      * @return list<list<int>>
      */
-    private static function ranked(array $teams, array $results): array
+    private static function ranked(array $teams, array $results, Sport $sport): array
     {
         $groups = [];
 
-        foreach (self::rows($teams, $results) as $team => $row) {
+        foreach (self::rows($teams, $results, $sport) as $team => $row) {
             // Padded, so the keys sort as the numbers do. Goal difference
             // can be negative: it is moved up to start from zero.
             $key = sprintf('%09d %09d %09d', $row['points'], $row['goal_difference'] + 100_000_000, $row['goals_for']);
@@ -80,7 +81,7 @@ class Standings
             // same ones, so there is nothing left to tell them apart by.
             $ranked = 1 === count($group) || 1 === count($groups)
                 ? [...$ranked, $group]
-                : [...$ranked, ...self::ranked($group, self::between($group, $results))];
+                : [...$ranked, ...self::ranked($group, self::between($group, $results), $sport)];
         }
 
         return $ranked;
@@ -104,13 +105,13 @@ class Standings
      * @param  list<Result>  $results
      * @return array<int, Row>
      */
-    private static function rows(array $teams, array $results): array
+    private static function rows(array $teams, array $results, Sport $sport): array
     {
         $rows = array_fill_keys($teams, self::EMPTY_ROW);
 
         foreach ($results as $result) {
-            self::count($rows[$result['home']], $result['home_score'], $result['away_score']);
-            self::count($rows[$result['away']], $result['away_score'], $result['home_score']);
+            self::count($rows[$result['home']], $result['home_score'], $result['away_score'], $sport);
+            self::count($rows[$result['away']], $result['away_score'], $result['home_score'], $sport);
         }
 
         return $rows;
@@ -121,7 +122,7 @@ class Standings
      *
      * @param  Row  $row
      */
-    private static function count(array &$row, int $scored, int $conceded): void
+    private static function count(array &$row, int $scored, int $conceded, Sport $sport): void
     {
         $row['played']++;
         $row['goals_for'] += $scored;
@@ -130,10 +131,10 @@ class Standings
 
         if ($scored > $conceded) {
             $row['won']++;
-            $row['points'] += self::POINTS_FOR_WIN;
+            $row['points'] += $sport->pointsForWin();
         } elseif ($scored === $conceded) {
             $row['drawn']++;
-            $row['points'] += self::POINTS_FOR_DRAW;
+            $row['points'] += $sport->pointsForDraw();
         } else {
             $row['lost']++;
         }

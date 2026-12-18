@@ -2,10 +2,13 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\Sport;
 use App\Models\Team;
+use App\Models\Tournament;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class TeamsTest extends TestCase
@@ -16,6 +19,7 @@ class TeamsTest extends TestCase
     {
         return array_merge([
             'team_name' => 'Team Rex',
+            'sport' => 1,
             'foundation_date' => '2023-08-19',
             'brochure' => 'Lorem ipsum dolor sit amet',
         ], $overrides);
@@ -193,7 +197,7 @@ class TeamsTest extends TestCase
         ]);
 
         // All the web app sends.
-        $this->putJson("/api/v1/teams/{$team->id}", ['team_name' => 'Halcones', 'foundation_date' => '2024-02-01'])
+        $this->putJson("/api/v1/teams/{$team->id}", ['team_name' => 'Halcones', 'sport' => 1, 'foundation_date' => '2024-02-01'])
             ->assertOk();
 
         $team->refresh();
@@ -258,5 +262,84 @@ class TeamsTest extends TestCase
         Sanctum::actingAs(User::factory()->create());
 
         $this->deleteJson('/api/v1/teams/999')->assertNotFound();
+    }
+
+    // Sport
+
+    public function test_a_team_has_the_sport_it_was_created_with(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $id = $this->postJson('/api/v1/teams', $this->teamPayload(['sport' => 2]))
+            ->assertOk()
+            ->assertJsonPath('data.sport', 2)
+            ->json('data.id');
+
+        $this->getJson("/api/v1/teams/{$id}")->assertOk()->assertJsonPath('data.sport', 2);
+        $this->getJson('/api/v1/teams')->assertOk()->assertJsonPath('data.0.sport', 2);
+    }
+
+    #[DataProvider('badSportProvider')]
+    public function test_a_team_needs_a_sport_that_exists(mixed $sport, string $message): void
+    {
+        $captain = Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->create(['captain_user_id' => $captain->id]);
+        $expected = ['success' => false, 'error' => ['sport' => [$message]]];
+
+        $this->postJson('/api/v1/teams', $this->teamPayload(['sport' => $sport]))->assertBadRequest()->assertExactJson($expected);
+        $this->putJson("/api/v1/teams/{$team->id}", $this->teamPayload(['sport' => $sport]))->assertBadRequest()->assertExactJson($expected);
+        $this->assertSame(Sport::Soccer, $team->refresh()->sport);
+    }
+
+    /**
+     * @return array<string, array{0: mixed, 1: string}>
+     */
+    public static function badSportProvider(): array
+    {
+        return [
+            'none' => [null, 'El campo deporte es obligatorio.'],
+            'one that does not exist' => [3, 'El valor del campo deporte no es válido.'],
+            'a name' => ['soccer', 'El campo deporte debe ser un número entero.'],
+        ];
+    }
+
+    public function test_a_team_changes_sport_while_it_is_in_no_tournament(): void
+    {
+        $captain = Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->create(['captain_user_id' => $captain->id]);
+
+        $this->putJson("/api/v1/teams/{$team->id}", $this->teamPayload(['sport' => 2]))->assertOk();
+
+        $this->assertSame(Sport::AmericanFootball, $team->refresh()->sport);
+    }
+
+    public function test_a_team_in_a_tournament_keeps_its_sport(): void
+    {
+        $captain = Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->create(['captain_user_id' => $captain->id]);
+        $tournament = Tournament::factory()->create();
+        $tournament->teamEntries()->create(['team_id' => $team->id]);
+
+        $this->putJson("/api/v1/teams/{$team->id}", $this->teamPayload(['sport' => 2, 'team_name' => 'Otro']))
+            ->assertBadRequest()
+            ->assertExactJson(['success' => false, 'error' => [
+                'sport' => ['El equipo ya está en un torneo. Mientras lo esté no puede cambiar de deporte.'],
+            ]]);
+        $name = $team->team_name;
+        $this->assertSame([Sport::Soccer, $name], [$team->refresh()->sport, $team->team_name]);
+
+        // Everything else can still change.
+        $this->putJson("/api/v1/teams/{$team->id}", $this->teamPayload(['team_name' => 'Otro']))->assertOk();
+        $this->assertSame('Otro', $team->refresh()->team_name);
+
+        // A tournament that is gone, on its own or with its league, holds nobody.
+        $tournament->delete();
+        $this->putJson("/api/v1/teams/{$team->id}", $this->teamPayload(['sport' => 2]))->assertOk();
+        $this->assertSame(Sport::AmericanFootball, $team->refresh()->sport);
+
+        $inDeletedLeague = Tournament::factory()->create(['sport' => Sport::AmericanFootball]);
+        $inDeletedLeague->teamEntries()->create(['team_id' => $team->id]);
+        $inDeletedLeague->league->delete();
+        $this->putJson("/api/v1/teams/{$team->id}", $this->teamPayload(['sport' => 1]))->assertOk();
     }
 }

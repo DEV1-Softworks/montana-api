@@ -12,6 +12,8 @@ export const DROP_PLAYER_PATH = '/teams/members/drop'
 export interface Team {
   id: number
   team_name: string
+  /** A code from sports. Missing from copies saved before the API sent it, when all were soccer. */
+  sport?: number
   team_logo: string | null
   /** "2023-08-19" or "2023-08-19 00:00:00", depending on the database. */
   foundation_date: string
@@ -147,8 +149,15 @@ export function leaveTeam(teamId: number, userId: number, teamName?: string): Ne
 /** What a captain fills in to create or change a team. */
 export interface TeamFields {
   team_name: string
+  /** A code from sports. */
+  sport: number
   /** A calendar date, "2026-12-05". */
   foundation_date: string
+}
+
+/** A plain copy of just the fields: IndexedDB can't store a reactive proxy. */
+function plain(team: TeamFields): TeamFields {
+  return { team_name: team.team_name, sport: team.sport, foundation_date: team.foundation_date }
 }
 
 /**
@@ -159,21 +168,21 @@ export function createTeam(team: TeamFields): NewChange {
   return {
     method: 'POST',
     path: CREATE_TEAM_PATH,
-    body: { team_name: team.team_name, foundation_date: team.foundation_date },
+    body: plain(team),
     label: `Crear el equipo ${team.team_name}`,
   }
 }
 
 /**
- * The change that replaces a team's name and foundation date, for the
- * outbox. Only the captain may send it. The API keeps what it isn't sent,
+ * The change that replaces a team's name, sport and foundation date, for
+ * the outbox. Only the captain may send it. The API keeps what it isn't sent,
  * such as the logo.
  */
 export function updateTeam(teamId: number, team: TeamFields): NewChange {
   return {
     method: 'PUT',
     path: `/teams/${teamId}`,
-    body: { team_name: team.team_name, foundation_date: team.foundation_date },
+    body: plain(team),
     label: `Guardar el equipo ${team.team_name}`,
   }
 }
@@ -193,8 +202,9 @@ function teamFields(entry: OutboxEntry): TeamFields | null {
 
   return isRecord(body) &&
     typeof body.team_name === 'string' &&
+    typeof body.sport === 'number' &&
     typeof body.foundation_date === 'string'
-    ? { team_name: body.team_name, foundation_date: body.foundation_date }
+    ? { team_name: body.team_name, sport: body.sport, foundation_date: body.foundation_date }
     : null
 }
 

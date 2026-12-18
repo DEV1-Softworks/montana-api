@@ -27,6 +27,10 @@ class TournamentTeamController extends Controller
 
     private const HAS_FIXTURES_MESSAGE = 'El torneo ya tiene partidos. Elimínalos para poder agregar o quitar equipos.';
 
+    private const TEAM_GONE_MESSAGE = 'Ese equipo ya no existe.';
+
+    private const OTHER_SPORT_MESSAGE = 'Ese equipo juega %s y este torneo es de %s.';
+
     /**
      * The tournament's teams, by name. Deleted teams are left out.
      */
@@ -48,7 +52,8 @@ class TournamentTeamController extends Controller
 
     /**
      * Adding a team that is already in succeeds without changing anything,
-     * so adding it from two phones never shows an error.
+     * so adding it from two phones never shows an error. A team only gets
+     * into a tournament of the sport it plays.
      */
     public function addTeam(int $id, Request $request): JsonResponse
     {
@@ -66,27 +71,42 @@ class TournamentTeamController extends Controller
             'team_id' => 'required|integer|exists:teams,id,deleted_at,NULL',
         ], [
             // Added without signal, and deleted by its captain before it was sent.
-            'team_id.exists' => 'Ese equipo ya no existe.',
+            'team_id.exists' => self::TEAM_GONE_MESSAGE,
         ]);
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        $isIn = $tournament->whileLocked(function (Tournament $tournament) use ($request): bool {
-            $team = ['team_id' => $request->integer('team_id')];
+        // Why it couldn't be added, or null.
+        $problem = $tournament->whileLocked(function (Tournament $tournament) use ($request): ?string {
+            $entry = ['team_id' => $request->integer('team_id')];
 
-            if ($tournament->fixtures()->exists()) {
-                return $tournament->teamEntries()->where($team)->exists();
+            if ($tournament->teamEntries()->where($entry)->exists()) {
+                return null;
             }
 
-            $tournament->teamEntries()->firstOrCreate($team);
+            if ($tournament->fixtures()->exists()) {
+                return self::HAS_FIXTURES_MESSAGE;
+            }
 
-            return true;
+            // Locked, so its sport can't change just as it gets in. One
+            // deleted since the check above plays no sport here.
+            $team = Team::lockForUpdate()->find($entry['team_id']);
+
+            if ($team?->sport !== $tournament->sport) {
+                return null === $team
+                    ? self::TEAM_GONE_MESSAGE
+                    : sprintf(self::OTHER_SPORT_MESSAGE, $team->sport->label(), $tournament->sport->label());
+            }
+
+            $tournament->teamEntries()->create($entry);
+
+            return null;
         });
 
-        if (! $isIn) {
-            return response()->json(['success' => false, 'message' => self::HAS_FIXTURES_MESSAGE], $this->conflictStatus);
+        if (null !== $problem) {
+            return response()->json(['success' => false, 'message' => $problem], $this->conflictStatus);
         }
 
         return response()->json(['success' => true, 'message' => 'Equipo agregado al torneo correctamente.'], $this->successStatus);

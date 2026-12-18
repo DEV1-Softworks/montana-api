@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\Sport;
 use App\Enums\TournamentFormat;
 use App\Models\Fixture;
 use App\Models\League;
@@ -489,5 +490,101 @@ class PlayoffsTest extends TestCase
 
         $this->createPlayoffs(2)->assertUnauthorized();
         $this->deleteJson($this->url())->assertUnauthorized();
+    }
+
+    // American football
+
+    public function test_american_football_calls_them_its_postseason(): void
+    {
+        $this->tournament->update(['sport' => Sport::AmericanFootball]);
+
+        $this->createPlayoffs(2)
+            ->assertConflict()
+            ->assertExactJson(['success' => false, 'message' => 'Todos los partidos de las jornadas deben tener resultado antes de crear la postemporada.']);
+
+        $this->playRegularRounds(3);
+        $this->createPlayoffs(4)
+            ->assertConflict()
+            ->assertExactJson(['success' => false, 'message' => 'El torneo no tiene suficientes equipos para esa postemporada.']);
+        $this->createPlayoffs(2)->assertOk()->assertJson(['message' => 'Postemporada creada correctamente.']);
+
+        $regular = $this->url('/fixtures/'.$this->tournament->fixtures()->first()->id.'/result');
+        $this->deleteJson($regular)
+            ->assertConflict()
+            ->assertExactJson(['success' => false, 'message' => 'El torneo ya tiene postemporada. Elimínala para poder cambiar los resultados de las jornadas.']);
+
+        $this->record(5, 1, 14, 7)->assertOk();
+        $this->deleteJson($this->url())
+            ->assertConflict()
+            ->assertExactJson(['success' => false, 'message' => 'La postemporada ya tiene resultados. Quítalos para poder eliminarla.']);
+        $this->deleteJson($this->resultUrl(5, 1))->assertOk();
+        $this->deleteJson($this->url())->assertOk()->assertExactJson(['success' => true, 'message' => 'Postemporada eliminada correctamente.']);
+
+        Sanctum::actingAs(User::factory()->create());
+        $this->createPlayoffs(2)
+            ->assertForbidden()
+            ->assertExactJson(['success' => false, 'message' => 'Solo el responsable de la liga puede crear la postemporada de sus torneos.']);
+        $this->deleteJson($this->url())
+            ->assertForbidden()
+            ->assertExactJson(['success' => false, 'message' => 'Solo el responsable de la liga puede eliminar la postemporada de sus torneos.']);
+    }
+
+    public function test_american_football_plays_until_someone_wins(): void
+    {
+        $this->tournament->update(['sport' => Sport::AmericanFootball]);
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4)->assertOk();
+        $url = $this->resultUrl(4, 1);
+
+        // There are no penalties to settle it.
+        foreach ([[], ['home_penalties' => 4, 'away_penalties' => 3]] as $penalties) {
+            $this->putJson($url, ['home_score' => 14, 'away_score' => 14, ...$penalties])
+                ->assertBadRequest()
+                ->assertExactJson(['success' => false, 'error' => [
+                    'away_score' => ['En la postemporada no puede haber empate: escribe el marcador con el tiempo extra.'],
+                ]]);
+        }
+
+        $this->assertNull($this->match(4, 1)->home_score);
+
+        $this->putJson($url, ['home_score' => 14, 'away_score' => 17, 'home_penalties' => 4, 'away_penalties' => 3])
+            ->assertOk()
+            ->assertJsonPath('data.0.home_penalties', null);
+        $this->assertSame($this->teams[3]->id, $this->match(4, 1)->winnerId());
+
+        // Nor a score for who didn't show up that could be level.
+        $this->putJson($this->resultUrl(4, 2), ['no_show_team_id' => $this->teams[1]->id])->assertOk();
+        $this->assertSame(['Equipo 3 - Equipo 4'], $this->pairs(5));
+
+        $this->record(5, 1, 7, 7)
+            ->assertBadRequest()
+            ->assertJsonPath('error.away_score.0', 'En la postemporada no puede haber empate: escribe el marcador con el tiempo extra.');
+        $this->deleteJson($this->resultUrl(4, 1))->assertOk();
+        $this->record(4, 2, 3, 0)->assertOk();
+        $this->record(4, 1, 0, 3)->assertOk();
+        $this->record(5, 1, 0, 3)->assertOk();
+        $this->record(4, 1, 3, 0)
+            ->assertConflict()
+            ->assertExactJson(['success' => false, 'message' => 'El siguiente partido de la postemporada ya tiene resultado. Quítalo para poder cambiar este.']);
+    }
+
+    public function test_a_regular_draw_is_fine_in_american_football(): void
+    {
+        $this->tournament->update(['sport' => Sport::AmericanFootball]);
+        $this->playRegularRounds(2);
+        $fixture = $this->tournament->fixtures()->first();
+
+        $this->putJson($this->url("/fixtures/{$fixture->id}/result"), ['home_score' => 7, 'away_score' => 7])->assertOk();
+    }
+
+    public function test_penalties_are_compared_as_numbers(): void
+    {
+        $this->playRegularRounds(2);
+        $this->createPlayoffs(2)->assertOk();
+
+        $this->putJson($this->resultUrl(5, 1), ['home_score' => 1, 'away_score' => 1, 'home_penalties' => '4', 'away_penalties' => 4])
+            ->assertBadRequest()
+            ->assertExactJson(['success' => false, 'error' => ['away_penalties' => ['Los penales no pueden terminar en empate.']]]);
+        $this->assertNull($this->match(5, 1)->home_score);
     }
 }

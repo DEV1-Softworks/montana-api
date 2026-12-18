@@ -25,6 +25,7 @@ export const ana: CurrentUser = {
 export const teamRex: Team = {
   id: 7,
   team_name: 'Team Rex',
+  sport: 1,
   team_logo: null,
   foundation_date: '2023-08-19 00:00:00',
   brochure: null,
@@ -58,6 +59,7 @@ export const torneoApertura: Tournament = {
   id: 11,
   league_id: 3,
   tournament_name: 'Apertura 2027',
+  sport: 1,
   description: 'Torneo de 8 jornadas.',
   rules_url: 'https://example.com/reglamento.pdf',
   start_date: '2027-01-16',

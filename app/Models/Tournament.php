@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\Sport;
 use App\Enums\TournamentFormat;
 use App\Support\Standings;
 use Closure;
@@ -22,6 +23,7 @@ class Tournament extends Model
     protected $fillable = [
         'league_id',
         'tournament_name',
+        'sport',
         'description',
         'rules_url',
         'start_date',
@@ -33,6 +35,7 @@ class Tournament extends Model
         return [
             'start_date' => 'date:Y-m-d',
             'format' => TournamentFormat::class,
+            'sport' => Sport::class,
         ];
     }
 
@@ -65,6 +68,15 @@ class Tournament extends Model
     }
 
     /**
+     * Whether any team that still exists has a place in it. Then its sport
+     * has to stay: it is theirs.
+     */
+    public function hasTeams(): bool
+    {
+        return Team::whereIn('id', $this->teamEntries()->select('team_id'))->exists();
+    }
+
+    /**
      * The matches in its schedule.
      *
      * @return HasMany<Fixture, $this>
@@ -93,7 +105,7 @@ class Tournament extends Model
 
     /**
      * Its table, as the API sends it: every team in the regular rounds,
-     * first to last. The playoffs don't count for it.
+     * first to last, by its sport's points. The playoffs don't count for it.
      *
      * @return list<array<string, mixed>>
      */
@@ -121,7 +133,7 @@ class Tournament extends Model
             unset($row['position'], $row['team_id']);
 
             return ['position' => $position, 'team' => $teams[$teamId]->only(['id', 'team_name']), ...$row];
-        }, Standings::table($teams->modelKeys(), $results->values()->all()));
+        }, Standings::table($teams->modelKeys(), $results->values()->all(), $this->sport));
     }
 
     /**

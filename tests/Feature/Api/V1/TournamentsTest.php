@@ -2,8 +2,10 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\Sport;
 use App\Enums\TournamentFormat;
 use App\Models\League;
+use App\Models\Team;
 use App\Models\Tournament;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -19,6 +21,7 @@ class TournamentsTest extends TestCase
     {
         return array_merge([
             'tournament_name' => 'Apertura 2027',
+            'sport' => 1,
             'description' => 'Torneo de liga, todos contra todos.',
             'rules_url' => 'https://example.com/reglamento.pdf',
             'start_date' => '2027-01-16',
@@ -475,5 +478,73 @@ class TournamentsTest extends TestCase
 
         $this->assertDatabaseCount('tournaments', 1);
         $this->assertSame($first->json('data.id'), $retry->json('data.id'));
+    }
+
+    // Sport
+
+    public function test_a_tournament_has_the_sport_it_was_created_with(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+
+        $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload(['sport' => 2]))
+            ->assertOk()
+            ->assertJsonPath('data.sport', 2);
+
+        $this->getJson("/api/v1/leagues/{$league->id}/tournaments")->assertOk()->assertJsonPath('data.0.sport', 2);
+    }
+
+    #[DataProvider('badSportProvider')]
+    public function test_a_tournament_needs_a_sport_that_exists(mixed $sport, string $message): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        Sanctum::actingAs($responsible);
+        $expected = ['success' => false, 'error' => ['sport' => [$message]]];
+
+        $this->postJson("/api/v1/leagues/{$tournament->league_id}/tournaments", $this->tournamentPayload(['sport' => $sport]))
+            ->assertBadRequest()
+            ->assertExactJson($expected);
+        $this->putJson("/api/v1/tournaments/{$tournament->id}", $this->tournamentPayload(['sport' => $sport]))
+            ->assertBadRequest()
+            ->assertExactJson($expected);
+    }
+
+    /**
+     * @return array<string, array{0: mixed, 1: string}>
+     */
+    public static function badSportProvider(): array
+    {
+        return [
+            'none' => [null, 'El campo deporte es obligatorio.'],
+            'one that does not exist' => [0, 'El valor del campo deporte no es válido.'],
+            'a name' => ['americano', 'El campo deporte debe ser un número entero.'],
+        ];
+    }
+
+    public function test_a_tournament_keeps_its_sport_while_it_has_teams(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        Sanctum::actingAs($responsible);
+        $url = "/api/v1/tournaments/{$tournament->id}";
+        $team = Team::factory()->create();
+
+        $this->putJson($url, $this->tournamentPayload(['sport' => 2]))->assertOk();
+        $this->putJson($url, $this->tournamentPayload(['sport' => 1]))->assertOk();
+        $tournament->teamEntries()->create(['team_id' => $team->id]);
+
+        $this->putJson($url, $this->tournamentPayload(['sport' => 2, 'tournament_name' => 'Otro']))
+            ->assertBadRequest()
+            ->assertExactJson(['success' => false, 'error' => [
+                'sport' => ['El torneo ya tiene equipos. Quítalos para poder cambiar el deporte.'],
+            ]]);
+        $this->assertSame([Sport::Soccer, 'Apertura 2027'], [$tournament->refresh()->sport, $tournament->tournament_name]);
+
+        // Everything else can still change.
+        $this->putJson($url, $this->tournamentPayload(['tournament_name' => 'Otro']))->assertOk();
+
+        // A team its captain deleted can't be taken out, and doesn't count.
+        $team->delete();
+        $this->putJson($url, $this->tournamentPayload(['sport' => 2]))->assertOk();
+        $this->assertSame(Sport::AmericanFootball, $tournament->refresh()->sport);
     }
 }

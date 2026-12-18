@@ -3,6 +3,7 @@ import type { OutboxEntry } from '@/lib/db'
 import { request } from '@/lib/http'
 import type { NewChange } from '@/lib/outbox'
 import { isRecord } from '@/lib/records'
+import { sportRules } from './sports'
 
 /** When and where a match is played: all that can change in it. */
 export interface FixtureFields {
@@ -32,9 +33,6 @@ const NO_RESULT: FixtureResult = {
   away_penalties: null,
   no_show_team_id: null,
 }
-
-/** The goals a team wins by when its rival doesn't show up, to none. The API decides it. */
-export const NO_SHOW_SCORE = 3
 
 /** What the responsible user tells of a match: its score, or who didn't show up. */
 export type NewResult =
@@ -108,6 +106,8 @@ export async function fetchFixtures(token: string, tournamentId: number): Promis
 interface NamedTournament {
   id: number
   tournament_name: string
+  /** A code from sports: it names the playoffs. */
+  sport?: number
 }
 
 /**
@@ -142,7 +142,7 @@ export function createPlayoffs(tournament: NamedTournament, teams: number): NewC
     method: 'POST',
     path: `/tournaments/${tournament.id}/playoffs`,
     body: { teams },
-    label: `Crear la liguilla del torneo ${tournament.tournament_name}`,
+    label: `Crear la ${sportRules(tournament.sport).playoffsName} del torneo ${tournament.tournament_name}`,
   }
 }
 
@@ -151,7 +151,7 @@ export function deletePlayoffs(tournament: NamedTournament): NewChange {
   return {
     method: 'DELETE',
     path: `/tournaments/${tournament.id}/playoffs`,
-    label: `Eliminar la liguilla del torneo ${tournament.tournament_name}`,
+    label: `Eliminar la ${sportRules(tournament.sport).playoffsName} del torneo ${tournament.tournament_name}`,
   }
 }
 
@@ -184,18 +184,35 @@ function resultPath(fixture: Fixture): string {
 }
 
 /** Marks a playoff result, which the standings don't count (see pendingResults). */
-function playoffMark(fixture: Fixture): Pick<NewChange, 'details'> {
-  return isPlayoff(fixture) ? { details: { playoff: true } } : {}
+function playoffMark(fixture: Fixture): { playoff?: true } {
+  return isPlayoff(fixture) ? { playoff: true } : {}
 }
 
-/** The change that records or corrects how a match ended, for the outbox. */
-export function recordResult(fixture: Fixture, result: NewResult): NewChange {
+/** A change's details, when there are any to keep. */
+function withDetails(details: Record<string, unknown>): Pick<NewChange, 'details'> {
+  return Object.keys(details).length > 0 ? { details } : {}
+}
+
+/**
+ * The change that records or corrects how a match ended, for the outbox.
+ * The score a team that didn't show up loses by is up to the tournament's
+ * sport, and the API sets it. It is kept with the change, to show the
+ * match as it will be before it is sent.
+ */
+export function recordResult(
+  fixture: Fixture,
+  result: NewResult,
+  sport: number | undefined,
+): NewChange {
   return {
     method: 'PUT',
     path: resultPath(fixture),
     body: { ...result },
     label: `Guardar el resultado de ${fixtureName(fixture)}`,
-    ...playoffMark(fixture),
+    ...withDetails({
+      ...playoffMark(fixture),
+      ...('no_show_team_id' in result && { no_show_score: sportRules(sport).noShowScore }),
+    }),
   }
 }
 
@@ -205,7 +222,7 @@ export function clearResult(fixture: Fixture): NewChange {
     method: 'DELETE',
     path: resultPath(fixture),
     label: `Quitar el resultado de ${fixtureName(fixture)}`,
-    ...playoffMark(fixture),
+    ...withDetails(playoffMark(fixture)),
   }
 }
 
@@ -264,10 +281,17 @@ function isFields(value: unknown): value is FixtureFields {
 }
 
 /** What a result sent to the API leaves in a match, or null when it can't be read. */
-function readResult(value: unknown): ((fixture: Fixture) => FixtureResult) | null {
+function readResult(
+  value: unknown,
+  details: unknown,
+): ((fixture: Fixture) => FixtureResult) | null {
   if (!isRecord(value)) {
     return null
   }
+
+  // Changes queued before there were other sports are soccer's.
+  const kept = isRecord(details) ? details.no_show_score : undefined
+  const noShowScore = typeof kept === 'number' ? kept : sportRules(undefined).noShowScore
 
   const { home_score: home, away_score: away, no_show_team_id: missing } = value
   const { home_penalties, away_penalties } = value
@@ -275,8 +299,8 @@ function readResult(value: unknown): ((fixture: Fixture) => FixtureResult) | nul
   if (typeof missing === 'number') {
     return (fixture) => ({
       ...NO_RESULT,
-      home_score: fixture.home_team.id === missing ? 0 : NO_SHOW_SCORE,
-      away_score: fixture.home_team.id === missing ? NO_SHOW_SCORE : 0,
+      home_score: fixture.home_team.id === missing ? 0 : noShowScore,
+      away_score: fixture.home_team.id === missing ? noShowScore : 0,
       no_show_team_id: missing,
     })
   }
@@ -331,7 +355,7 @@ function fixtureChange(entry: OutboxEntry): FixtureChange | null {
     if (path[3] === undefined) {
       changed = method === 'PUT' && isFields(body) ? () => plain(body) : null
     } else {
-      changed = method === 'DELETE' ? () => NO_RESULT : readResult(body)
+      changed = method === 'DELETE' ? () => NO_RESULT : readResult(body, entry.details)
     }
 
     return changed && { kind: 'update', tournamentId, fixtureId: Number(path[2]), changed }
@@ -476,18 +500,27 @@ export function regularRoundsAreOver({ fixtures }: Schedule): boolean {
   return regular.length > 0 && regular.every(hasResult)
 }
 
-/** Why a match's result can't change, or null when it can. The API refuses it too. */
-export function resultLock(fixture: Fixture, schedule: Schedule): string | null {
+/**
+ * Why a match's result can't change, or null when it can. The API refuses
+ * it too. The playoffs are called what the tournament's sport calls them.
+ */
+export function resultLock(
+  fixture: Fixture,
+  schedule: Schedule,
+  sport: number | undefined,
+): string | null {
+  const { playoffsName } = sportRules(sport)
+
   if (!isPlayoff(fixture)) {
     return hasPlayoffs(schedule)
-      ? 'El torneo ya tiene liguilla. Elimínala para poder cambiar los resultados de las jornadas.'
+      ? `El torneo ya tiene ${playoffsName}. Elimínala para poder cambiar los resultados de las jornadas.`
       : null
   }
 
   const next = nextMatch(fixture, schedule.fixtures)
 
   return next && hasResult(next)
-    ? 'El siguiente partido de la liguilla ya tiene resultado. Quítalo para poder cambiar este.'
+    ? `El siguiente partido de la ${playoffsName} ya tiene resultado. Quítalo para poder cambiar este.`
     : null
 }
 

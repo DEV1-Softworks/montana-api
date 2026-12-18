@@ -7,6 +7,7 @@ use App\Models\Fixture;
 use App\Models\Tournament;
 use App\Models\User;
 use App\Support\Playoffs;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -25,14 +26,13 @@ class ResultController extends Controller
 
     private const NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede registrar los resultados de sus torneos.';
 
-    private const HAS_PLAYOFFS_MESSAGE = 'El torneo ya tiene liguilla. Elimínala para poder cambiar los resultados de las jornadas.';
+    private const HAS_PLAYOFFS_MESSAGE = 'El torneo ya tiene %s. Elimínala para poder cambiar los resultados de las jornadas.';
 
-    private const SETTLED_MESSAGE = 'El siguiente partido de la liguilla ya tiene resultado. Quítalo para poder cambiar este.';
+    private const SETTLED_MESSAGE = 'El siguiente partido de la %s ya tiene resultado. Quítalo para poder cambiar este.';
 
-    private const NEEDS_PENALTIES_MESSAGE = 'En la liguilla no puede haber empate: escribe los penales.';
+    private const NEEDS_PENALTIES_MESSAGE = 'En la %s no puede haber empate: escribe los penales.';
 
-    /** The goals a team wins by when its rival doesn't show up, to none. */
-    private const NO_SHOW_SCORE = 3;
+    private const NEEDS_A_WINNER_MESSAGE = 'En la %s no puede haber empate: escribe el marcador con el tiempo extra.';
 
     private const MAX_SCORE = 99;
 
@@ -46,17 +46,23 @@ class ResultController extends Controller
 
     /**
      * Takes either both scores, or the team that didn't show up, which
-     * loses 3-0. A playoff match that ends in a draw takes the penalties
-     * too. It replaces any result the match had.
+     * loses by its sport's score. A playoff match can't end in a draw: it
+     * takes the penalties too in the sports that have them, and is refused
+     * in the others. It replaces any result the match had.
      */
     public function recordResult(int $id, int $fixtureId, Request $request): JsonResponse
     {
         return $this->change($id, $fixtureId, function (Fixture $fixture) use ($request): JsonResponse {
+            $sport = $fixture->tournament->sport;
+            $needsPenalties = sprintf(self::NEEDS_PENALTIES_MESSAGE, $sport->playoffsName());
+
             $validator = Validator::make($request->all(), $this->rules($fixture, $request), [
                 'no_show_team_id.in' => 'Ese equipo no juega este partido.',
-                'home_penalties.required' => self::NEEDS_PENALTIES_MESSAGE,
-                'away_penalties.required' => self::NEEDS_PENALTIES_MESSAGE,
-                'away_penalties.different' => 'Los penales no pueden terminar en empate.',
+                'home_penalties.required' => $needsPenalties,
+                'away_penalties.required' => $needsPenalties,
+            ], [
+                'home_score' => $sport->scoreName().' del local',
+                'away_score' => $sport->scoreName().' del visitante',
             ]);
 
             if ($validator->fails()) {
@@ -67,8 +73,8 @@ class ResultController extends Controller
 
             if (isset($result['no_show_team_id'])) {
                 $homeIsMissing = (int) $result['no_show_team_id'] === $fixture->home_team_id;
-                $result['home_score'] = $homeIsMissing ? 0 : self::NO_SHOW_SCORE;
-                $result['away_score'] = $homeIsMissing ? self::NO_SHOW_SCORE : 0;
+                $result['home_score'] = $homeIsMissing ? 0 : $sport->noShowScore();
+                $result['away_score'] = $homeIsMissing ? $sport->noShowScore() : 0;
             }
 
             $fixture->update([...self::NO_RESULT, ...$result]);
@@ -89,12 +95,30 @@ class ResultController extends Controller
         $goals = ['required', 'integer', 'between:0,'.self::MAX_SCORE];
         $rules = ['home_score' => $goals, 'away_score' => $goals];
 
-        // Penalties sent with any other score don't count.
         $isDraw = $request->filled(['home_score', 'away_score']) && $request->integer('home_score') === $request->integer('away_score');
 
-        return $fixture->isPlayoff() && $isDraw
-            ? [...$rules, 'home_penalties' => $goals, 'away_penalties' => [...$goals, 'different:home_penalties']]
-            : $rules;
+        // Penalties sent with any other score, or in the regular rounds,
+        // don't count.
+        if (! $fixture->isPlayoff() || ! $isDraw) {
+            return $rules;
+        }
+
+        $sport = $fixture->tournament->sport;
+
+        if (! $sport->hasPenalties()) {
+            $refuse = fn (string $attribute, mixed $value, Closure $fail) => $fail(sprintf(self::NEEDS_A_WINNER_MESSAGE, $sport->playoffsName()));
+
+            return [...$rules, 'away_score' => [...$goals, $refuse]];
+        }
+
+        // Compared as numbers: "4" and 4 are a draw too.
+        $decided = function (string $attribute, mixed $value, Closure $fail) use ($request): void {
+            if ($request->integer('home_penalties') === $request->integer('away_penalties')) {
+                $fail('Los penales no pueden terminar en empate.');
+            }
+        };
+
+        return [...$rules, 'home_penalties' => $goals, 'away_penalties' => [...$goals, $decided]];
     }
 
     /**
@@ -163,9 +187,17 @@ class ResultController extends Controller
                 default => null,
             };
 
-            return null === $problem
-                ? $change($fixture)
-                : response()->json(['success' => false, 'message' => $problem], $this->conflictStatus);
+            if (null !== $problem) {
+                return response()->json([
+                    'success' => false,
+                    'message' => sprintf($problem, $tournament->sport->playoffsName()),
+                ], $this->conflictStatus);
+            }
+
+            // The same one the tournament was locked as.
+            $fixture->setRelation('tournament', $tournament);
+
+            return $change($fixture);
         });
     }
 

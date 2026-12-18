@@ -17,6 +17,7 @@ import {
   leagueTournamentsKey,
 } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
+import { SOCCER, sportName } from '@/api/sports'
 import type { Team } from '@/api/teams'
 import { tournamentsWithPendingChanges } from '@/api/tournaments'
 import {
@@ -115,6 +116,11 @@ const canChangeTeams = computed(() => canManage.value && !teamsAreSettled.value)
 
 function isListed(teamId: number): boolean {
   return listed.value.some((team) => team.id === teamId)
+}
+
+/** Whether a team plays the tournament's sport: the API takes no other. */
+function playsItsSport(team: Team): boolean {
+  return (team.sport ?? SOCCER) === tournament.value?.sport
 }
 
 /** The team whose removal is waiting to be confirmed. */
@@ -249,7 +255,11 @@ async function add(team: Team): Promise<void> {
         <h1 class="page__title">{{ tournament.tournament_name }}</h1>
         <p v-if="tournament.pending" class="muted">Por enviar</p>
         <p v-if="tournament.description">{{ tournament.description }}</p>
-        <TournamentFacts :start-date="tournament.start_date" :format="tournament.format" />
+        <TournamentFacts
+          :sport="tournament.sport"
+          :start-date="tournament.start_date"
+          :format="tournament.format"
+        />
         <a v-if="rulesUrl" :href="rulesUrl" target="_blank" rel="noopener noreferrer">
           Ver reglamento
         </a>
@@ -368,11 +378,15 @@ async function add(team: Team): Promise<void> {
           <div class="team">
             <span class="team__who">
               <span class="team__name">{{ team.team_name }}</span>
+              <span v-if="sportName(team.sport)" class="muted team__note">
+                {{ sportName(team.sport) }}
+              </span>
               <span v-if="formatDate(team.foundation_date)" class="muted team__note">
                 Fundado el {{ formatDate(team.foundation_date) }}
               </span>
             </span>
             <span v-if="isListed(team.id)" class="muted">En el torneo</span>
+            <span v-else-if="!playsItsSport(team)" class="muted">Juega otro deporte</span>
             <AppButton v-else :aria-label="`Agregar a ${team.team_name}`" @click="add(team)">
               Agregar
             </AppButton>
