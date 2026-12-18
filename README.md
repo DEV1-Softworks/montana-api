@@ -405,13 +405,13 @@ Only the league's responsible user puts teams in a tournament or takes them out.
   "position": 1,
   "team": { "id": 7, "team_name": "Team Rex" },
   "played": 3, "won": 2, "drawn": 1, "lost": 0,
-  "goals_for": 8, "goals_against": 3, "goal_difference": 5,
+  "score_for": 8, "score_against": 3, "score_difference": 5,
   "points": 7
 }
 ```
 
-- A win gives 3 points in soccer and 2 in American football, and a draw 1 (see [Sports](#sports)). Teams go by points, then goal difference, then goals scored.
-- `goals_for`, `goals_against` and `goal_difference` count whatever the sport scores: in American football, points.
+- A win gives 3 points in soccer and 2 in American football, and a draw 1 (see [Sports](#sports)). Teams go by points, then by `score_difference`, then by `score_for`.
+- `score_for`, `score_against` and `score_difference` count what the sport scores: goals in soccer, points in American football. The difference is what a team scored less what it let in.
 - Teams level on all three go by the same measures in the matches between them alone. Any still level share their `position`, and are listed by name.
 - It is worked out from the results each time, by `App\Support\Standings`. The [playoffs](#playoffs) don't count for it.
 
@@ -545,7 +545,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures` | Signed in | A tournament's matches, round by round, with their results and the team that rests in each (`GET /tournaments/{id}/fixtures`). It opens the standings. The league's responsible user can create them all with one tap (`POST /tournaments/{id}/fixtures`), edit each one, record its result, and delete them all while none has a result, after confirming (`DELETE /tournaments/{id}/fixtures`), with or without signal. Only the API can draw them, so without signal they appear once it returns. Once every match has a result, the responsible user can create the playoffs, choosing how many teams go on (`POST /tournaments/{id}/playoffs`), and delete them while none has a result (`DELETE` on the same address). They are listed first, with the champion once there is one |
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/edit` | The league's responsible user | Change a match's day, time and field (`PUT /tournaments/{id}/fixtures/{fixtureId}`), with or without signal. Anyone else is told that only the responsible user can |
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/result` | The league's responsible user | Record or correct a match's score, or the team that didn't show up (`PUT /tournaments/{id}/fixtures/{fixtureId}/result`), with the penalties when a playoff match is a draw, and take it back, after confirming (`DELETE` on the same address), with or without signal. Anyone else is told that only the responsible user can |
-| `/app/leagues/{id}/tournaments/{tournamentId}/standings` | Signed in | The tournament's table (`GET /tournaments/{id}/standings`). Only the API works it out, so it says when results are still waiting to be sent, and refreshes once they are. The column for what a team scored less what it let in (`goal_difference`) is headed "DG" in soccer and "AVG", the average, in American football |
+| `/app/leagues/{id}/tournaments/{tournamentId}/standings` | Signed in | The tournament's table (`GET /tournaments/{id}/standings`). Only the API works it out, so it says when results are still waiting to be sent, and refreshes once they are. The column for what a team scored less what it let in (`score_difference`) is headed "DG" in soccer and "AVG", the average, in American football |
 | `/app/leagues/{id}/tournaments/{tournamentId}/edit` | The league's responsible user | Change a tournament (`PUT /tournaments/{id}`) or delete it, after confirming (`DELETE /tournaments/{id}`), with or without signal. Its sport can't change while it has teams, nor its start date and format while it has fixtures. Anyone else is told that only the responsible user can |
 
 The screens of a tournament word things as its [sport](#sports) does: goals or points, "liguilla" or "postemporada", and penalties only in soccer. Teams and tournaments show their sport wherever they are listed.
