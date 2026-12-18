@@ -99,6 +99,21 @@ class Fixture extends Model
         $query->where('stage', '!=', Stage::Regular);
     }
 
+    /**
+     * In the order they are played. The ones without a time come last in
+     * their day.
+     *
+     * @param  Builder<Fixture>  $query
+     */
+    #[Scope]
+    protected function asPlayed(Builder $query): void
+    {
+        $query->orderBy('match_date')
+            ->orderByRaw('match_time is null')
+            ->orderBy('match_time')
+            ->orderBy('id');
+    }
+
     public function isPlayoff(): bool
     {
         return Stage::Regular !== $this->stage;

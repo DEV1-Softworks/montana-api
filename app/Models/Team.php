@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\Sport;
 use Database\Factories\TeamFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -55,6 +56,22 @@ class Team extends Model
     public function isInATournament(): bool
     {
         return TournamentTeam::where('team_id', $this->id)->whereHas('tournament.league')->exists();
+    }
+
+    /**
+     * Its matches in every tournament that still exists, in the order they
+     * are played, each with its teams' names and its tournament. A deleted
+     * tournament or league takes its matches with it.
+     *
+     * @return Builder<Fixture>
+     */
+    public function schedule(): Builder
+    {
+        return Fixture::query()
+            ->where(fn (Builder $query) => $query->where('home_team_id', $this->id)->orWhere('away_team_id', $this->id))
+            ->whereHas('tournament.league')
+            ->with(['homeTeam:id,team_name', 'awayTeam:id,team_name', 'tournament:id,league_id,tournament_name,sport'])
+            ->asPlayed();
     }
 
     public function isCaptainedBy(User $user): bool

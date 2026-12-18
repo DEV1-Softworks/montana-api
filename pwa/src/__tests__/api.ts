@@ -170,6 +170,10 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
         : ok([])
     }
 
+    if (/^\/teams\/\d+\/fixtures$/.test(path)) {
+      return ok([])
+    }
+
     if (/^\/teams\/\d+\/members$/.test(path)) {
       return members([])
     }

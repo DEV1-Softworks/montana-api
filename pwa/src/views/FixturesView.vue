@@ -14,7 +14,7 @@ import {
   resultLock,
   rounds,
   scheduleWithPendingChanges,
-  type Fixture,
+  whenAndWhere,
 } from '@/api/fixtures'
 import {
   fetchLeagueTournaments,
@@ -37,7 +37,7 @@ import PlayoffsCard from '@/components/PlayoffsCard.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { isOnline } from '@/lib/connectivity'
-import { formatDate, formatDay } from '@/lib/format'
+import { formatDate } from '@/lib/format'
 import { enqueue, pendingEntries } from '@/lib/outbox'
 
 const route = useRoute()
@@ -108,13 +108,6 @@ const hasTooFewTeams = computed(
       2,
 )
 
-/** When and where a match is played, as far as it is known. */
-function details(fixture: Fixture): string {
-  return [formatDay(fixture.match_date), fixture.match_time, fixture.field_name]
-    .filter(Boolean)
-    .join(' · ')
-}
-
 const confirmingDelete = ref(false)
 
 /** The tournament, as changes are named after it. */
@@ -183,7 +176,7 @@ async function remove(): Promise<void> {
             <p v-if="missingTeam(fixture)" class="muted">
               {{ missingTeam(fixture)?.team_name }} no se presentó.
             </p>
-            <p class="muted">{{ details(fixture) }}</p>
+            <p class="muted">{{ whenAndWhere(fixture) }}</p>
             <p v-if="fixture.pending" class="muted">Por enviar</p>
             <div v-if="canManage" class="fixture__actions">
               <AppButton
