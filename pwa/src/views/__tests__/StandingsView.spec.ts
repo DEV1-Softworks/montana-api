@@ -17,9 +17,9 @@ const rex: Standing = {
   won: 2,
   drawn: 1,
   lost: 0,
-  goals_for: 8,
-  goals_against: 3,
-  goal_difference: 5,
+  score_for: 8,
+  score_against: 3,
+  score_difference: 5,
   points: 7,
 }
 const halcones: Standing = {
@@ -29,9 +29,9 @@ const halcones: Standing = {
   won: 0,
   drawn: 1,
   lost: 2,
-  goals_for: 3,
-  goals_against: 8,
-  goal_difference: -5,
+  score_for: 3,
+  score_against: 8,
+  score_difference: -5,
   points: 1,
 }
 
@@ -89,9 +89,22 @@ describe('StandingsView', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('No encontramos este torneo.'))
   })
 
+  // Before the scores were renamed the table was saved as "tournament-standings".
+  it('does not show a table saved with the old names of the scores', async () => {
+    await writeCache('league-tournaments:3', [torneoApertura])
+    await writeCache('tournament-standings:11', [
+      { ...rex, goals_for: 8, goals_against: 3, goal_difference: 5 },
+    ])
+    failingFetch()
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.find('.alert').exists()).toBe(true))
+    expect(wrapper.find('table').exists()).toBe(false)
+  })
+
   it('shows the saved one without signal, and counts a waiting result once it is sent', async () => {
     await writeCache('league-tournaments:3', [torneoApertura])
-    await writeCache('tournament-standings:11', [rex, halcones])
+    await writeCache('tournament-table:11', [rex, halcones])
     failingFetch()
     const wrapper = await open()
     await enqueue(recordResult(rexHalcones, { home_score: 2, away_score: 1 }, 1))

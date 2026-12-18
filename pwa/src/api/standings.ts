@@ -13,15 +13,22 @@ export interface Standing {
   won: number
   drawn: number
   lost: number
-  goals_for: number
-  goals_against: number
-  goal_difference: number
+  /** What the team scored: goals or points, as its sport counts. */
+  score_for: number
+  /** What it let in. */
+  score_against: number
+  /** What it scored less what it let in. */
+  score_difference: number
   points: number
 }
 
-/** Where a tournament's standings are saved on the device. */
+/**
+ * Where a tournament's standings are saved on the device. Not under
+ * "tournament-standings", where copies from before the scores were renamed
+ * may remain: they would show without them.
+ */
 export function standingsKey(tournamentId: number): string {
-  return `tournament-standings:${tournamentId}`
+  return `tournament-table:${tournamentId}`
 }
 
 /** A tournament's table, first to last. Empty until it has fixtures. */
