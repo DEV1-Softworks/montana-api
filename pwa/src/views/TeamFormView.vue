@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { knownCode } from '@/api/profileCodes'
+import { SOCCER, SPORTS } from '@/api/sports'
 import {
   createTeam,
   deleteTeam,
@@ -12,6 +14,7 @@ import {
 } from '@/api/teams'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
+import AppSelectField from '@/components/AppSelectField.vue'
 import AppTextField from '@/components/AppTextField.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { isOnline } from '@/lib/connectivity'
@@ -60,7 +63,7 @@ const team = computed(() =>
 
 const today = calendarDate()
 // Most teams are created the day they are founded; the captain can change it.
-const form = reactive({ teamName: '', foundationDate: today })
+const form = reactive({ teamName: '', sport: null as number | null, foundationDate: today })
 const fieldErrors = ref<Record<string, string>>({})
 const submitting = ref(false)
 /** The user changed a field: what they typed is never replaced. */
@@ -80,6 +83,7 @@ watch(
     }
 
     form.teamName = current.team_name
+    form.sport = knownCode(SPORTS, current.sport ?? SOCCER)
     form.foundationDate = foundationDay(current.foundation_date)
   },
   { immediate: true },
@@ -102,6 +106,12 @@ function validated(): TeamFields | null {
     errors.teamName = `El nombre puede tener hasta ${MAX_NAME_LENGTH} caracteres.`
   }
 
+  const sport = knownCode(SPORTS, form.sport)
+
+  if (sport === null) {
+    errors.sport = 'Elige el deporte del equipo.'
+  }
+
   if (!isCalendarDate(form.foundationDate)) {
     errors.foundationDate = 'Elige la fecha de fundación.'
   } else if (form.foundationDate > today) {
@@ -110,8 +120,8 @@ function validated(): TeamFields | null {
 
   fieldErrors.value = errors
 
-  return Object.keys(errors).length === 0
-    ? { team_name: form.teamName, foundation_date: form.foundationDate }
+  return sport !== null && Object.keys(errors).length === 0
+    ? { team_name: form.teamName, sport, foundation_date: form.foundationDate }
     : null
 }
 
@@ -121,6 +131,7 @@ function isUnchanged(fields: TeamFields): boolean {
   return (
     current !== undefined &&
     current.team_name === fields.team_name &&
+    (current.sport ?? SOCCER) === fields.sport &&
     foundationDay(current.foundation_date) === fields.foundation_date
   )
 }
@@ -217,6 +228,14 @@ async function remove(): Promise<void> {
           label="Nombre del equipo"
           required
           :error="fieldErrors.teamName"
+        />
+        <AppSelectField
+          v-model="form.sport"
+          label="Deporte"
+          :options="SPORTS"
+          :hint="editing ? 'No se puede cambiar mientras el equipo esté en un torneo.' : undefined"
+          required
+          :error="fieldErrors.sport"
         />
         <AppTextField
           v-model="form.foundationDate"

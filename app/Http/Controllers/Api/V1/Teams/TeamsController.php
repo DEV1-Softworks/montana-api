@@ -2,13 +2,16 @@
 
 namespace App\Http\Controllers\Api\V1\Teams;
 
+use App\Enums\Sport;
 use App\Http\Controllers\Controller;
 use App\Models\Team;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class TeamsController extends Controller
 {
@@ -27,13 +30,23 @@ class TeamsController extends Controller
         'brochure' => 'nullable|string|max:255',
     ];
 
+    private const IN_A_TOURNAMENT_MESSAGE = 'El equipo ya está en un torneo. Mientras lo esté no puede cambiar de deporte.';
+
+    /**
+     * @return array<string, string|list<mixed>>
+     */
+    private function rules(): array
+    {
+        return [...self::TEAM_RULES, 'sport' => ['bail', 'required', 'integer', Rule::enum(Sport::class)]];
+    }
+
     /**
      * Creates a team captained by the signed-in user, and returns it as
      * GET /teams/{id} would, so clients learn its id.
      */
     public function createTeam(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), self::TEAM_RULES);
+        $validator = Validator::make($request->all(), $this->rules());
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
@@ -42,7 +55,7 @@ class TeamsController extends Controller
         // Workflow for uploading pictures
 
         $team = Team::create([
-            ...$request->only(['team_name', 'team_logo', 'foundation_date', 'brochure']),
+            ...$request->only(['team_name', 'sport', 'team_logo', 'foundation_date', 'brochure']),
             'captain_user_id' => Auth::id(),
         ]);
 
@@ -112,9 +125,12 @@ class TeamsController extends Controller
         return response()->json(['success' => true, 'data' => $team], $this->successStatus);
     }
 
+    /**
+     * A team in a tournament keeps its sport, which is the tournament's.
+     */
     public function updateTeam(int $id, Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), self::TEAM_RULES);
+        $validator = Validator::make($request->all(), $this->rules());
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
@@ -130,7 +146,22 @@ class TeamsController extends Controller
             return response()->json(['success' => false, 'message' => self::NOT_CAPTAIN_MESSAGE], $this->forbiddenStatus);
         }
 
-        $team->update($request->only(['team_name', 'foundation_date', 'brochure']));
+        // Locked, so it can't be put in a tournament of the sport it is
+        // leaving at that very moment (see TournamentTeamController).
+        $isSaved = DB::transaction(function () use ($team, $request): bool {
+            $team = Team::lockForUpdate()->findOrFail($team->id);
+            $team->fill($request->only(['team_name', 'sport', 'foundation_date', 'brochure']));
+
+            if ($team->isDirty('sport') && $team->isInATournament()) {
+                return false;
+            }
+
+            return $team->save();
+        });
+
+        if (! $isSaved) {
+            return response()->json(['success' => false, 'error' => ['sport' => [self::IN_A_TOURNAMENT_MESSAGE]]], $this->badRequestStatus);
+        }
 
         return response()->json(['success' => true, 'message' => 'Equipo actualizado correctamente.'], $this->successStatus);
     }

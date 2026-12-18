@@ -50,7 +50,7 @@ import {
 } from '../teams'
 
 /** A team created on the device, and as the API answers once it creates it. */
-const nuevos = { team_name: 'Halcones', foundation_date: '2026-12-05' }
+const nuevos = { team_name: 'Halcones', sport: 1, foundation_date: '2026-12-05' }
 const halconesCreated = {
   ...teamRex,
   id: 12,
@@ -477,7 +477,7 @@ describe('creating a team', () => {
     expect(createTeam(nuevos)).toEqual({
       method: 'POST',
       path: '/teams',
-      body: { team_name: 'Halcones', foundation_date: '2026-12-05' },
+      body: { team_name: 'Halcones', sport: 1, foundation_date: '2026-12-05' },
       label: 'Crear el equipo Halcones',
     })
   })
@@ -489,12 +489,15 @@ describe('creating a team', () => {
       queued({ path: '/teams/7', body: nuevos }),
       queued({ path: '/teams', body: { team_name: 'Sin fecha' } }),
       queued({ path: '/teams', body: null }),
-      queued({ ...createTeam({ team_name: 'Águilas', foundation_date: '2020-01-01' }), id: 'b' }),
+      queued({
+        ...createTeam({ team_name: 'Águilas', sport: 1, foundation_date: '2020-01-01' }),
+        id: 'b',
+      }),
     ]
 
     expect(teamsBeingCreated(entries)).toEqual([
-      { key: 'a', team_name: 'Halcones', foundation_date: '2026-12-05' },
-      { key: 'b', team_name: 'Águilas', foundation_date: '2020-01-01' },
+      { key: 'a', team_name: 'Halcones', sport: 1, foundation_date: '2026-12-05' },
+      { key: 'b', team_name: 'Águilas', sport: 1, foundation_date: '2020-01-01' },
     ])
   })
 
@@ -537,10 +540,10 @@ describe('changing and deleting a team', () => {
   const otro = { ...teamRex, id: 8, team_name: 'Pumas' }
 
   it('describes the changes for the outbox', () => {
-    expect(updateTeam(7, { ...teamRex, ...nuevos })).toEqual({
+    expect(updateTeam(7, { ...teamRex, ...nuevos, sport: 2 })).toEqual({
       method: 'PUT',
       path: '/teams/7',
-      body: nuevos,
+      body: { ...nuevos, sport: 2 },
       label: 'Guardar el equipo Halcones',
     })
     expect(deleteTeam(7, 'Team Rex')).toEqual({
@@ -551,7 +554,7 @@ describe('changing and deleting a team', () => {
   })
 
   it('shows teams as they will be once the queued changes are sent', () => {
-    const aguilas = { team_name: 'Águilas', foundation_date: '2020-01-01' }
+    const aguilas = { team_name: 'Águilas', sport: 1, foundation_date: '2020-01-01' }
 
     expect(teamsWithPendingChanges([teamRex, otro], [])).toEqual([
       { ...teamRex, pending: false },

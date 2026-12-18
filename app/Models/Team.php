@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\Sport;
 use Database\Factories\TeamFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -17,6 +18,7 @@ class Team extends Model
     protected $fillable = [
         'captain_user_id',
         'team_name',
+        'sport',
         'team_logo',
         'foundation_date',
         'brochure',
@@ -26,6 +28,7 @@ class Team extends Model
     {
         return [
             'captain_user_id' => 'integer',
+            'sport' => Sport::class,
         ];
     }
 
@@ -43,6 +46,15 @@ class Team extends Model
     public function members(): HasMany
     {
         return $this->hasMany(TeamMember::class);
+    }
+
+    /**
+     * Whether it has a place in a tournament that still exists. Then its
+     * sport has to stay: it is the tournament's.
+     */
+    public function isInATournament(): bool
+    {
+        return TournamentTeam::where('team_id', $this->id)->whereHas('tournament.league')->exists();
     }
 
     public function isCaptainedBy(User $user): bool

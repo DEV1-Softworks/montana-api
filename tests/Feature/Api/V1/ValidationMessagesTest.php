@@ -60,6 +60,7 @@ class ValidationMessagesTest extends TestCase
             'create team' => ['POST', '/api/v1/teams', [
                 'team_name' => 'El campo nombre del equipo es obligatorio.',
                 'foundation_date' => 'El campo fecha de fundación es obligatorio.',
+                'sport' => 'El campo deporte es obligatorio.',
             ]],
             'add player' => ['POST', '/api/v1/teams/members/add', [
                 'team_id' => 'El campo equipo es obligatorio.',

@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Support;
 
+use App\Enums\Sport;
 use App\Support\Standings;
 use PHPUnit\Framework\TestCase;
 
@@ -120,5 +121,35 @@ class StandingsTest extends TestCase
     public function test_a_ring_of_wins_leaves_them_level(): void
     {
         $this->assertSame([[1, 1], [1, 2], [1, 3]], $this->order([1, 2, 3], [[1, 2, 1, 0], [2, 3, 1, 0], [3, 1, 1, 0]]));
+    }
+
+    public function test_a_win_is_worth_what_the_sport_says(): void
+    {
+        $results = [
+            ['home' => 1, 'away' => 2, 'home_score' => 21, 'away_score' => 14],
+            ['home' => 2, 'away' => 3, 'home_score' => 7, 'away_score' => 7],
+        ];
+        $points = fn (Sport ...$sport): array => array_column(Standings::table([1, 2, 3], $results, ...$sport), 'points', 'team_id');
+
+        $this->assertSame([1 => 3, 3 => 1, 2 => 1], $points());
+        $this->assertSame([1 => 3, 3 => 1, 2 => 1], $points(Sport::Soccer));
+        $this->assertSame([1 => 2, 3 => 1, 2 => 1], $points(Sport::AmericanFootball));
+    }
+
+    /**
+     * In American football a draw is half a win: two of them are worth one.
+     */
+    public function test_two_draws_match_a_win_in_american_football(): void
+    {
+        $results = [
+            ['home' => 1, 'away' => 3, 'home_score' => 10, 'away_score' => 7],
+            ['home' => 1, 'away' => 4, 'home_score' => 0, 'away_score' => 3],
+            ['home' => 2, 'away' => 3, 'home_score' => 7, 'away_score' => 7],
+            ['home' => 2, 'away' => 4, 'home_score' => 3, 'away_score' => 3],
+        ];
+        $points = fn (Sport $sport): array => array_column(Standings::table([1, 2, 3, 4], $results, $sport), 'points', 'team_id');
+
+        $this->assertSame([3, 2], [$points(Sport::Soccer)[1], $points(Sport::Soccer)[2]]);
+        $this->assertSame([2, 2], [$points(Sport::AmericanFootball)[1], $points(Sport::AmericanFootball)[2]]);
     }
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
+import { sportName } from '@/api/sports'
 import type { ListedTeam, TeamBeingCreated } from '@/api/teams'
 import { formatDate } from '@/lib/format'
 
@@ -25,6 +26,7 @@ function foundedOn(date: string): string | null {
       <RouterLink :to="{ name: 'team', params: { id: team.id } }" class="list__link">
         <span class="team">
           <strong>{{ team.team_name }}</strong>
+          <span v-if="sportName(team.sport)" class="muted">{{ sportName(team.sport) }}</span>
           <span v-if="foundedOn(team.foundation_date)" class="muted">
             {{ foundedOn(team.foundation_date) }}
           </span>
@@ -35,6 +37,7 @@ function foundedOn(date: string): string | null {
     <li v-for="team in pending" :key="team.key" class="list__item">
       <span class="team">
         <strong>{{ team.team_name }}</strong>
+        <span v-if="sportName(team.sport)" class="muted">{{ sportName(team.sport) }}</span>
         <span class="muted">Por enviar</span>
       </span>
     </li>

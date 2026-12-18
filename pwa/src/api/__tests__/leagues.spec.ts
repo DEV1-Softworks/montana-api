@@ -132,6 +132,7 @@ describe('the leagues with the changes waiting to be sent', () => {
       queued(
         createTournament(3, {
           tournament_name: 'Clausura',
+          sport: 1,
           description: 'Liguilla.',
           rules_url: 'https://example.com',
           start_date: '2027-01-16',

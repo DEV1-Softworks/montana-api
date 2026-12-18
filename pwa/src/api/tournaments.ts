@@ -3,6 +3,7 @@ import type { OutboxEntry } from '@/lib/db'
 import type { NewChange } from '@/lib/outbox'
 import { isRecord } from '@/lib/records'
 import { leagueTournamentsKey, type Tournament } from './leagues'
+import { SOCCER } from './sports'
 
 /**
  * What a league's responsible user fills in to create or change a
@@ -10,6 +11,8 @@ import { leagueTournamentsKey, type Tournament } from './leagues'
  */
 export interface TournamentFields {
   tournament_name: string
+  /** A code from sports. */
+  sport: number
   description: string
   /** An `https://` link to the rules. */
   rules_url: string
@@ -23,6 +26,7 @@ export interface TournamentFields {
 function plain(fields: TournamentFields): TournamentFields {
   return {
     tournament_name: fields.tournament_name,
+    sport: fields.sport,
     description: fields.description,
     rules_url: fields.rules_url,
     start_date: fields.start_date,
@@ -77,6 +81,7 @@ function isFields(value: unknown): value is TournamentFields {
   return (
     isRecord(value) &&
     typeof value.tournament_name === 'string' &&
+    typeof value.sport === 'number' &&
     typeof value.description === 'string' &&
     typeof value.rules_url === 'string' &&
     typeof value.start_date === 'string' &&
@@ -118,7 +123,8 @@ function tournamentChange(entry: OutboxEntry): TournamentChange | null {
     : null
 }
 
-export interface ListedTournament extends Omit<Tournament, 'id' | 'league_id'> {
+export interface ListedTournament extends Omit<Tournament, 'id' | 'league_id' | 'sport'> {
+  sport: number
   /** Unique in a list: the tournament's id, or its queued change's while it has none. */
   key: string
   /** Missing until the API creates the tournament. */
@@ -145,6 +151,7 @@ export function tournamentsWithPendingChanges(
         key: String(tournament.id),
         id: tournament.id,
         tournament_name: tournament.tournament_name,
+        sport: tournament.sport ?? SOCCER,
         description: tournament.description,
         rules_url: tournament.rules_url,
         // Missing from copies saved before the API sent them.

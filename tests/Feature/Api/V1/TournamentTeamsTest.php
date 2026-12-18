@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\Sport;
 use App\Models\League;
 use App\Models\Team;
 use App\Models\Tournament;
@@ -278,5 +279,42 @@ class TournamentTeamsTest extends TestCase
         $this->getJson("/api/v1/tournaments/{$tournament->id}/teams")->assertUnauthorized();
         $this->postJson("/api/v1/tournaments/{$tournament->id}/teams", ['team_id' => 1])->assertUnauthorized();
         $this->deleteJson("/api/v1/tournaments/{$tournament->id}/teams/1")->assertUnauthorized();
+    }
+
+    // Sport
+
+    public function test_a_team_only_gets_into_a_tournament_of_its_sport(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        Sanctum::actingAs($responsible);
+        $url = "/api/v1/tournaments/{$tournament->id}/teams";
+        $team = Team::factory()->create(['sport' => Sport::AmericanFootball]);
+
+        $this->postJson($url, ['team_id' => $team->id])
+            ->assertConflict()
+            ->assertExactJson(['success' => false, 'message' => 'Ese equipo juega fútbol americano y este torneo es de fútbol soccer.']);
+        $this->assertSame(0, $tournament->teamEntries()->count());
+
+        $tournament->update(['sport' => Sport::AmericanFootball]);
+        $this->postJson($url, ['team_id' => $team->id])->assertOk();
+        $this->getJson($url)->assertOk()->assertJsonPath('data.0.sport', 2);
+
+        $this->postJson($url, ['team_id' => Team::factory()->create()->id])
+            ->assertConflict()
+            ->assertExactJson(['success' => false, 'message' => 'Ese equipo juega fútbol soccer y este torneo es de fútbol americano.']);
+        $this->assertSame(1, $tournament->teamEntries()->count());
+    }
+
+    public function test_looking_a_captain_up_tells_the_sport_of_each_team(): void
+    {
+        $captain = User::factory()->create(['email' => 'capitan@gmail.com']);
+        Team::factory()->create(['captain_user_id' => $captain->id, 'team_name' => 'Halcones', 'sport' => Sport::AmericanFootball]);
+        Team::factory()->create(['captain_user_id' => $captain->id, 'team_name' => 'Toros']);
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/v1/teams/lookup', ['email' => 'capitan@gmail.com'])
+            ->assertOk()
+            ->assertJsonPath('data.0.sport', 2)
+            ->assertJsonPath('data.1.sport', 1);
     }
 }

@@ -119,7 +119,11 @@ const confirmingDelete = ref(false)
 
 /** The tournament, as changes are named after it. */
 function named() {
-  return { id: tournamentId, tournament_name: tournament.value?.tournament_name ?? '' }
+  return {
+    id: tournamentId,
+    tournament_name: tournament.value?.tournament_name ?? '',
+    sport: tournament.value?.sport,
+  }
 }
 
 async function generate(): Promise<void> {
@@ -183,7 +187,7 @@ async function remove(): Promise<void> {
             <p v-if="fixture.pending" class="muted">Por enviar</p>
             <div v-if="canManage" class="fixture__actions">
               <AppButton
-                v-if="!resultLock(fixture, schedule)"
+                v-if="!resultLock(fixture, schedule, tournament?.sport)"
                 :to="{
                   name: 'fixture-result',
                   params: { id: leagueId, tournamentId, fixtureId: fixture.id },

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\Sport;
 use App\Enums\TournamentFormat;
 use App\Models\Fixture;
 use App\Models\League;
@@ -309,5 +310,42 @@ class ResultsTest extends TestCase
         $this->putJson($this->resultUrl(), ['home_score' => 1, 'away_score' => 0])->assertUnauthorized();
         $this->deleteJson($this->resultUrl())->assertUnauthorized();
         $this->getJson($this->url('/standings'))->assertUnauthorized();
+    }
+
+    // American football
+
+    public function test_american_football_has_its_own_score_for_a_team_that_does_not_show_up(): void
+    {
+        $this->tournament->update(['sport' => Sport::AmericanFootball]);
+
+        $this->putJson($this->resultUrl(), ['no_show_team_id' => $this->rex->id])->assertOk();
+        $this->assertSame([0, 1, $this->rex->id], $this->shownResult());
+
+        $this->putJson($this->resultUrl(), ['no_show_team_id' => $this->halcones->id])->assertOk();
+        $this->assertSame([1, 0, $this->halcones->id], $this->shownResult());
+    }
+
+    public function test_american_football_scores_are_points(): void
+    {
+        $this->tournament->update(['sport' => Sport::AmericanFootball]);
+
+        $this->putJson($this->resultUrl(), ['home_score' => 100])
+            ->assertBadRequest()
+            ->assertExactJson(['success' => false, 'error' => [
+                'home_score' => ['El campo puntos del local debe estar entre 0 y 99.'],
+                'away_score' => ['El campo puntos del visitante es obligatorio.'],
+            ]]);
+    }
+
+    public function test_american_football_counts_two_points_a_win_and_one_a_draw(): void
+    {
+        $this->tournament->update(['sport' => Sport::AmericanFootball]);
+        $this->putJson($this->resultUrl(), ['home_score' => 21, 'away_score' => 14])->assertOk();
+        $this->putJson($this->resultUrl($this->tournament->fixtures()->where('round', 2)->first()), ['home_score' => 7, 'away_score' => 7])->assertOk();
+
+        $table = collect($this->getJson($this->url('/standings'))->assertOk()->json('data'))->keyBy('team.team_name');
+
+        $this->assertSame([2, 1, 1], [$table['Team Rex']['points'], $table['Halcones']['points'], $table['Águilas']['points']]);
+        $this->assertSame([21, 14, 7], [$table['Team Rex']['goals_for'], $table['Team Rex']['goals_against'], $table['Team Rex']['goal_difference']]);
     }
 }

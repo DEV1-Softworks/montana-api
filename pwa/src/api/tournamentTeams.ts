@@ -3,6 +3,7 @@ import type { OutboxEntry } from '@/lib/db'
 import { ApiError, READ_TIMEOUT_MS, request } from '@/lib/http'
 import type { NewChange } from '@/lib/outbox'
 import { isRecord } from '@/lib/records'
+import { SOCCER } from './sports'
 import type { ListedTeam, Team } from './teams'
 
 /** Where the teams in a tournament are saved on the device. */
@@ -61,6 +62,7 @@ export function addTeamToTournament(tournament: NamedTournament, team: Team): Ne
       team: {
         id: team.id,
         team_name: team.team_name,
+        sport: team.sport ?? SOCCER,
         team_logo: team.team_logo,
         foundation_date: team.foundation_date,
         brochure: team.brochure,

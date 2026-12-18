@@ -27,6 +27,8 @@ export interface Tournament {
   id: number
   league_id: number
   tournament_name: string
+  /** A code from sports. Missing from copies saved before the API sent it, when all were soccer. */
+  sport?: number
   description: string
   rules_url: string
   /** A calendar date, "2027-01-16". Null in tournaments made before it was asked for. */

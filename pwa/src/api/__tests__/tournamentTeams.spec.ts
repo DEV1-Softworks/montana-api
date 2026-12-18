@@ -48,6 +48,16 @@ describe('tournament team changes for the outbox', () => {
     })
   })
 
+  it('keeps the team’s sport, soccer when it was saved before the API sent it', () => {
+    const { sport, ...old } = teamRex
+    expect(sport).toBe(1)
+
+    expect(addTeamToTournament(torneoApertura, { ...teamRex, sport: 2 }).details).toEqual({
+      team: { ...teamRex, sport: 2 },
+    })
+    expect(addTeamToTournament(torneoApertura, old).details).toEqual({ team: teamRex })
+  })
+
   it('removes a team, with nothing to send but its address', () => {
     expect(removeTeamFromTournament(torneoApertura, teamRex)).toEqual({
       method: 'DELETE',

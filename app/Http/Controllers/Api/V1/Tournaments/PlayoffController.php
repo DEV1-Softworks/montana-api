@@ -11,25 +11,27 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 /**
  * The knockout rounds after the regular ones. Their matches are fixtures
  * like any other: they are listed, moved and given results as those are.
+ * Messages call them what the tournament's sport does.
  */
 class PlayoffController extends Controller
 {
     private const NOT_FOUND_MESSAGE = 'Torneo no encontrado.';
 
-    private const CREATE_NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede crear la liguilla de sus torneos.';
+    private const CREATE_NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede crear la %s de sus torneos.';
 
-    private const DELETE_NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede eliminar la liguilla de sus torneos.';
+    private const DELETE_NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede eliminar la %s de sus torneos.';
 
-    private const UNFINISHED_MESSAGE = 'Todos los partidos de las jornadas deben tener resultado antes de crear la liguilla.';
+    private const UNFINISHED_MESSAGE = 'Todos los partidos de las jornadas deben tener resultado antes de crear la %s.';
 
-    private const TOO_FEW_TEAMS_MESSAGE = 'El torneo no tiene suficientes equipos para esa liguilla.';
+    private const TOO_FEW_TEAMS_MESSAGE = 'El torneo no tiene suficientes equipos para esa %s.';
 
-    private const HAS_RESULTS_MESSAGE = 'La liguilla ya tiene resultados. Quítalos para poder eliminarla.';
+    private const HAS_RESULTS_MESSAGE = 'La %s ya tiene resultados. Quítalos para poder eliminarla.';
 
     /** How many teams may go on. */
     private const SIZES = [2, 4, 8, 16];
@@ -48,7 +50,7 @@ class PlayoffController extends Controller
         }
 
         if (! $tournament->league->isManagedBy($this->user())) {
-            return response()->json(['success' => false, 'message' => self::CREATE_NOT_RESPONSIBLE_MESSAGE], $this->forbiddenStatus);
+            return response()->json(['success' => false, 'message' => $this->named(self::CREATE_NOT_RESPONSIBLE_MESSAGE, $tournament)], $this->forbiddenStatus);
         }
 
         $validator = Validator::make($request->all(), ['teams' => ['required', 'integer', Rule::in(self::SIZES)]]);
@@ -62,12 +64,12 @@ class PlayoffController extends Controller
         );
 
         if (null !== $problem) {
-            return response()->json(['success' => false, 'message' => $problem], $this->conflictStatus);
+            return response()->json(['success' => false, 'message' => $this->named($problem, $tournament)], $this->conflictStatus);
         }
 
         return response()->json([
             'success' => true,
-            'message' => 'Liguilla creada correctamente.',
+            'message' => Str::ucfirst($this->named('%s creada correctamente.', $tournament)),
             'data' => $tournament->schedule()->get(),
         ], $this->successStatus);
     }
@@ -85,7 +87,7 @@ class PlayoffController extends Controller
         }
 
         if (! $tournament->league->isManagedBy($this->user())) {
-            return response()->json(['success' => false, 'message' => self::DELETE_NOT_RESPONSIBLE_MESSAGE], $this->forbiddenStatus);
+            return response()->json(['success' => false, 'message' => $this->named(self::DELETE_NOT_RESPONSIBLE_MESSAGE, $tournament)], $this->forbiddenStatus);
         }
 
         $isGone = $tournament->whileLocked(function (Tournament $tournament): bool {
@@ -99,10 +101,10 @@ class PlayoffController extends Controller
         });
 
         if (! $isGone) {
-            return response()->json(['success' => false, 'message' => self::HAS_RESULTS_MESSAGE], $this->conflictStatus);
+            return response()->json(['success' => false, 'message' => $this->named(self::HAS_RESULTS_MESSAGE, $tournament)], $this->conflictStatus);
         }
 
-        return response()->json(['success' => true, 'message' => 'Liguilla eliminada correctamente.'], $this->successStatus);
+        return response()->json(['success' => true, 'message' => Str::ucfirst($this->named('%s eliminada correctamente.', $tournament))], $this->successStatus);
     }
 
     /**
@@ -137,6 +139,14 @@ class PlayoffController extends Controller
         Playoffs::start($tournament, $teams->all());
 
         return null;
+    }
+
+    /**
+     * Puts in a message what the tournament's sport calls its playoffs.
+     */
+    private function named(string $message, Tournament $tournament): string
+    {
+        return sprintf($message, $tournament->sport->playoffsName());
     }
 
     private function user(): User

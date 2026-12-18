@@ -17,6 +17,7 @@ import {
 } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
 import { knownCode } from '@/api/profileCodes'
+import { sportName, SPORTS } from '@/api/sports'
 import { TOURNAMENT_FORMATS } from '@/api/tournamentFormats'
 import {
   createTournament,
@@ -25,6 +26,11 @@ import {
   updateTournament,
   type TournamentFields,
 } from '@/api/tournaments'
+import {
+  fetchTournamentTeams,
+  tournamentTeamsKey,
+  tournamentTeamsWithPendingChanges,
+} from '@/api/tournamentTeams'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppSelectField from '@/components/AppSelectField.vue'
@@ -65,10 +71,17 @@ const fixtures =
   tournamentId === null
     ? null
     : useAccountResource(fixturesKey(tournamentId), (token) => fetchFixtures(token, tournamentId))
+const teams =
+  tournamentId === null
+    ? null
+    : useAccountResource(tournamentTeamsKey(tournamentId), (token) =>
+        fetchTournamentTeams(token, tournamentId),
+      )
 
 onMounted(() => {
   needed.forEach((resource) => void resource.load())
   void fixtures?.load()
+  void teams?.load()
 })
 
 const schedule = computed(() =>
@@ -77,6 +90,20 @@ const schedule = computed(() =>
 )
 /** The start date and format can't change: the tournament's fixtures were made from them. */
 const isScheduled = computed(() => hasSchedule(schedule.value))
+
+/**
+ * The sport can't change: it is the one the tournament's teams play. A
+ * schedule is made of teams, so it tells as much when they can't be loaded.
+ */
+const hasTeams = computed(
+  () =>
+    isScheduled.value ||
+    tournamentTeamsWithPendingChanges(
+      teams?.data.value ?? [],
+      pendingEntries.value,
+      tournamentId ?? 0,
+    ).length > 0,
+)
 
 /** Nothing is known yet about something the screen needs. */
 const loading = computed(() => needed.some((resource) => resource.data.value === undefined))
@@ -112,6 +139,7 @@ const tournament = computed(() =>
 
 const form = reactive({
   name: '',
+  sport: null as number | null,
   description: '',
   startDate: '',
   format: null as number | null,
@@ -131,6 +159,7 @@ watch(
     }
 
     form.name = current.tournament_name
+    form.sport = knownCode(SPORTS, current.sport)
     form.description = current.description
     form.startDate = current.start_date ?? ''
     form.format = knownCode(TOURNAMENT_FORMATS, current.format)
@@ -140,6 +169,12 @@ watch(
 )
 
 // Found out after the user changed them: back to what they have to be.
+watch(hasTeams, (settled) => {
+  if (settled && tournament.value) {
+    form.sport = knownCode(SPORTS, tournament.value.sport)
+  }
+})
+
 watch(isScheduled, (scheduled) => {
   if (scheduled && tournament.value) {
     form.startDate = tournament.value.start_date ?? ''
@@ -180,6 +215,12 @@ function validated(): TournamentFields | null {
     errors.description = `La descripción puede tener hasta ${MAX_LENGTH} caracteres.`
   }
 
+  const sport = knownCode(SPORTS, form.sport)
+
+  if (sport === null) {
+    errors.sport = 'Elige el deporte del torneo.'
+  }
+
   if (!isCalendarDate(form.startDate)) {
     errors.startDate = 'Elige la fecha de inicio.'
   }
@@ -200,12 +241,13 @@ function validated(): TournamentFields | null {
 
   fieldErrors.value = errors
 
-  if (format === null || Object.keys(errors).length > 0) {
+  if (sport === null || format === null || Object.keys(errors).length > 0) {
     return null
   }
 
   return {
     tournament_name: form.name,
+    sport,
     description: form.description,
     rules_url: form.rulesUrl,
     start_date: form.startDate,
@@ -219,6 +261,7 @@ function isUnchanged(fields: TournamentFields): boolean {
   return (
     current !== undefined &&
     current.tournament_name === fields.tournament_name &&
+    current.sport === fields.sport &&
     current.description === fields.description &&
     current.rules_url === fields.rules_url &&
     current.start_date === fields.start_date &&
@@ -322,6 +365,18 @@ async function remove(): Promise<void> {
           label="Nombre del torneo"
           required
           :error="fieldErrors.name"
+        />
+        <div v-if="hasTeams && tournament">
+          <p class="muted">{{ sportName(tournament.sport) }}</p>
+          <p class="muted">Para cambiar el deporte, quita antes los equipos del torneo.</p>
+        </div>
+        <AppSelectField
+          v-else
+          v-model="form.sport"
+          label="Deporte"
+          :options="SPORTS"
+          required
+          :error="fieldErrors.sport"
         />
         <AppTextField
           v-model="form.description"

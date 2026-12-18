@@ -98,7 +98,11 @@ function rulesUrl(tournament: ListedTournament): string | undefined {
           <h3 class="tournament__name">{{ tournament.tournament_name }}</h3>
           <p v-if="tournament.pending" class="muted">Por enviar</p>
           <p v-if="tournament.description">{{ tournament.description }}</p>
-          <TournamentFacts :start-date="tournament.start_date" :format="tournament.format" />
+          <TournamentFacts
+            :sport="tournament.sport"
+            :start-date="tournament.start_date"
+            :format="tournament.format"
+          />
           <a
             v-if="rulesUrl(tournament)"
             :href="rulesUrl(tournament)"

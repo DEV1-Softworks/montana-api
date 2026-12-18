@@ -11,15 +11,20 @@ import {
   teamsIn,
   type Schedule,
 } from '@/api/fixtures'
+import { sportRules } from '@/api/sports'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppSelectField from '@/components/AppSelectField.vue'
 import { isOnline } from '@/lib/connectivity'
 import { enqueue } from '@/lib/outbox'
 
-/** Creates and deletes a tournament's playoffs. Their matches are listed with the rest. */
+/**
+ * Creates and deletes a tournament's playoffs. Their matches are listed
+ * with the rest. What they are called, and how a draw is settled in them,
+ * is up to the tournament's sport.
+ */
 const props = defineProps<{
-  tournament: { id: number; tournament_name: string }
+  tournament: { id: number; tournament_name: string; sport?: number }
   schedule: Schedule
   canManage: boolean
 }>()
@@ -31,6 +36,13 @@ const sizes = computed(() =>
       teams === 2 ? '2 equipos: solo la final' : `${teams} equipos: desde ${from.toLowerCase()}`,
   })),
 )
+const rules = computed(() => sportRules(props.tournament.sport))
+/** "Liguilla" or "Postemporada". */
+const title = computed(() => {
+  const name = rules.value.playoffsName
+
+  return name.charAt(0).toUpperCase() + name.slice(1)
+})
 const picked = ref<number | null>(null)
 /** Until the user picks: as many as leave someone out, so the rounds before count for something. */
 const size = computed({
@@ -66,12 +78,12 @@ async function remove(): Promise<void> {
   <AppAlert v-if="schedule.creatingPlayoffs" tone="info">
     {{
       isOnline
-        ? 'Creando la liguilla…'
-        : 'Sin señal: la liguilla se creará en cuanto vuelva la conexión.'
+        ? `Creando la ${rules.playoffsName}…`
+        : `Sin señal: la ${rules.playoffsName} se creará en cuanto vuelva la conexión.`
     }}
   </AppAlert>
   <section v-else-if="canManage && !isStarted" class="card" aria-labelledby="playoffs-title">
-    <h2 id="playoffs-title" class="card__title">Liguilla</h2>
+    <h2 id="playoffs-title" class="card__title">{{ title }}</h2>
     <template v-if="hasPlayoffs(schedule)">
       <p class="muted">
         Elimínala para cambiar el número de equipos o corregir los resultados de las jornadas.
@@ -82,10 +94,12 @@ async function remove(): Promise<void> {
         block
         @click="confirmingDelete = true"
       >
-        Eliminar liguilla
+        Eliminar {{ rules.playoffsName }}
       </AppButton>
       <div v-else class="confirm">
-        <p>¿Eliminar la liguilla? Los partidos de las jornadas se quedan como están.</p>
+        <p>
+          ¿Eliminar la {{ rules.playoffsName }}? Los partidos de las jornadas se quedan como están.
+        </p>
         <div class="confirm__actions">
           <AppButton @click="remove">Sí, eliminar</AppButton>
           <AppButton variant="secondary" @click="confirmingDelete = false">Cancelar</AppButton>
@@ -98,14 +112,15 @@ async function remove(): Promise<void> {
     <form v-else class="stack" novalidate @submit.prevent="create">
       <p>
         Pasan los primeros de la tabla y el mejor juega contra el último que pasó. Es un solo
-        partido en casa del mejor ubicado y, si empatan, hay penales.
+        partido en casa del mejor ubicado y, si empatan,
+        {{ rules.hasPenalties ? 'hay penales' : 'se juega tiempo extra hasta que alguien gane' }}.
       </p>
       <AppSelectField v-model="size" label="¿Cuántos equipos pasan?" :options="sizes" required />
       <p class="muted">
         Si varios equipos comparten un lugar en la tabla, Montana sortea su orden. Mientras haya
-        liguilla no podrás cambiar los resultados de las jornadas.
+        {{ rules.playoffsName }} no podrás cambiar los resultados de las jornadas.
       </p>
-      <AppButton type="submit" block>Crear liguilla</AppButton>
+      <AppButton type="submit" block>Crear {{ rules.playoffsName }}</AppButton>
     </form>
   </section>
 </template>
