@@ -21,6 +21,7 @@ class Fixture extends Model
         'round',
         'stage',
         'bracket_position',
+        'leg',
         'home_team_id',
         'away_team_id',
         'match_date',
@@ -49,6 +50,7 @@ class Fixture extends Model
             'round' => 'integer',
             'stage' => Stage::class,
             'bracket_position' => 'integer',
+            'leg' => 'integer',
             'home_team_id' => 'integer',
             'away_team_id' => 'integer',
             'match_date' => 'date:Y-m-d',
@@ -121,7 +123,8 @@ class Fixture extends Model
 
     /**
      * The team that won it, on penalties if it came to that. Null without a
-     * result, or after a draw.
+     * result, or after a draw. A two-legged tie is won over both matches
+     * (see Playoffs::advance).
      */
     public function winnerId(): ?int
     {

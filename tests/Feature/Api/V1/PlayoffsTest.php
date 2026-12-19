@@ -76,28 +76,35 @@ class PlayoffsTest extends TestCase
         return "/api/v1/tournaments/{$this->tournament->id}{$rest}";
     }
 
-    private function createPlayoffs(int $teams): TestResponse
+    /**
+     * @param  array<string, mixed>  $played  how the ties are: legs, final_legs, third_place
+     */
+    private function createPlayoffs(int $teams, array $played = []): TestResponse
     {
-        return $this->postJson($this->url(), ['teams' => $teams]);
-    }
-
-    private function match(int $stage, int $position): ?Fixture
-    {
-        return $this->tournament->fixtures()->where('stage', $stage)->where('bracket_position', $position)->first();
-    }
-
-    private function resultUrl(int $stage, int $position): string
-    {
-        return $this->url('/fixtures/'.$this->match($stage, $position)->id.'/result');
-    }
-
-    private function record(int $stage, int $position, int $home, int $away): TestResponse
-    {
-        return $this->putJson($this->resultUrl($stage, $position), ['home_score' => $home, 'away_score' => $away]);
+        return $this->postJson($this->url(), ['teams' => $teams, ...$played]);
     }
 
     /**
-     * The matches of a stage, e.g. "Equipo 1 - Equipo 4".
+     * @param  int  $leg  1 or 2 in a tie of two matches
+     */
+    private function match(int $stage, int $position, int $leg = 0): ?Fixture
+    {
+        return $this->tournament->fixtures()->where('stage', $stage)->where('bracket_position', $position)->where('leg', $leg)->first();
+    }
+
+    private function resultUrl(int $stage, int $position, int $leg = 0): string
+    {
+        return $this->url('/fixtures/'.$this->match($stage, $position, $leg)->id.'/result');
+    }
+
+    private function record(int $stage, int $position, int $home, int $away, int $leg = 0): TestResponse
+    {
+        return $this->putJson($this->resultUrl($stage, $position, $leg), ['home_score' => $home, 'away_score' => $away]);
+    }
+
+    /**
+     * The matches of a stage, e.g. "Equipo 1 - Equipo 4", the first leg of
+     * a tie before its second.
      *
      * @return list<string>
      */
@@ -107,6 +114,7 @@ class PlayoffsTest extends TestCase
             ->with(['homeTeam', 'awayTeam'])
             ->where('stage', $stage)
             ->orderBy('bracket_position')
+            ->orderBy('leg')
             ->get()
             ->map(fn (Fixture $fixture): string => "{$fixture->homeTeam->team_name} - {$fixture->awayTeam->team_name}")
             ->all();
@@ -328,6 +336,374 @@ class PlayoffsTest extends TestCase
 
         $this->deleteJson($this->resultUrl(5, 1))->assertOk();
         $this->record(4, 1, 0, 1)->assertOk();
+    }
+
+    // A match for third place
+
+    public function test_the_teams_that_lose_the_semifinals_play_for_third_place(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['third_place' => true])->assertOk()->assertJsonCount(6 + 2, 'data');
+
+        // Not until both are known.
+        $this->record(4, 1, 1, 0)->assertOk()->assertJsonCount(2, 'data');
+        $this->assertSame([], $this->pairs(6));
+        $this->record(4, 2, 0, 1)->assertOk()->assertJsonCount(4, 'data');
+
+        // The better one at home, as in the final.
+        $this->assertSame(['Equipo 1 - Equipo 3'], $this->pairs(5));
+        $this->assertSame(['Equipo 2 - Equipo 4'], $this->pairs(6));
+
+        // Listed before the final, and played on its day.
+        [$third, $final] = [$this->match(6, 1), $this->match(5, 1)];
+        $this->assertSame([7, '2027-03-06', 0], [$third->round, $third->match_date->toDateString(), $third->leg]);
+        $this->assertSame([8, '2027-03-06'], [$final->round, $final->match_date->toDateString()]);
+    }
+
+    public function test_there_is_no_match_for_third_place_unless_it_was_asked_for(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4)->assertOk();
+
+        $this->record(4, 1, 1, 0)->assertOk();
+        $this->record(4, 2, 1, 0)->assertOk()->assertJsonCount(3, 'data');
+
+        $this->assertSame([], $this->pairs(6));
+        $this->assertSame(7, $this->match(5, 1)->round);
+    }
+
+    public function test_third_place_is_only_played_after_the_semifinals(): void
+    {
+        $this->playRegularRounds(8);
+        $this->createPlayoffs(8, ['third_place' => true])->assertOk();
+
+        foreach ([1, 2, 3, 4] as $position) {
+            $this->record(3, $position, 1, 0)->assertOk();
+        }
+
+        $this->assertSame([], $this->pairs(6));
+
+        $this->record(4, 1, 1, 0)->assertOk();
+        $this->record(4, 2, 1, 0)->assertOk();
+
+        $this->assertSame(['Equipo 3 - Equipo 4'], $this->pairs(6));
+        $this->assertSame(['Equipo 1 - Equipo 2'], $this->pairs(5));
+    }
+
+    public function test_the_match_for_third_place_follows_the_semifinals(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['third_place' => true])->assertOk();
+        $this->record(4, 1, 1, 0)->assertOk();
+        $this->record(4, 2, 1, 0)->assertOk();
+        $third = $this->match(6, 1);
+        $third->update(['field_name' => 'Cancha 2']);
+        $this->assertSame(['Equipo 3 - Equipo 4'], $this->pairs(6));
+
+        // Equipo 4 wins after all: Equipo 1 plays for third place instead.
+        $this->record(4, 1, 0, 1)->assertOk();
+
+        $this->assertSame(['Equipo 1 - Equipo 3'], $this->pairs(6));
+        $this->assertSame([$third->id, 'Cancha 2'], [$this->match(6, 1)->id, $this->match(6, 1)->field_name]);
+
+        $this->deleteJson($this->resultUrl(4, 2))->assertOk()->assertJsonCount(2, 'data');
+        $this->assertSame([], $this->pairs(6));
+        $this->assertSame([], $this->pairs(5));
+    }
+
+    public function test_a_semifinal_cannot_change_once_the_match_for_third_place_has_a_result(): void
+    {
+        $message = ['success' => false, 'message' => 'El partido por el tercer lugar ya tiene resultado. Quítalo para poder cambiar este.'];
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['third_place' => true])->assertOk();
+        $this->record(4, 1, 1, 0)->assertOk();
+        $this->record(4, 2, 1, 0)->assertOk();
+        $this->record(6, 1, 2, 1)->assertOk()->assertJsonCount(4, 'data');
+
+        $this->record(4, 1, 0, 1)->assertConflict()->assertExactJson($message);
+        $this->deleteJson($this->resultUrl(4, 2))->assertConflict()->assertExactJson($message);
+
+        // It decides nothing else: the final is still played, and can be corrected.
+        $this->record(5, 1, 1, 0)->assertOk();
+        $this->record(5, 1, 0, 1)->assertOk();
+        $this->record(6, 1, 0, 1)->assertOk();
+        $this->assertSame(['Equipo 1 - Equipo 2'], $this->pairs(5));
+
+        $this->deleteJson($this->resultUrl(6, 1))->assertOk();
+        $this->record(4, 1, 0, 1)
+            ->assertConflict()
+            ->assertExactJson(['success' => false, 'message' => 'El siguiente partido de la liguilla ya tiene resultado. Quítalo para poder cambiar este.']);
+    }
+
+    public function test_the_match_for_third_place_cannot_end_in_a_draw(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['third_place' => true])->assertOk();
+        $this->record(4, 1, 1, 0)->assertOk();
+        $this->record(4, 2, 1, 0)->assertOk();
+        $url = $this->resultUrl(6, 1);
+
+        $this->putJson($url, ['home_score' => 1, 'away_score' => 1])
+            ->assertBadRequest()
+            ->assertJsonPath('error.home_penalties.0', 'En la liguilla no puede haber empate: escribe los penales.');
+        $this->putJson($url, ['home_score' => 1, 'away_score' => 1, 'home_penalties' => 2, 'away_penalties' => 4])->assertOk();
+
+        $this->assertSame($this->teams[3]->id, $this->match(6, 1)->winnerId());
+    }
+
+    public function test_a_final_alone_leaves_nobody_to_play_for_third_place(): void
+    {
+        $this->playRegularRounds(4);
+
+        $this->createPlayoffs(2, ['third_place' => true])
+            ->assertBadRequest()
+            ->assertExactJson(['success' => false, 'error' => [
+                'third_place' => ['El partido por el tercer lugar es entre los que pierden las semifinales: elige al menos 4 equipos.'],
+            ]]);
+        $this->assertSame([], $this->pairs(5));
+
+        $this->createPlayoffs(2, ['third_place' => false])->assertOk();
+    }
+
+    public function test_deleted_playoffs_take_how_they_were_played_with_them(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['legs' => 2, 'final_legs' => 2, 'third_place' => true])->assertOk();
+        $this->assertCount(4, $this->pairs(4));
+        $this->deleteJson($this->url())->assertOk();
+
+        $this->createPlayoffs(4)->assertOk();
+        $this->record(4, 1, 1, 0)->assertOk();
+        $this->record(4, 2, 1, 0)->assertOk();
+
+        $this->assertCount(2, $this->pairs(4));
+        $this->assertSame(['Equipo 1 - Equipo 2'], $this->pairs(5));
+        $this->assertSame([], $this->pairs(6));
+    }
+
+    // Ties of two matches
+
+    public function test_a_tie_can_be_two_matches_with_the_second_at_the_better_teams_home(): void
+    {
+        $this->playRegularRounds(4);
+
+        $response = $this->createPlayoffs(4, ['legs' => 2])->assertOk()->assertJsonCount(6 + 4, 'data');
+
+        $this->assertSame(['Equipo 4 - Equipo 1', 'Equipo 1 - Equipo 4', 'Equipo 3 - Equipo 2', 'Equipo 2 - Equipo 3'], $this->pairs(4));
+
+        // In the same round, a week apart.
+        $semifinals = collect($response->json('data'))->where('stage', 4)->map(fn (array $fixture): array => [
+            $fixture['round'], $fixture['bracket_position'], $fixture['leg'], $fixture['match_date'],
+        ])->values()->all();
+        $this->assertSame([[6, 1, 1, '2027-02-27'], [6, 2, 1, '2027-02-27'], [6, 1, 2, '2027-03-06'], [6, 2, 2, '2027-03-06']], $semifinals);
+    }
+
+    public function test_whoever_scores_more_over_both_matches_goes_on(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['legs' => 2])->assertOk();
+
+        // Equipo 4 wins at home and loses by more away.
+        $this->record(4, 1, 2, 0, 1)->assertOk()->assertJsonCount(4, 'data');
+        $this->record(4, 1, 3, 0, 2)->assertOk();
+        $this->assertSame([], $this->pairs(5));
+
+        // A first leg can end in a draw. Equipo 3 then wins away.
+        $this->record(4, 2, 1, 1, 1)->assertOk();
+        $this->assertNull($this->match(4, 2, 1)->home_penalties);
+        $this->record(4, 2, 0, 1, 2)->assertOk()->assertJsonCount(5, 'data');
+
+        // The final is one match unless it was asked for too, a week after the second legs.
+        $this->assertSame(['Equipo 1 - Equipo 3'], $this->pairs(5));
+        $final = $this->match(5, 1);
+        $this->assertSame([7, 0, '2027-03-13'], [$final->round, $final->leg, $final->match_date->toDateString()]);
+    }
+
+    public function test_a_tie_that_is_level_over_both_matches_goes_to_penalties(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['legs' => 2])->assertOk();
+        $missing = 'El marcador global no puede quedar empatado: escribe los penales.';
+
+        // 1–0 and 1–2: two each.
+        $this->record(4, 1, 1, 0, 1)->assertOk();
+        $this->record(4, 1, 2, 1, 2)
+            ->assertBadRequest()
+            ->assertExactJson(['success' => false, 'error' => ['home_penalties' => [$missing], 'away_penalties' => [$missing]]]);
+        $this->putJson($this->resultUrl(4, 1, 2), ['home_score' => 2, 'away_score' => 1, 'home_penalties' => 3, 'away_penalties' => 3])
+            ->assertBadRequest()
+            ->assertExactJson(['success' => false, 'error' => ['away_penalties' => ['Los penales no pueden terminar en empate.']]]);
+        $this->putJson($this->resultUrl(4, 1, 2), ['home_score' => 2, 'away_score' => 1, 'home_penalties' => 3, 'away_penalties' => 5])->assertOk();
+        $this->assertSame([3, 5], [$this->match(4, 1, 2)->home_penalties, $this->match(4, 1, 2)->away_penalties]);
+
+        // A second leg that ends in a draw decides the tie when the first didn't.
+        $this->record(4, 2, 0, 2, 1)->assertOk();
+        $this->putJson($this->resultUrl(4, 2, 2), ['home_score' => 1, 'away_score' => 1, 'home_penalties' => 0, 'away_penalties' => 4])->assertOk();
+        $this->assertNull($this->match(4, 2, 2)->home_penalties);
+
+        // Equipo 4 on penalties, Equipo 2 by 3 to 1.
+        $this->assertSame(['Equipo 2 - Equipo 4'], $this->pairs(5));
+    }
+
+    public function test_the_second_leg_waits_for_the_first(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['legs' => 2])->assertOk();
+
+        $this->record(4, 1, 1, 0, 2)
+            ->assertConflict()
+            ->assertExactJson(['success' => false, 'message' => 'Registra primero el resultado del partido de ida.']);
+        $this->assertNull($this->match(4, 1, 2)->home_score);
+
+        // Taking back a result it never had is fine, as with any match.
+        $this->deleteJson($this->resultUrl(4, 1, 2))->assertOk();
+
+        $this->record(4, 1, 0, 0, 1)->assertOk();
+        $this->record(4, 1, 1, 0, 2)->assertOk();
+    }
+
+    public function test_the_first_leg_cannot_change_once_the_second_has_a_result(): void
+    {
+        $message = ['success' => false, 'message' => 'El partido de vuelta ya tiene resultado. Quítalo para poder cambiar el de ida.'];
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['legs' => 2])->assertOk();
+        $this->record(4, 1, 1, 0, 1)->assertOk();
+        $this->record(4, 1, 3, 0, 2)->assertOk();
+
+        $this->record(4, 1, 5, 0, 1)->assertConflict()->assertExactJson($message);
+        $this->deleteJson($this->resultUrl(4, 1, 1))->assertConflict()->assertExactJson($message);
+
+        $this->deleteJson($this->resultUrl(4, 1, 2))->assertOk();
+        $this->record(4, 1, 5, 0, 1)->assertOk();
+    }
+
+    public function test_correcting_a_tie_of_two_matches_changes_who_goes_on(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['legs' => 2])->assertOk();
+
+        foreach ([1, 2] as $position) {
+            $this->record(4, $position, 0, 0, 1)->assertOk();
+            $this->record(4, $position, 1, 0, 2)->assertOk();
+        }
+
+        $this->assertSame(['Equipo 1 - Equipo 2'], $this->pairs(5));
+
+        $this->record(4, 1, 0, 1, 2)->assertOk();
+        $this->assertSame(['Equipo 2 - Equipo 4'], $this->pairs(5));
+
+        // Without its second leg nobody has won it.
+        $this->deleteJson($this->resultUrl(4, 1, 2))->assertOk();
+        $this->assertSame([], $this->pairs(5));
+
+        // Once the final has a result, neither leg of the ties before can change.
+        $this->record(4, 1, 1, 0, 2)->assertOk();
+        $this->record(5, 1, 1, 0)->assertOk();
+        $this->record(4, 2, 0, 1, 2)
+            ->assertConflict()
+            ->assertExactJson(['success' => false, 'message' => 'El siguiente partido de la liguilla ya tiene resultado. Quítalo para poder cambiar este.']);
+        $this->record(4, 2, 2, 2, 1)->assertConflict();
+        $this->assertSame(['Equipo 1 - Equipo 2'], $this->pairs(5));
+    }
+
+    public function test_a_team_that_misses_the_second_leg_of_a_level_tie_is_out(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['legs' => 2])->assertOk();
+
+        // Equipo 4 wins 3–0 and then doesn't show up: three each, and no penalties.
+        $this->record(4, 1, 3, 0, 1)->assertOk();
+        $this->putJson($this->resultUrl(4, 1, 2), ['no_show_team_id' => $this->teams[3]->id])->assertOk();
+
+        // Equipo 3 misses the first leg and wins the second by more.
+        $this->putJson($this->resultUrl(4, 2, 1), ['no_show_team_id' => $this->teams[2]->id])->assertOk();
+        $this->record(4, 2, 0, 4, 2)->assertOk();
+
+        $this->assertSame(['Equipo 1 - Equipo 3'], $this->pairs(5));
+    }
+
+    public function test_the_final_can_be_two_matches_too(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['legs' => 2, 'final_legs' => 2, 'third_place' => true])->assertOk();
+
+        foreach ([1, 2] as $position) {
+            $this->record(4, $position, 0, 0, 1)->assertOk();
+            $this->record(4, $position, 1, 0, 2)->assertOk();
+        }
+
+        // Third place is always one match.
+        $this->assertSame(['Equipo 3 - Equipo 4'], $this->pairs(6));
+        $this->assertSame(['Equipo 2 - Equipo 1', 'Equipo 1 - Equipo 2'], $this->pairs(5));
+
+        $days = fn (int $stage): array => $this->tournament->fixtures()->where('stage', $stage)->orderBy('leg')->get()
+            ->map(fn (Fixture $fixture): array => [$fixture->round, $fixture->leg, $fixture->match_date->toDateString()])
+            ->all();
+        $this->assertSame([[7, 0, '2027-03-13']], $days(6));
+        $this->assertSame([[8, 1, '2027-03-13'], [8, 2, '2027-03-20']], $days(5));
+
+        $this->record(5, 1, 1, 1, 1)->assertOk();
+        $this->record(5, 1, 0, 2, 2)->assertOk()->assertJsonCount(7, 'data');
+    }
+
+    public function test_only_the_final_can_be_two_matches(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['final_legs' => 2])->assertOk();
+        $this->assertSame(['Equipo 1 - Equipo 4', 'Equipo 2 - Equipo 3'], $this->pairs(4));
+
+        $this->record(4, 1, 1, 0)->assertOk();
+        $this->record(4, 2, 1, 0)->assertOk();
+
+        $this->assertSame(['Equipo 2 - Equipo 1', 'Equipo 1 - Equipo 2'], $this->pairs(5));
+    }
+
+    public function test_a_final_alone_can_be_two_matches(): void
+    {
+        $this->playRegularRounds(2);
+
+        // There are no ties before it to play twice.
+        $this->createPlayoffs(2, ['legs' => 2])->assertOk()->assertJsonCount(1 + 1, 'data');
+        $this->deleteJson($this->url())->assertOk();
+
+        $this->createPlayoffs(2, ['final_legs' => 2])->assertOk()->assertJsonCount(1 + 2, 'data');
+        $this->assertSame(['Equipo 2 - Equipo 1', 'Equipo 1 - Equipo 2'], $this->pairs(5));
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: array<string, list<string>>}>
+     */
+    public static function badTiesProvider(): array
+    {
+        return [
+            'three matches' => [['legs' => 3], ['legs' => ['El valor del campo partidos por serie no es válido.']]],
+            'no final' => [['final_legs' => 0], ['final_legs' => ['El valor del campo partidos de la final no es válido.']]],
+            'not yes or no' => [['third_place' => 'quizá'], ['third_place' => ['El campo partido por el tercer lugar debe ser verdadero o falso.']]],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $played
+     * @param  array<string, list<string>>  $errors
+     */
+    #[DataProvider('badTiesProvider')]
+    public function test_ties_are_one_match_or_two(array $played, array $errors): void
+    {
+        $this->playRegularRounds(4);
+
+        $this->createPlayoffs(4, $played)->assertBadRequest()->assertExactJson(['success' => false, 'error' => $errors]);
+        $this->assertSame([], $this->pairs(4));
+    }
+
+    public function test_how_the_playoffs_are_played_is_not_sent_with_the_tournament(): void
+    {
+        $this->playRegularRounds(4);
+        $this->createPlayoffs(4, ['legs' => 2, 'third_place' => true])->assertOk();
+
+        $tournament = $this->getJson("/api/v1/leagues/{$this->tournament->league_id}/tournaments")->assertOk()->json('data.0');
+
+        $this->assertSame($this->tournament->id, $tournament['id']);
+        $this->assertSame([], array_values(array_filter(array_keys($tournament), fn (string $key): bool => str_starts_with($key, 'playoff'))));
     }
 
     // Penalties
@@ -566,6 +942,23 @@ class PlayoffsTest extends TestCase
         $this->record(4, 1, 3, 0)
             ->assertConflict()
             ->assertExactJson(['success' => false, 'message' => 'El siguiente partido de la postemporada ya tiene resultado. Quítalo para poder cambiar este.']);
+    }
+
+    public function test_american_football_plays_the_second_leg_until_someone_is_ahead(): void
+    {
+        $this->tournament->update(['sport' => Sport::AmericanFootball]);
+        $this->playRegularRounds(2);
+        $this->createPlayoffs(2, ['final_legs' => 2])->assertOk();
+
+        $this->record(5, 1, 14, 14, 1)->assertOk();
+        $this->putJson($this->resultUrl(5, 1, 2), ['home_score' => 7, 'away_score' => 7, 'home_penalties' => 4, 'away_penalties' => 3])
+            ->assertBadRequest()
+            ->assertExactJson(['success' => false, 'error' => [
+                'away_score' => ['El marcador global no puede quedar empatado: escribe el marcador con el tiempo extra.'],
+            ]]);
+
+        $this->record(5, 1, 7, 10, 2)->assertOk();
+        $this->assertNull($this->match(5, 1, 2)->home_penalties);
     }
 
     public function test_a_regular_draw_is_fine_in_american_football(): void

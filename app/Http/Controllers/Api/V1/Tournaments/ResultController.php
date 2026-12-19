@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Tournaments;
 
+use App\Enums\Stage;
 use App\Http\Controllers\Controller;
 use App\Models\Fixture;
 use App\Models\Tournament;
@@ -30,9 +31,19 @@ class ResultController extends Controller
 
     private const SETTLED_MESSAGE = 'El siguiente partido de la %s ya tiene resultado. Quítalo para poder cambiar este.';
 
+    private const THIRD_PLACE_SETTLED_MESSAGE = 'El partido por el tercer lugar ya tiene resultado. Quítalo para poder cambiar este.';
+
+    private const SECOND_LEG_SETTLED_MESSAGE = 'El partido de vuelta ya tiene resultado. Quítalo para poder cambiar el de ida.';
+
+    private const FIRST_LEG_FIRST_MESSAGE = 'Registra primero el resultado del partido de ida.';
+
     private const NEEDS_PENALTIES_MESSAGE = 'En la %s no puede haber empate: escribe los penales.';
 
     private const NEEDS_A_WINNER_MESSAGE = 'En la %s no puede haber empate: escribe el marcador con el tiempo extra.';
+
+    private const LEVEL_NEEDS_PENALTIES_MESSAGE = 'El marcador global no puede quedar empatado: escribe los penales.';
+
+    private const LEVEL_NEEDS_A_WINNER_MESSAGE = 'El marcador global no puede quedar empatado: escribe el marcador con el tiempo extra.';
 
     private const MAX_SCORE = 99;
 
@@ -46,17 +57,28 @@ class ResultController extends Controller
 
     /**
      * Takes either both scores, or the team that didn't show up, which
-     * loses by its sport's score. A playoff match can't end in a draw: it
-     * takes the penalties too in the sports that have them, and is refused
-     * in the others. It replaces any result the match had.
+     * loses by its sport's score. A playoff tie can't end level: the match
+     * that decides it takes the penalties too in the sports that have
+     * them, and is refused in the others. In a tie of two matches that is
+     * the second, by the score over both, so the first can end in a draw
+     * and has to have its result before. It replaces any result the match
+     * had.
      */
     public function recordResult(int $id, int $fixtureId, Request $request): JsonResponse
     {
         return $this->change($id, $fixtureId, function (Fixture $fixture) use ($request): JsonResponse {
             $sport = $fixture->tournament->sport;
-            $needsPenalties = sprintf(self::NEEDS_PENALTIES_MESSAGE, $sport->playoffsName());
+            $firstLeg = Playoffs::firstLegOf($fixture);
 
-            $validator = Validator::make($request->all(), $this->rules($fixture, $request), [
+            if (null !== $firstLeg && null === $firstLeg->home_score) {
+                return response()->json(['success' => false, 'message' => self::FIRST_LEG_FIRST_MESSAGE], $this->conflictStatus);
+            }
+
+            $needsPenalties = null === $firstLeg
+                ? sprintf(self::NEEDS_PENALTIES_MESSAGE, $sport->playoffsName())
+                : self::LEVEL_NEEDS_PENALTIES_MESSAGE;
+
+            $validator = Validator::make($request->all(), $this->rules($fixture, $firstLeg, $request), [
                 'no_show_team_id.in' => 'Ese equipo no juega este partido.',
                 'home_penalties.required' => $needsPenalties,
                 'away_penalties.required' => $needsPenalties,
@@ -84,9 +106,10 @@ class ResultController extends Controller
     }
 
     /**
+     * @param  Fixture|null  $firstLeg  of the tie this match is the second leg of
      * @return array<string, list<mixed>>
      */
-    private function rules(Fixture $fixture, Request $request): array
+    private function rules(Fixture $fixture, ?Fixture $firstLeg, Request $request): array
     {
         if ($request->filled('no_show_team_id')) {
             return ['no_show_team_id' => ['integer', Rule::in([$fixture->home_team_id, $fixture->away_team_id])]];
@@ -95,18 +118,22 @@ class ResultController extends Controller
         $goals = ['required', 'integer', 'between:0,'.self::MAX_SCORE];
         $rules = ['home_score' => $goals, 'away_score' => $goals];
 
-        $isDraw = $request->filled(['home_score', 'away_score']) && $request->integer('home_score') === $request->integer('away_score');
+        // What each team brings from the first leg, where they played on
+        // the other side.
+        $isLevel = $request->filled(['home_score', 'away_score'])
+            && $request->integer('home_score') + (int) $firstLeg?->away_score === $request->integer('away_score') + (int) $firstLeg?->home_score;
 
-        // Penalties sent with any other score, or in the regular rounds,
-        // don't count.
-        if (! $fixture->isPlayoff() || ! $isDraw) {
+        // Penalties sent with any other score, in the regular rounds or in
+        // a first leg don't count.
+        if (! $fixture->isPlayoff() || 1 === $fixture->leg || ! $isLevel) {
             return $rules;
         }
 
         $sport = $fixture->tournament->sport;
 
         if (! $sport->hasPenalties()) {
-            $refuse = fn (string $attribute, mixed $value, Closure $fail) => $fail(sprintf(self::NEEDS_A_WINNER_MESSAGE, $sport->playoffsName()));
+            $message = null === $firstLeg ? sprintf(self::NEEDS_A_WINNER_MESSAGE, $sport->playoffsName()) : self::LEVEL_NEEDS_A_WINNER_MESSAGE;
+            $refuse = fn (string $attribute, mixed $value, Closure $fail) => $fail($message);
 
             return [...$rules, 'away_score' => [...$goals, $refuse]];
         }
@@ -181,10 +208,13 @@ class ResultController extends Controller
 
             // The teams in the playoffs came from the regular results, and
             // each playoff match from the ones before it.
+            $settledBy = Playoffs::settledBy($fixture);
             $problem = match (true) {
                 ! $fixture->isPlayoff() && $tournament->fixtures()->playoffs()->exists() => self::HAS_PLAYOFFS_MESSAGE,
-                Playoffs::isSettled($fixture) => self::SETTLED_MESSAGE,
-                default => null,
+                null === $settledBy => null,
+                $settledBy->stage === $fixture->stage => self::SECOND_LEG_SETTLED_MESSAGE,
+                Stage::ThirdPlace === $settledBy->stage => self::THIRD_PLACE_SETTLED_MESSAGE,
+                default => self::SETTLED_MESSAGE,
             };
 
             if (null !== $problem) {

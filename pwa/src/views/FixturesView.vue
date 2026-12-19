@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import {
+  aggregateSummary,
   champion,
   deleteFixtures,
   fetchFixtures,
@@ -10,6 +11,7 @@ import {
   fixtureTitle,
   generateFixtures,
   hasResults,
+  legName,
   missingTeam,
   resultLock,
   rounds,
@@ -176,7 +178,12 @@ async function remove(): Promise<void> {
             <p v-if="missingTeam(fixture)" class="muted">
               {{ missingTeam(fixture)?.team_name }} no se presentó.
             </p>
-            <p class="muted">{{ whenAndWhere(fixture) }}</p>
+            <p v-if="aggregateSummary(fixture, schedule.fixtures)">
+              {{ aggregateSummary(fixture, schedule.fixtures) }}
+            </p>
+            <p class="muted">
+              {{ [legName(fixture), whenAndWhere(fixture)].filter(Boolean).join(' · ') }}
+            </p>
             <p v-if="fixture.pending" class="muted">Por enviar</p>
             <div v-if="canManage" class="fixture__actions">
               <AppButton

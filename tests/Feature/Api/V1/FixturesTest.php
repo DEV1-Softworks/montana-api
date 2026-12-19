@@ -99,13 +99,13 @@ class FixturesTest extends TestCase
 
         $this->assertEqualsCanonicalizing(
             [
-                'id', 'tournament_id', 'round', 'stage', 'bracket_position', 'match_date', 'match_time', 'field_name', 'home_score',
+                'id', 'tournament_id', 'round', 'stage', 'bracket_position', 'leg', 'match_date', 'match_time', 'field_name', 'home_score',
                 'away_score', 'home_penalties', 'away_penalties', 'no_show_team_id', 'home_team', 'away_team',
             ],
             array_keys($fixture),
         );
         $this->assertSame($this->tournament->id, $fixture['tournament_id']);
-        $this->assertSame([1, null], [$fixture['stage'], $fixture['bracket_position']]);
+        $this->assertSame([1, null, 0], [$fixture['stage'], $fixture['bracket_position'], $fixture['leg']]);
         $this->assertNull($fixture['match_time']);
         $this->assertNull($fixture['field_name']);
         $this->assertNull($fixture['home_score']);

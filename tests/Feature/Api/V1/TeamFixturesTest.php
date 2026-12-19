@@ -66,6 +66,7 @@ class TeamFixturesTest extends TestCase
             'round' => 1,
             'stage' => Stage::Regular->value,
             'bracket_position' => null,
+            'leg' => 0,
             'match_date' => '2027-01-16',
             'match_time' => '18:30',
             'field_name' => 'Cancha 2',
