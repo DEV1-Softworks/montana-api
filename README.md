@@ -187,7 +187,7 @@ A team plays one sport: `sport` is required on both, with a code from [Sports](#
 
 Montana runs two sports. Every team and every tournament has one, and a team only gets into a tournament of its own. The tournament's sport decides how its results, standings and playoffs work:
 
-| `sport` | Sport             | Scores are | Win, draw (standings) | A no-show loses | A playoff draw                           | Playoffs are called |
+| `sport` | Sport             | Scores are | Win, draw (standings) | A no-show loses | A playoff tie that is level              | Playoffs are called |
 |---------|-------------------|------------|-----------------------|-----------------|------------------------------------------|---------------------|
 | `1`     | Soccer            | goals      | 3, 1 points           | 3-0             | Needs the penalties                      | "liguilla"          |
 | `2`     | American football | points     | 2, 1 points           | 1-0             | Refused: the score includes the overtime | "postemporada"      |
@@ -362,6 +362,7 @@ Only the league's responsible user puts teams in a tournament or takes them out.
   "round": 1,
   "stage": 1,
   "bracket_position": null,
+  "leg": 0,
   "match_date": "2027-01-16",
   "match_time": null,
   "field_name": null,
@@ -375,7 +376,7 @@ Only the league's responsible user puts teams in a tournament or takes them out.
 }
 ```
 
-- `stage` is `1` in these rounds. The others, `bracket_position` and the penalties belong to the [playoffs](#playoffs).
+- `stage` is `1` and `leg` is `0` in these rounds. The others, `bracket_position` and the penalties belong to the [playoffs](#playoffs).
 - Every team plays every other once, or home and away, depending on the [format](#tournaments). A team plays at most once a round. With an odd number of teams, one rests in each round. Home matches are shared out evenly. `App\Support\RoundRobin` decides who plays whom, and the order of the teams is drawn at random each time.
 - The first round is on the tournament's start date, and the others follow one week apart.
 - It takes at least two teams, a start date and a format; without them it gets `409` with the reason under `message`. Deleted teams don't count.
@@ -422,7 +423,16 @@ Only the league's responsible user puts teams in a tournament or takes them out.
 | `POST /api/v1/tournaments/{id}/playoffs`   | The league's responsible user |
 | `DELETE /api/v1/tournaments/{id}/playoffs` | The league's responsible user |
 
-The knockout rounds after the regular ones: the "liguilla" in soccer and the "postemporada" in American football. The messages below say "liguilla"; an American football tournament gets them with "postemporada". `POST` takes `teams`, how many go on (`2`, `4`, `8` or `16`), and answers with the whole schedule under `data`. Their matches are [fixtures](#fixtures) like any other: they are listed, moved and given results at the same addresses. These fields tell them apart:
+The knockout rounds after the regular ones: the "liguilla" in soccer and the "postemporada" in American football. The messages below say "liguilla"; an American football tournament gets them with "postemporada". `POST` says how they are played, and answers with the whole schedule under `data`:
+
+| Field         | Required | What it sets                                                                                   |
+|---------------|----------|------------------------------------------------------------------------------------------------|
+| `teams`       | Yes      | How many teams go on: `2`, `4`, `8` or `16`                                                    |
+| `legs`        | No       | The matches in each tie before the final: `1` (the default) or `2`, a first and a second leg   |
+| `final_legs`  | No       | The matches in the final: `1` (the default) or `2`                                             |
+| `third_place` | No       | `true` for the teams that lose the semifinals to play for third place. It needs 4 teams or more |
+
+Their matches are [fixtures](#fixtures) like any other: they are listed, moved and given results at the same addresses. These fields tell them apart:
 
 | `stage` | Round                         |
 |---------|-------------------------------|
@@ -431,18 +441,34 @@ The knockout rounds after the regular ones: the "liguilla" in soccer and the "po
 | `3`     | Quarterfinals                 |
 | `4`     | Semifinals                    |
 | `5`     | Final                         |
+| `6`     | Match for third place         |
 
-`bracket_position` is the match's place in its stage, from 1: the winners of matches 1 and 2 play match 1 of the next stage, and so on.
+`bracket_position` is the tie's place in its stage, from 1: the winners of ties 1 and 2 play tie 1 of the next stage, and so on. `leg` is `0` when the tie is one match; in a tie of two matches it is `1` for the first and `2` for the second.
 
 - Every regular match needs a result first, and there must be enough teams; otherwise it gets `409` with the reason under `message`.
 - The first teams in the standings go on. The order of teams that share a position is drawn at random. A deleted team leaves its place to the next one.
-- Each pair plays one match, at the better-placed team's home. The best plays the worst, and the best two can only meet in the final. `App\Support\Playoffs` lays them out.
-- The first stage is a week after the last regular match, and each match after that a week after the last one of the stage before. All can be moved.
-- A match of the next stage is made once both its teams are known. If a result is corrected its teams change with it, and if one is taken back the match goes. So `PUT` and `DELETE` of a playoff result answer with all the playoff matches under `data`.
+- The best plays the worst, and the best two can only meet in the final. `App\Support\Playoffs` lays them out.
+- A tie of one match is played at the better-placed team's home. In a tie of two, the first leg is at the worse-placed team's home and the second, a week later, at the better one's. Both are in the same `round`.
+- The first stage is a week after the last regular match, and each stage after that a week after the last match of the one before. All can be moved.
+- The matches of the next stage are made once both their teams are known. If a result is corrected their teams change with it, and if one is taken back they go. So `PUT` and `DELETE` of a playoff result answer with all the playoff matches under `data`.
 - In soccer a draw also needs `home_penalties` and `away_penalties` (0 to 99, and different). With any other score they are ignored. In American football there are no penalties: a draw gets `400` ("En la postemporada no puede haber empate: escribe el marcador con el tiempo extra."). A team that doesn't show up loses as in the regular rounds.
 - A result can't change once the next match has one: `409` ("El siguiente partido de la liguilla ya tiene resultado. Quítalo para poder cambiar este."). Regular results can't change while there are playoffs (`409`).
-- A tournament that already has playoffs keeps them: `POST` answers `200` with the schedule as it is.
+- A tournament that already has playoffs keeps them as they are: `POST` answers `200` with the schedule, whatever it asks for.
 - `DELETE` removes them, unless one of their matches has a result (`409`). It succeeds when there are none.
+
+A tie of two matches is won by the team that scores more over both:
+
+- The first leg can end in a draw. It takes no penalties.
+- The second leg needs the first one's result before its own: `409` ("Registra primero el resultado del partido de ida."). And the first can't change once the second has one: `409` ("El partido de vuelta ya tiene resultado. Quítalo para poder cambiar el de ida.").
+- When the second leg leaves the tie level, soccer needs its penalties, which are kept with the second leg ("El marcador global no puede quedar empatado: escribe los penales."), and American football refuses the score ("El marcador global no puede quedar empatado: escribe el marcador con el tiempo extra."). The score of the second leg alone doesn't matter: it can be a draw when the first one wasn't.
+- A team that doesn't show up loses that match by its sport's score, which counts like any other. If that leaves the tie level after the second leg, the team that did show up wins it.
+
+The match for third place:
+
+- It is made when both semifinals are decided, between the teams that lost them, at the better-placed one's home and on the day of the final. It is always one match, and can't end in a draw.
+- Its `round` is the one before the final's, so it is listed first.
+- Like the final, it follows the semifinals: it changes or goes with their results, and they can't change once it has one: `409` ("El partido por el tercer lugar ya tiene resultado. Quítalo para poder cambiar este.").
+- Without semifinals nobody can play it: `third_place` with `teams: 2` gets `400`.
 
 ### A team's matches
 
@@ -459,6 +485,7 @@ Every match of a team, at home and away, in all the tournaments it is in: so its
   "round": 1,
   "stage": 1,
   "bracket_position": null,
+  "leg": 0,
   "match_date": "2027-01-16",
   "match_time": "18:30",
   "field_name": "Cancha 2",
@@ -474,7 +501,7 @@ Every match of a team, at home and away, in all the tournaments it is in: so its
 ```
 
 - They come in the order they are played, whatever their tournament: by day, then by time, with the ones without a time last in their day.
-- Regular and [playoff](#playoffs) matches are listed alike; a playoff match appears once both its teams are known.
+- Regular and [playoff](#playoffs) matches are listed alike; a playoff match appears once both its teams are known. In a tie of two matches, each is listed on its own.
 - A tournament that was deleted, or whose league was, takes its matches with it. A rival deleted later keeps its name.
 - A team without matches gets an empty list. One that doesn't exist, or was deleted, gets `404` ("No se encontró el equipo.").
 
@@ -535,16 +562,16 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/`                 | Signed in  | Home: greeting (`GET /user`), the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
 | `/app/profile`          | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
 | `/app/teams/new`        | Signed in  | Create a team, which the user captains: its name, sport and foundation date (`POST /teams`), with or without signal |
-| `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
+| `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. A match of a two-legged tie says which it is ("Semifinales, ida"). Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
 | `/app/teams/{id}/edit`  | The team's captain | Change a team's name, sport and foundation date (`PUT /teams/{id}`) or delete it, after confirming (`DELETE /teams/{id}`), with or without signal. Anyone else is told that only the captain can |
 | `/app/leagues/new`      | Signed in  | Create a league, which the user becomes responsible for: its name, address and coordinates, pasted as maps apps copy them, with a link to check them on the map (`POST /leagues`), with or without signal |
 | `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their start date, format and rules (`GET /leagues/{id}/tournaments`). Each tournament opens its teams and fixtures. The league's responsible user can edit the league, and create and edit its tournaments, from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
 | `/app/leagues/{id}/edit` | The league's responsible user | Change a league (`PUT /leagues/{id}`) or delete it, after confirming (`DELETE /leagues/{id}`), with or without signal. Anyone else is told that only the responsible user can |
 | `/app/leagues/{id}/tournaments/new` | The league's responsible user | Create a tournament in the league: its name, sport, a description, its start date and format, and an `https://` link to its rules (`POST /leagues/{id}/tournaments`), with or without signal |
 | `/app/leagues/{id}/tournaments/{tournamentId}` | Signed in | A tournament: its description, start date, format, rules and teams by name (`GET /tournaments/{id}/teams`). The league's responsible user can add a team found by its captain's email (`POST /teams/lookup`, which needs a connection, then `POST /tournaments/{id}/teams`) and remove one, after confirming (`DELETE /tournaments/{id}/teams/{teamId}`). Adding and removing work with or without signal: a team waiting to be added shows as "Por enviar". Once the tournament has fixtures it opens them and the standings, and its teams can't change |
-| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures` | Signed in | A tournament's matches, round by round, with their results and the team that rests in each (`GET /tournaments/{id}/fixtures`). It opens the standings. The league's responsible user can create them all with one tap (`POST /tournaments/{id}/fixtures`), edit each one, record its result, and delete them all while none has a result, after confirming (`DELETE /tournaments/{id}/fixtures`), with or without signal. Only the API can draw them, so without signal they appear once it returns. Once every match has a result, the responsible user can create the playoffs, choosing how many teams go on (`POST /tournaments/{id}/playoffs`), and delete them while none has a result (`DELETE` on the same address). They are listed first, with the champion once there is one |
+| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures` | Signed in | A tournament's matches, round by round, with their results and the team that rests in each (`GET /tournaments/{id}/fixtures`). It opens the standings. The league's responsible user can create them all with one tap (`POST /tournaments/{id}/fixtures`), edit each one, record its result, and delete them all while none has a result, after confirming (`DELETE /tournaments/{id}/fixtures`), with or without signal. Only the API can draw them, so without signal they appear once it returns. Once every match has a result, the responsible user can create the playoffs, choosing how many teams go on, whether each tie is one match or two (with the final as one match or two as well), and whether there is a match for third place (`POST /tournaments/{id}/playoffs`), and delete them while none has a result (`DELETE` on the same address). They are listed first, with the champion once there is one. In a tie of two matches each says whether it is the "Ida" or the "Vuelta", and the second shows the score over both and who won ("Global: 3 – 2. Gana Team Rex.") |
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/edit` | The league's responsible user | Change a match's day, time and field (`PUT /tournaments/{id}/fixtures/{fixtureId}`), with or without signal. Anyone else is told that only the responsible user can |
-| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/result` | The league's responsible user | Record or correct a match's score, or the team that didn't show up (`PUT /tournaments/{id}/fixtures/{fixtureId}/result`), with the penalties when a playoff match is a draw, and take it back, after confirming (`DELETE` on the same address), with or without signal. Anyone else is told that only the responsible user can |
+| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/result` | The league's responsible user | Record or correct a match's score, or the team that didn't show up (`PUT /tournaments/{id}/fixtures/{fixtureId}/result`), with the penalties when a playoff tie is level, and take it back, after confirming (`DELETE` on the same address), with or without signal. The second leg of a tie shows how the first one ended, and is level or not by the score over both. Anyone else is told that only the responsible user can |
 | `/app/leagues/{id}/tournaments/{tournamentId}/standings` | Signed in | The tournament's table (`GET /tournaments/{id}/standings`). Only the API works it out, so it says when results are still waiting to be sent, and refreshes once they are. The column for what a team scored less what it let in (`score_difference`) is headed "DG" in soccer and "AVG", the average, in American football |
 | `/app/leagues/{id}/tournaments/{tournamentId}/edit` | The league's responsible user | Change a tournament (`PUT /tournaments/{id}`) or delete it, after confirming (`DELETE /tournaments/{id}`), with or without signal. Its sport can't change while it has teams, nor its start date and format while it has fixtures. Anyone else is told that only the responsible user can |
 
