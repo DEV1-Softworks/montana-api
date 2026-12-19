@@ -25,6 +25,11 @@ describe('sports', () => {
       noShowScore: 3,
       hasPenalties: true,
       playoffsName: 'liguilla',
+      scoreSingular: 'gol',
+      scorersName: 'goleadores',
+      hasCards: true,
+      matchStatsName: 'Goles y tarjetas',
+      tournamentStatsName: 'Goleadores y tarjetas',
       difference: { short: 'DG', name: 'diferencia de goles', meaning: 'diferencia de goles' },
     })
     expect(sportRules(AMERICAN_FOOTBALL)).toEqual({
@@ -33,6 +38,11 @@ describe('sports', () => {
       noShowScore: 1,
       hasPenalties: false,
       playoffsName: 'postemporada',
+      scoreSingular: 'punto',
+      scorersName: 'anotadores',
+      hasCards: false,
+      matchStatsName: 'Puntos por jugador',
+      tournamentStatsName: 'Anotadores',
       difference: {
         short: 'AVG',
         name: 'average',

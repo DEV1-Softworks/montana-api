@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * A match in a tournament's schedule. Its teams and round are set when the
@@ -137,6 +138,24 @@ class Fixture extends Model
             -1 => $this->away_team_id,
             default => null,
         };
+    }
+
+    /**
+     * Whether it was played: it has a result, and both teams showed up.
+     */
+    public function wasPlayed(): bool
+    {
+        return null !== $this->home_score && null === $this->no_show_team_id;
+    }
+
+    /**
+     * What its players did, for the ones someone noted it of.
+     *
+     * @return HasMany<FixturePlayer, $this>
+     */
+    public function players(): HasMany
+    {
+        return $this->hasMany(FixturePlayer::class);
     }
 
     /**

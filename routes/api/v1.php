@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\Teams\TeamFixtureController;
 use App\Http\Controllers\Api\V1\Teams\TeamMemberController;
 use App\Http\Controllers\Api\V1\Teams\TeamsController;
 use App\Http\Controllers\Api\V1\Tournaments\FixtureController;
+use App\Http\Controllers\Api\V1\Tournaments\PlayerStatsController;
 use App\Http\Controllers\Api\V1\Tournaments\PlayoffController;
 use App\Http\Controllers\Api\V1\Tournaments\ResultController;
 use App\Http\Controllers\Api\V1\Tournaments\StandingsController;
@@ -101,4 +102,12 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::delete('tournaments/{id}/playoffs', [PlayoffController::class, 'deletePlayoffs'])->whereNumber('id')->name('tournaments.playoffs.destroy');
 
     Route::get('tournaments/{id}/standings', [StandingsController::class, 'getStandings'])->whereNumber('id')->name('tournaments.standings.show');
+
+    Route::get('tournaments/{id}/stats', [PlayerStatsController::class, 'getTournamentStats'])->whereNumber('id')->name('tournaments.stats.show');
+    Route::get('tournaments/{id}/fixtures/{fixtureId}/stats', [PlayerStatsController::class, 'getMatchStats'])
+        ->whereNumber(['id', 'fixtureId'])
+        ->name('tournaments.fixtures.stats.show');
+    Route::put('tournaments/{id}/fixtures/{fixtureId}/stats', [PlayerStatsController::class, 'saveMatchStats'])
+        ->whereNumber(['id', 'fixtureId'])
+        ->name('tournaments.fixtures.stats.update');
 });

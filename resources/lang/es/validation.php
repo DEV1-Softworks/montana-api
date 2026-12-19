@@ -285,6 +285,11 @@ return [
         'legs' => 'partidos por serie',
         'final_legs' => 'partidos de la final',
         'third_place' => 'partido por el tercer lugar',
+        'players' => 'jugadores',
+        'players.*.team_id' => 'equipo',
+        'players.*.user_id' => 'jugador',
+        'players.*.yellow_cards' => 'tarjetas amarillas',
+        'players.*.red_card' => 'tarjeta roja',
         'sport' => 'deporte',
     ],
 

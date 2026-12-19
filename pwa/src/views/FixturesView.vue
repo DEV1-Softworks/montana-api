@@ -10,6 +10,7 @@ import {
   fixturesKey,
   fixtureTitle,
   generateFixtures,
+  hasResult,
   hasResults,
   legName,
   missingTeam,
@@ -17,6 +18,7 @@ import {
   rounds,
   scheduleWithPendingChanges,
   whenAndWhere,
+  type ListedFixture,
 } from '@/api/fixtures'
 import {
   fetchLeagueTournaments,
@@ -26,6 +28,7 @@ import {
   leagueTournamentsKey,
 } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
+import { sportRules } from '@/api/sports'
 import { tournamentsWithPendingChanges } from '@/api/tournaments'
 import {
   fetchTournamentTeams,
@@ -110,6 +113,18 @@ const hasTooFewTeams = computed(
       2,
 )
 
+const rules = computed(() => sportRules(tournament.value?.sport))
+
+/** Where a match's scorers and cards are noted and shown. */
+function statsRoute(fixture: ListedFixture) {
+  return { name: 'fixture-stats', params: { id: leagueId, tournamentId, fixtureId: fixture.id } }
+}
+
+/** Whether there can be anything to tell of a match's players: it was played. */
+function wasPlayed(fixture: ListedFixture): boolean {
+  return hasResult(fixture) && !missingTeam(fixture)
+}
+
 const confirmingDelete = ref(false)
 
 /** The tournament, as changes are named after it. */
@@ -163,6 +178,13 @@ async function remove(): Promise<void> {
       >
         Tabla de posiciones
       </AppButton>
+      <AppButton
+        :to="{ name: 'tournament-stats', params: { id: leagueId, tournamentId } }"
+        variant="secondary"
+        block
+      >
+        {{ rules.tournamentStatsName }}
+      </AppButton>
       <PlayoffsCard :tournament="named()" :schedule="schedule" :can-manage="canManage" />
       <p class="muted">En cada partido, el primer equipo es el local.</p>
       <section
@@ -185,6 +207,13 @@ async function remove(): Promise<void> {
               {{ [legName(fixture), whenAndWhere(fixture)].filter(Boolean).join(' · ') }}
             </p>
             <p v-if="fixture.pending" class="muted">Por enviar</p>
+            <RouterLink
+              v-if="!canManage && fixture.has_stats && wasPlayed(fixture)"
+              :to="statsRoute(fixture)"
+              :aria-label="`${rules.matchStatsName} de ${fixtureName(fixture)}`"
+            >
+              {{ rules.matchStatsName }}
+            </RouterLink>
             <div v-if="canManage" class="fixture__actions">
               <AppButton
                 v-if="!resultLock(fixture, schedule, tournament?.sport)"
@@ -206,6 +235,14 @@ async function remove(): Promise<void> {
                 :aria-label="`Editar ${fixtureName(fixture)}`"
               >
                 Editar
+              </AppButton>
+              <AppButton
+                v-if="wasPlayed(fixture)"
+                :to="statsRoute(fixture)"
+                variant="secondary"
+                :aria-label="`${rules.matchStatsName} de ${fixtureName(fixture)}`"
+              >
+                {{ rules.matchStatsName }}
               </AppButton>
             </div>
           </li>

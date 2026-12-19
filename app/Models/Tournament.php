@@ -100,6 +100,7 @@ class Tournament extends Model
     /**
      * Its matches with their teams' names, round by round, each in the
      * order it is played. The ones without a time come last in their day.
+     * Each says whether anything was noted of its players (has_stats).
      *
      * @return HasMany<Fixture, $this>
      */
@@ -107,6 +108,7 @@ class Tournament extends Model
     {
         return $this->fixtures()
             ->with(['homeTeam:id,team_name', 'awayTeam:id,team_name'])
+            ->withExists('players as has_stats')
             ->orderBy('round')
             ->asPlayed();
     }
