@@ -282,6 +282,9 @@ return [
         'away_penalties' => 'penales del visitante',
         'no_show_team_id' => 'equipo que no se presentó',
         'teams' => 'número de equipos',
+        'legs' => 'partidos por serie',
+        'final_legs' => 'partidos de la final',
+        'third_place' => 'partido por el tercer lugar',
         'sport' => 'deporte',
     ],
 

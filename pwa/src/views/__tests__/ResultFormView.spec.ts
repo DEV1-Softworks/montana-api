@@ -330,8 +330,136 @@ describe('ResultFormView, playoffs', () => {
     expect(goals(wrapper)).toHaveLength(2)
   })
 
+  describe('in a tie of two matches', () => {
+    // Halcones vs. Team Rex and then, in the match the form is for, Team Rex vs. Halcones.
+    const ida: Fixture = {
+      ...semifinal,
+      id: 20,
+      leg: 1,
+      home_team: semifinal.away_team,
+      away_team: semifinal.home_team,
+    }
+    const vuelta: Fixture = { ...semifinal, leg: 2 }
+    const tie = (first: Partial<Fixture>, second: Partial<Fixture> = {}): Answers => ({
+      '/tournaments/11/fixtures': () =>
+        ok([
+          { ...ida, ...first },
+          { ...vuelta, ...second },
+        ]),
+    })
+
+    it('lets the first one end in a draw', async () => {
+      const fetchMock = apertura({ ...semifinal, leg: 1 })
+      const { wrapper } = await openForm()
+      expect(wrapper.text()).toContain('Semifinales, ida')
+      expect(wrapper.text()).not.toContain('En la ida')
+
+      await score(wrapper, '1', '1')
+      expect(goals(wrapper)).toHaveLength(2)
+      await submit(wrapper)
+
+      await vi.waitFor(() =>
+        expect(sent(fetchMock)).toEqual([['PUT', { home_score: 1, away_score: 1 }]]),
+      )
+    })
+
+    it('asks for the penalties of the second when they are level over both', async () => {
+      const fetchMock = apertura(vuelta, tie({ home_score: 1, away_score: 0 }))
+      const { wrapper } = await openForm()
+      expect(wrapper.text()).toContain('Semifinales, vuelta')
+      expect(wrapper.text()).toContain('En la ida: Halcones 1 – 0 Team Rex')
+
+      // A draw now leaves Halcones ahead: there is nothing to settle.
+      await score(wrapper, '1', '1')
+      expect(goals(wrapper)).toHaveLength(2)
+
+      // 1–0 and 2–1: two each.
+      await score(wrapper, '2', '1')
+      expect(wrapper.text()).toContain(
+        'El marcador global no puede quedar empatado. ¿Cómo quedaron los penales?',
+      )
+      const penalties = () => wrapper.findAll('input').slice(2)
+      await penalties()[0]!.setValue('5')
+      await penalties()[1]!.setValue('4')
+      await submit(wrapper)
+
+      await vi.waitFor(() =>
+        expect(sent(fetchMock)).toEqual([
+          ['PUT', { home_score: 2, away_score: 1, home_penalties: 5, away_penalties: 4 }],
+        ]),
+      )
+    })
+
+    it('goes by the first result as it stands on this device', async () => {
+      await writeCache('leagues', [ligaDeAna])
+      await writeCache('league-tournaments:3', [torneoApertura])
+      await writeCache('tournament-fixtures:11', [ida, vuelta])
+      await writeCache(CURRENT_USER_KEY, ana)
+      failingFetch()
+      const first = await mountApp(`${LIST}/20/result`, { token: '1|abc' })
+      await vi.waitFor(() => expect(first.wrapper.find('form').exists()).toBe(true))
+      await score(first.wrapper, '0', '0')
+      await submit(first.wrapper)
+      await vi.waitFor(() => expect(pendingCount.value).toBe(1))
+      first.wrapper.unmount()
+
+      const { wrapper } = await openForm()
+      expect(wrapper.text()).toContain('En la ida: Halcones 0 – 0 Team Rex')
+      await score(wrapper, '1', '1')
+
+      expect(wrapper.text()).toContain('Penales de Team Rex')
+    })
+
+    it.each<[string, Answers, string]>([
+      ['the first has no result yet', tie({}), 'Registra primero el resultado del partido de ida.'],
+      [
+        'it is the first and the second has a result',
+        {
+          '/tournaments/11/fixtures': () =>
+            ok([
+              { ...ida, id: 21, home_score: 1, away_score: 0 },
+              { ...vuelta, id: 22, home_score: 2, away_score: 0 },
+            ]),
+        },
+        'El partido de vuelta ya tiene resultado. Quítalo para poder cambiar el de ida.',
+      ],
+    ])('says why it cannot change when %s', async (_case, answers, reason) => {
+      apertura(vuelta, answers)
+      const { wrapper } = await mountApp(RESULT, { token: '1|abc' })
+
+      await vi.waitFor(() => expect(wrapper.text()).toContain(reason))
+      expect(wrapper.find('form').exists()).toBe(false)
+    })
+
+    it('takes no level score over both in American football', async () => {
+      const fetchMock = apertura(vuelta, {
+        '/leagues/3/tournaments': () => ok([{ ...torneoApertura, sport: 2 }]),
+        ...tie({ home_score: 14, away_score: 7 }),
+      })
+      const { wrapper } = await openForm()
+
+      await score(wrapper, '21', '14')
+      expect(goals(wrapper)).toHaveLength(2)
+      await submit(wrapper)
+
+      expect(wrapper.text()).toContain(
+        'El marcador global no puede quedar empatado: escribe el marcador con el tiempo extra.',
+      )
+      expect(sent(fetchMock)).toEqual([])
+    })
+  })
+
   it.each<[string, Fixture[], string]>([
     ['the tournament has playoffs', [played, final], 'El torneo ya tiene liguilla.'],
+    [
+      'the match for third place has a result',
+      [
+        { ...semifinal, home_score: 1, away_score: 0 },
+        final,
+        { ...final, id: 23, stage: 6, home_score: 2, away_score: 1 },
+      ],
+      'El partido por el tercer lugar ya tiene resultado.',
+    ],
     [
       'the next match has a result',
       [

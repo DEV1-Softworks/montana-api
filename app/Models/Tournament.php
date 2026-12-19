@@ -30,12 +30,23 @@ class Tournament extends Model
         'format',
     ];
 
+    // How its playoffs are played is set when they are made, never by a
+    // change to the tournament, and shows in their matches.
+    protected $hidden = [
+        'playoff_legs',
+        'playoff_final_legs',
+        'playoff_third_place',
+    ];
+
     protected function casts(): array
     {
         return [
             'start_date' => 'date:Y-m-d',
             'format' => TournamentFormat::class,
             'sport' => Sport::class,
+            'playoff_legs' => 'integer',
+            'playoff_final_legs' => 'integer',
+            'playoff_third_place' => 'boolean',
         ];
     }
 

@@ -7,6 +7,7 @@ use App\Models\Team;
 use App\Models\Tournament;
 use App\Models\User;
 use App\Support\Playoffs;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -33,13 +34,20 @@ class PlayoffController extends Controller
 
     private const HAS_RESULTS_MESSAGE = 'La %s ya tiene resultados. Quítalos para poder eliminarla.';
 
+    private const NO_SEMIFINALS_MESSAGE = 'El partido por el tercer lugar es entre los que pierden las semifinales: elige al menos 4 equipos.';
+
     /** How many teams may go on. */
     private const SIZES = [2, 4, 8, 16];
 
+    /** How they are played, unless the request says otherwise: one match per tie, and none for third place. */
+    private const NO_PLAYOFFS = ['playoff_legs' => 1, 'playoff_final_legs' => 1, 'playoff_third_place' => false];
+
     /**
      * Makes the playoffs between the first teams in the standings, and
-     * answers with the whole schedule. As with the fixtures, a tournament
-     * that has playoffs keeps them.
+     * answers with the whole schedule. Each tie is one match unless the
+     * request asks for two, before the final (legs), in it (final_legs) or
+     * both; with third_place, the losers of the semifinals play one more.
+     * As with the fixtures, a tournament that has playoffs keeps them.
      */
     public function createPlayoffs(int $id, Request $request): JsonResponse
     {
@@ -53,14 +61,27 @@ class PlayoffController extends Controller
             return response()->json(['success' => false, 'message' => $this->named(self::CREATE_NOT_RESPONSIBLE_MESSAGE, $tournament)], $this->forbiddenStatus);
         }
 
-        $validator = Validator::make($request->all(), ['teams' => ['required', 'integer', Rule::in(self::SIZES)]]);
+        $validator = Validator::make($request->all(), [
+            'teams' => ['required', 'integer', Rule::in(self::SIZES)],
+            'legs' => ['integer', Rule::in([1, 2])],
+            'final_legs' => ['integer', Rule::in([1, 2])],
+            'third_place' => ['boolean', function (string $attribute, mixed $value, Closure $fail) use ($request): void {
+                if ($request->boolean('third_place') && 2 === $request->integer('teams')) {
+                    $fail(self::NO_SEMIFINALS_MESSAGE);
+                }
+            }],
+        ]);
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
         $problem = $tournament->whileLocked(
-            fn (Tournament $tournament): ?string => $this->makePlayoffs($tournament, $request->integer('teams')),
+            fn (Tournament $tournament): ?string => $this->makePlayoffs($tournament, $request->integer('teams'), [
+                'playoff_legs' => $request->integer('legs', 1),
+                'playoff_final_legs' => $request->integer('final_legs', 1),
+                'playoff_third_place' => $request->boolean('third_place'),
+            ]),
         );
 
         if (null !== $problem) {
@@ -96,6 +117,7 @@ class PlayoffController extends Controller
             }
 
             $tournament->fixtures()->playoffs()->delete();
+            $tournament->forceFill(self::NO_PLAYOFFS)->save();
 
             return true;
         });
@@ -109,8 +131,10 @@ class PlayoffController extends Controller
 
     /**
      * Returns why it couldn't, or null.
+     *
+     * @param  array{playoff_legs: int, playoff_final_legs: int, playoff_third_place: bool}  $played  how its ties are
      */
-    private function makePlayoffs(Tournament $tournament, int $size): ?string
+    private function makePlayoffs(Tournament $tournament, int $size, array $played): ?string
     {
         if ($tournament->fixtures()->playoffs()->exists()) {
             return null;
@@ -136,6 +160,8 @@ class PlayoffController extends Controller
             return self::TOO_FEW_TEAMS_MESSAGE;
         }
 
+        // Kept for the stages that are made later.
+        $tournament->forceFill($played)->save();
         Playoffs::start($tournament, $teams->all());
 
         return null;

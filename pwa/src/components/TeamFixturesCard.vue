@@ -4,9 +4,9 @@ import { RouterLink } from 'vue-router'
 import {
   fixtureName,
   fixtureTitle,
+  matchName,
   missingTeam,
   pendingFixtureChanges,
-  roundName,
   whenAndWhere,
 } from '@/api/fixtures'
 import { outcome, teamMatches, type TeamFixture } from '@/api/teamFixtures'
@@ -75,7 +75,7 @@ function schedule(fixture: TeamFixture) {
           <strong class="match__teams">{{ fixtureName(matches.next) }}</strong>
           <span>{{ whenAndWhere(matches.next) }}</span>
           <RouterLink :to="schedule(matches.next)">
-            {{ roundName(matches.next) }} · {{ matches.next.tournament.tournament_name }}
+            {{ matchName(matches.next) }} · {{ matches.next.tournament.tournament_name }}
           </RouterLink>
         </div>
         <p v-else class="muted">No tiene partidos por jugar.</p>
@@ -88,7 +88,7 @@ function schedule(fixture: TeamFixture) {
             <strong class="match__teams">{{ fixtureName(fixture) }}</strong>
             <span class="muted">{{ whenAndWhere(fixture) }}</span>
             <RouterLink :to="schedule(fixture)">
-              {{ roundName(fixture) }} · {{ fixture.tournament.tournament_name }}
+              {{ matchName(fixture) }} · {{ fixture.tournament.tournament_name }}
             </RouterLink>
           </li>
         </ul>
@@ -113,7 +113,7 @@ function schedule(fixture: TeamFixture) {
             </span>
             <span class="muted">{{ whenAndWhere(fixture) }}</span>
             <RouterLink :to="schedule(fixture)">
-              {{ roundName(fixture) }} · {{ fixture.tournament.tournament_name }}
+              {{ matchName(fixture) }} · {{ fixture.tournament.tournament_name }}
             </RouterLink>
           </li>
         </ul>

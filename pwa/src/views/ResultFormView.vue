@@ -3,14 +3,17 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   clearResult,
+  decidesTie,
   fetchFixtures,
+  firstLegOf,
   fixtureName,
   fixturesKey,
+  fixtureTitle,
   hasResult,
   isPlayoff,
+  matchName,
   recordResult,
   resultLock,
-  roundName,
   scheduleWithPendingChanges,
   type Fixture,
   type NewResult,
@@ -83,6 +86,8 @@ const schedule = computed(() =>
   scheduleWithPendingChanges(fixtures.data.value ?? [], pendingEntries.value, tournamentId),
 )
 const fixture = computed(() => schedule.value.fixtures.find(({ id }) => id === fixtureId))
+/** In the second leg of a tie, the first one: the tie is decided over both. */
+const firstLeg = computed(() => fixture.value && firstLegOf(fixture.value, schedule.value.fixtures))
 
 const tournament = computed(() =>
   tournamentsWithPendingChanges(tournaments.data.value ?? [], pendingEntries.value, leagueId).find(
@@ -153,20 +158,31 @@ const scoreLabel = computed(
   () => rules.value.scoreName.charAt(0).toUpperCase() + rules.value.scoreName.slice(1),
 )
 
-/** A playoff match that is level as the form stands: it has to have a winner. */
-const isPlayoffDraw = computed(() => {
+/**
+ * A playoff tie that is level as the form stands, and has to have a
+ * winner. Over both matches when this is the second: the teams played the
+ * first on the other side.
+ */
+const isLevel = computed(() => {
   const [home, away] = [form.home.trim(), form.away.trim()]
 
   return (
     fixture.value !== undefined &&
-    isPlayoff(fixture.value) &&
+    decidesTie(fixture.value) &&
     GOALS.test(home) &&
     GOALS.test(away) &&
-    Number(home) === Number(away)
+    Number(home) + (firstLeg.value?.away_score ?? 0) ===
+      Number(away) + (firstLeg.value?.home_score ?? 0)
   )
 })
 /** In the sports that have them, penalties decide it. In the others the score has to. */
-const needsPenalties = computed(() => isPlayoffDraw.value && rules.value.hasPenalties)
+const needsPenalties = computed(() => isLevel.value && rules.value.hasPenalties)
+/** What can't be left level, in a sentence. */
+const noDraw = computed(() =>
+  firstLeg.value
+    ? 'El marcador global no puede quedar empatado'
+    : `En la ${rules.value.playoffsName} no puede haber empate`,
+)
 
 /** Why there is no form to show, once everything it needs is known. */
 const problem = computed(() => {
@@ -195,8 +211,8 @@ function validated(): NewResult | null {
     }
   }
 
-  if (isPlayoffDraw.value && !rules.value.hasPenalties) {
-    errors.away = `En la ${rules.value.playoffsName} no puede haber empate: escribe el marcador con el tiempo extra.`
+  if (isLevel.value && !rules.value.hasPenalties) {
+    errors.away = `${noDraw.value}: escribe el marcador con el tiempo extra.`
   }
 
   if (needsPenalties.value) {
@@ -304,7 +320,8 @@ async function clear(): Promise<void> {
     <template v-else-if="fixture">
       <header>
         <h2 class="card__title">{{ fixtureName(fixture) }}</h2>
-        <p class="muted">{{ roundName(fixture) }}</p>
+        <p class="muted">{{ matchName(fixture) }}</p>
+        <p v-if="firstLeg">En la ida: {{ fixtureTitle(firstLeg) }}</p>
       </header>
 
       <AppAlert v-if="!isOnline" tone="info">
@@ -341,7 +358,7 @@ async function clear(): Promise<void> {
             :error="fieldErrors.away"
           />
           <template v-if="needsPenalties">
-            <p>En la {{ rules.playoffsName }} no puede haber empate. ¿Cómo quedaron los penales?</p>
+            <p>{{ noDraw }}. ¿Cómo quedaron los penales?</p>
             <AppTextField
               v-model="form.homePenalties"
               :label="`Penales de ${fixture.home_team.team_name}`"

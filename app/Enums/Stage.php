@@ -4,7 +4,7 @@ namespace App\Enums;
 
 /**
  * The part of a tournament a match belongs to, as the API stores and sends
- * it. The ones after Regular are the playoffs, in the order they are played.
+ * it. The ones after Regular are the playoffs.
  */
 enum Stage: int
 {
@@ -20,13 +20,20 @@ enum Stage: int
     case Final = 5;
 
     /**
+     * Between the two teams that lost the semifinals, when the tournament
+     * has it. It has the last number because it came last: it is played
+     * before the final.
+     */
+    case ThirdPlace = 6;
+
+    /**
      * The stage that playoffs between this many teams start at, or null
      * when there is none.
      */
     public static function startingWith(int $teams): ?self
     {
         foreach (self::cases() as $stage) {
-            if ($stage->teams() === $teams) {
+            if (self::ThirdPlace !== $stage && $stage->teams() === $teams) {
                 return $stage;
             }
         }
@@ -42,7 +49,7 @@ enum Stage: int
             self::RoundOf16 => 16,
             self::Quarterfinals => 8,
             self::Semifinals => 4,
-            self::Final => 2,
+            self::Final, self::ThirdPlace => 2,
         };
     }
 
@@ -50,7 +57,7 @@ enum Stage: int
     public function next(): ?self
     {
         return match ($this) {
-            self::Regular, self::Final => null,
+            self::Regular, self::Final, self::ThirdPlace => null,
             default => self::from($this->value + 1),
         };
     }

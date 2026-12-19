@@ -299,6 +299,18 @@ describe('FixturesView, playoffs', () => {
   }
   const card = (wrapper: VueWrapper) => wrapper.find('[aria-labelledby="playoffs-title"]')
 
+  /** Every regular match played, between eight teams. */
+  function eightTeams(): Fixture[] {
+    const teams = Array.from({ length: 8 }, (_, id) => ({ id, team_name: `Equipo ${id}` }))
+
+    return [0, 2, 4, 6].map((id) => ({
+      ...over[0]!,
+      id,
+      home_team: teams[id]!,
+      away_team: teams[id + 1]!,
+    }))
+  }
+
   /** A tournament whose API makes and deletes the final. */
   function withPlayoffs(initial: Fixture[], answers: Answers = {}) {
     let fixtures = initial
@@ -343,7 +355,11 @@ describe('FixturesView, playoffs', () => {
     await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(3))
     expect(shownRounds(wrapper)[0]).toContain('Final')
     expect(shownRounds(wrapper)[0]).not.toContain('Descansa')
-    await vi.waitFor(() => expect(sent(fetchMock)).toEqual([['POST', { teams: 2 }]]))
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([
+        ['POST', { teams: 2, legs: 1, final_legs: 1, third_place: false }],
+      ]),
+    )
     // The results they were made from stay.
     const results = wrapper.findAll('[aria-label^="Resultado de"]')
     expect(results).toHaveLength(1)
@@ -351,14 +367,7 @@ describe('FixturesView, playoffs', () => {
   })
 
   it('offer every number of teams there is, leaving someone out at first', async () => {
-    const teams = Array.from({ length: 8 }, (_, id) => ({ id, team_name: `Equipo ${id}` }))
-    const fixtures = [0, 2, 4, 6].map((id) => ({
-      ...over[0]!,
-      id,
-      home_team: teams[id]!,
-      away_team: teams[id + 1]!,
-    }))
-    const fetchMock = withPlayoffs(fixtures)
+    const fetchMock = withPlayoffs(eightTeams())
     const wrapper = await open()
     await vi.waitFor(() => expect(card(wrapper).find('select').exists()).toBe(true))
     const select = card(wrapper).get('select')
@@ -374,7 +383,114 @@ describe('FixturesView, playoffs', () => {
     await select.setValue('8')
     await card(wrapper).get('form').trigger('submit')
 
-    await vi.waitFor(() => expect(sent(fetchMock)).toEqual([['POST', { teams: 8 }]]))
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([
+        ['POST', { teams: 8, legs: 1, final_legs: 1, third_place: false }],
+      ]),
+    )
+  })
+
+  it('can be two matches per tie, with one more for third place', async () => {
+    const fetchMock = withPlayoffs(eightTeams())
+    const wrapper = await open()
+    await vi.waitFor(() => expect(card(wrapper).findAll('select')).toHaveLength(3))
+    const [size, ties, thirdPlace] = card(wrapper).findAll('select')
+    const options = () =>
+      ties!
+        .findAll('option')
+        .slice(1)
+        .map((option) => option.text())
+
+    // One match each and no third place, until asked.
+    expect([ties!.element.value, thirdPlace!.element.value]).toEqual(['1', '0'])
+    expect(card(wrapper).text()).toContain('Cada serie es un solo partido en casa del mejor')
+    expect(card(wrapper).text()).toContain('si empatan, hay penales')
+    expect(options()).toEqual([
+      'Un solo partido',
+      'Ida y vuelta, menos la final',
+      'Ida y vuelta, con la final',
+    ])
+
+    await ties!.setValue('2')
+    expect(card(wrapper).text()).toContain(
+      'la vuelta es en casa del mejor ubicado y gana quien anote más goles entre los dos partidos',
+    )
+    expect(card(wrapper).text()).toContain('Si empatan en el global, hay penales.')
+    expect(card(wrapper).text()).toContain('La final es un solo partido.')
+
+    // A final alone has no ties before it, nor anyone to play for third place.
+    await size!.setValue('2')
+    expect(options()).toEqual(['Un solo partido', 'Ida y vuelta'])
+    expect(ties!.element.value).toBe('1')
+    expect(card(wrapper).findAll('select')).toHaveLength(2)
+
+    await size!.setValue('4')
+    await ties!.setValue('3')
+    expect(card(wrapper).text()).not.toContain('La final es un solo partido.')
+    await card(wrapper).findAll('select')[2]!.setValue('1')
+    await card(wrapper).get('form').trigger('submit')
+
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([
+        ['POST', { teams: 4, legs: 2, final_legs: 2, third_place: true }],
+      ]),
+    )
+  })
+
+  it('can be a final of two matches', async () => {
+    const fetchMock = withPlayoffs(over)
+    const wrapper = await open()
+    await vi.waitFor(() => expect(card(wrapper).findAll('select')).toHaveLength(2))
+
+    await card(wrapper).findAll('select')[1]!.setValue('3')
+    await card(wrapper).get('form').trigger('submit')
+
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([
+        ['POST', { teams: 2, legs: 2, final_legs: 2, third_place: false }],
+      ]),
+    )
+  })
+
+  it('show each match of a tie, and who won it over both', async () => {
+    const [rex, rival] = [rexHalcones.home_team, rexHalcones.away_team]
+    const leg = (id: number, number: number, fields: Partial<Fixture>): Fixture => ({
+      ...final,
+      id,
+      stage: 4,
+      leg: number,
+      home_team: number === 1 ? rival : rex,
+      away_team: number === 1 ? rex : rival,
+      ...fields,
+    })
+    withPlayoffs([
+      ...over,
+      leg(41, 1, { home_score: 2, away_score: 0, match_date: '2027-01-30' }),
+      leg(42, 2, { home_score: 3, away_score: 0, match_date: '2027-02-06' }),
+      // The other semifinal: only its first leg has a result.
+      leg(43, 1, { bracket_position: 2, home_score: 1, away_score: 1, match_date: '2027-01-31' }),
+      leg(44, 2, { bracket_position: 2, match_date: '2027-02-07' }),
+      { ...final, id: 45, stage: 6, round: 4, home_team: toros, away_team: rival },
+    ])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(4))
+    await settle()
+    const [semifinals, thirdPlace] = shownRounds(wrapper)
+    expect(semifinals).toContain('Semifinales')
+    expect(semifinals).toContain('Ida · sábado, 30 de enero')
+    expect(semifinals).toContain('Vuelta · sábado, 6 de febrero')
+    expect(semifinals).toContain('Global: 3 – 2. Gana Team Rex.')
+    expect(semifinals!.match(/Global/g)).toHaveLength(1)
+    expect(thirdPlace).toContain('Tercer lugar')
+    expect(thirdPlace).toContain('Toros vs. Halcones')
+    expect(thirdPlace).not.toContain('Ida')
+
+    // A first leg holds once its second has a result; a second waits for its first.
+    const results = wrapper
+      .findAll('[aria-label^="Resultado de"]')
+      .map((link) => link.attributes('href')!.split('/').at(-2))
+    expect(results).toEqual(['43', '42', '44', '45'])
   })
 
   it('are created once the signal returns', async () => {

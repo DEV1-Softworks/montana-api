@@ -134,6 +134,20 @@ describe('outcome', () => {
       'Derrota en penales',
       'Victoria en penales',
     ],
+    // A first leg can end in a draw, and a second is won or lost on its own score.
+    [{ leg: 1, home_score: 1, away_score: 1 }, 'Empate', 'Empate'],
+    [{ leg: 2, home_score: 1, away_score: 0 }, 'Victoria', 'Derrota'],
+    // The penalties of a second leg settle the tie, not the match.
+    [
+      { leg: 2, home_score: 2, away_score: 1, home_penalties: 3, away_penalties: 5 },
+      'Victoria; perdió la serie en penales',
+      'Derrota; ganó la serie en penales',
+    ],
+    [
+      { leg: 2, home_score: 1, away_score: 1, home_penalties: 4, away_penalties: 3 },
+      'Empate; ganó la serie en penales',
+      'Empate; perdió la serie en penales',
+    ],
   ])('tells each team how %o went', (result, home, away) => {
     expect(outcome(match('2027-01-16', result), 7)).toBe(home)
     expect(outcome(match('2027-01-16', result), 8)).toBe(away)

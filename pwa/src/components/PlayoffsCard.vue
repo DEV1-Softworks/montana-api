@@ -20,8 +20,10 @@ import { enqueue } from '@/lib/outbox'
 
 /**
  * Creates and deletes a tournament's playoffs. Their matches are listed
- * with the rest. What they are called, and how a draw is settled in them,
- * is up to the tournament's sport.
+ * with the rest. Whoever makes them chooses how many teams go on, whether
+ * each tie is one match or two, and whether there is a match for third
+ * place. What they are called, and how a tie that is level is settled, is
+ * up to the tournament's sport.
  */
 const props = defineProps<{
   tournament: { id: number; tournament_name: string; sport?: number }
@@ -56,6 +58,58 @@ const size = computed({
   },
 })
 
+/** How each tie is played, as the form lists it. */
+const ONE_MATCH = 1
+const TWO_LEGS = 2
+const TWO_LEGS_AND_FINAL = 3
+
+const pickedTies = ref(ONE_MATCH)
+/** With only a final there are no ties before it to play twice. */
+const tieOptions = computed(() =>
+  size.value === 2
+    ? [
+        { value: ONE_MATCH, label: 'Un solo partido' },
+        { value: TWO_LEGS_AND_FINAL, label: 'Ida y vuelta' },
+      ]
+    : [
+        { value: ONE_MATCH, label: 'Un solo partido' },
+        { value: TWO_LEGS, label: 'Ida y vuelta, menos la final' },
+        { value: TWO_LEGS_AND_FINAL, label: 'Ida y vuelta, con la final' },
+      ],
+)
+const ties = computed({
+  get: () => (size.value === 2 && pickedTies.value === TWO_LEGS ? ONE_MATCH : pickedTies.value),
+  set: (value: number | null) => {
+    pickedTies.value = value ?? ONE_MATCH
+  },
+})
+
+const NO = 0
+const YES = 1
+const YES_OR_NO = [
+  { value: NO, label: 'No' },
+  { value: YES, label: 'Sí' },
+]
+const pickedThirdPlace = ref<number | null>(NO)
+/** It is between the teams that lose the semifinals. */
+const hasSemifinals = computed(() => size.value > 2)
+
+/** How a tie that is level is settled, in a sentence. */
+const tiebreak = computed(() =>
+  rules.value.hasPenalties ? 'hay penales' : 'se juega tiempo extra hasta que alguien gane',
+)
+const explanation = computed(() => {
+  if (ties.value === ONE_MATCH) {
+    return `Cada serie es un solo partido en casa del mejor ubicado y, si empatan, ${tiebreak.value}.`
+  }
+
+  const twoLegs = `la vuelta es en casa del mejor ubicado y gana quien anote más ${rules.value.scoreName} entre los dos partidos. Si empatan en el global, ${tiebreak.value}.`
+
+  return ties.value === TWO_LEGS
+    ? `Cada serie antes de la final es a ida y vuelta: ${twoLegs} La final es un solo partido.`
+    : `Cada serie es a ida y vuelta: ${twoLegs}`
+})
+
 const isStarted = computed(() =>
   props.schedule.fixtures.some((fixture) => isPlayoff(fixture) && hasResult(fixture)),
 )
@@ -64,7 +118,14 @@ const confirmingDelete = ref(false)
 async function create(): Promise<void> {
   // A second tap before the first one shows.
   if (!hasPlayoffs(props.schedule)) {
-    await enqueue(createPlayoffs(props.tournament, size.value))
+    await enqueue(
+      createPlayoffs(props.tournament, {
+        teams: size.value,
+        legs: ties.value === ONE_MATCH ? 1 : 2,
+        finalLegs: ties.value === TWO_LEGS_AND_FINAL ? 2 : 1,
+        thirdPlace: hasSemifinals.value && pickedThirdPlace.value === YES,
+      }),
+    )
   }
 }
 
@@ -86,7 +147,8 @@ async function remove(): Promise<void> {
     <h2 id="playoffs-title" class="card__title">{{ title }}</h2>
     <template v-if="hasPlayoffs(schedule)">
       <p class="muted">
-        Elimínala para cambiar el número de equipos o corregir los resultados de las jornadas.
+        Elimínala para cambiar cuántos equipos pasan o cómo se juega, o para corregir los resultados
+        de las jornadas.
       </p>
       <AppButton
         v-if="!confirmingDelete"
@@ -110,12 +172,23 @@ async function remove(): Promise<void> {
       Podrás crearla cuando todos los partidos tengan resultado.
     </p>
     <form v-else class="stack" novalidate @submit.prevent="create">
-      <p>
-        Pasan los primeros de la tabla y el mejor juega contra el último que pasó. Es un solo
-        partido en casa del mejor ubicado y, si empatan,
-        {{ rules.hasPenalties ? 'hay penales' : 'se juega tiempo extra hasta que alguien gane' }}.
-      </p>
+      <p>Pasan los primeros de la tabla y el mejor juega contra el último que pasó.</p>
       <AppSelectField v-model="size" label="¿Cuántos equipos pasan?" :options="sizes" required />
+      <AppSelectField
+        v-model="ties"
+        label="¿Cómo se juega cada serie?"
+        :options="tieOptions"
+        :hint="explanation"
+        required
+      />
+      <AppSelectField
+        v-if="hasSemifinals"
+        v-model="pickedThirdPlace"
+        label="¿Hay partido por el tercer lugar?"
+        :options="YES_OR_NO"
+        hint="Lo juegan los equipos que pierden las semifinales, el día de la final."
+        required
+      />
       <p class="muted">
         Si varios equipos comparten un lugar en la tabla, Montana sortea su orden. Mientras haya
         {{ rules.playoffsName }} no podrás cambiar los resultados de las jornadas.

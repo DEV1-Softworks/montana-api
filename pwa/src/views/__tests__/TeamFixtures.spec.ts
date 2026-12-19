@@ -112,6 +112,15 @@ describe('TeamView, its matches', () => {
     )
   })
 
+  it('says which match of a tie that is played twice it is', async () => {
+    rex([toCome(16, { stage: 4, bracket_position: 1, leg: 1 })])
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(listed(wrapper, 'Próximo partido')[0]?.[2]).toBe('Semifinales, ida · Apertura 2027'),
+    )
+  })
+
   it('shows three of the matches after the next one until asked for all', async () => {
     rex([10, 11, 12, 13, 14, 15].map((day) => toCome(day)))
     const wrapper = await open()

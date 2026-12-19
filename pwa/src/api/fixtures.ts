@@ -47,15 +47,23 @@ export type NewResult =
 
 /** The stage of the rounds where every team plays every other. The ones after it are the playoffs. */
 const REGULAR_STAGE = 1
+const SEMIFINALS_STAGE = 4
 const FINAL_STAGE = 5
+/** Between the teams that lost the semifinals, when the tournament has it. */
+const THIRD_PLACE_STAGE = 6
 
-/** The playoff stages, as the API numbers them, in the order they are played. */
+/** The playoff stages, as the API numbers them. */
 const STAGE_NAMES = new Map([
   [2, 'Octavos de final'],
   [3, 'Cuartos de final'],
-  [4, 'Semifinales'],
+  [SEMIFINALS_STAGE, 'Semifinales'],
   [FINAL_STAGE, 'Final'],
+  [THIRD_PLACE_STAGE, 'Tercer lugar'],
 ])
+
+/** A match of a tie that is played twice, as the API numbers it; 0 when the tie is one match. */
+const FIRST_LEG = 1
+const SECOND_LEG = 2
 
 export interface FixtureTeam {
   id: number
@@ -70,15 +78,21 @@ export interface Fixture extends FixtureFields, FixtureResult {
   stage: number
   /** Its place in its playoff stage, from 1: the winners of 1 and 2 play match 1 of the next one. */
   bracket_position: number | null
+  /**
+   * Which match of its playoff tie it is: 1, the first leg, or 2, the
+   * second, at the better team's home. 0 when the tie is one match, and
+   * in the regular rounds.
+   */
+  leg: number
   home_team: FixtureTeam
   away_team: FixtureTeam
 }
 
 /** Fills in what is missing from fixtures saved before the API sent it. */
 function complete(
-  fixture: Omit<Fixture, 'stage' | 'bracket_position'> & Partial<Fixture>,
+  fixture: Omit<Fixture, 'stage' | 'bracket_position' | 'leg'> & Partial<Fixture>,
 ): Fixture {
-  return { ...NO_RESULT, stage: REGULAR_STAGE, bracket_position: null, ...fixture }
+  return { ...NO_RESULT, stage: REGULAR_STAGE, bracket_position: null, leg: 0, ...fixture }
 }
 
 export function isPlayoff(fixture: Pick<Fixture, 'stage'>): boolean {
@@ -88,6 +102,18 @@ export function isPlayoff(fixture: Pick<Fixture, 'stage'>): boolean {
 /** "Jornada 3", or "Semifinales" in the playoffs. */
 export function roundName(fixture: Pick<Fixture, 'round' | 'stage'>): string {
   return STAGE_NAMES.get(fixture.stage) ?? `Jornada ${fixture.round}`
+}
+
+/** "Ida" or "Vuelta" for a match of a tie that is played twice; null for any other. */
+export function legName(fixture: Partial<Pick<Fixture, 'leg'>>): string | null {
+  return fixture.leg === FIRST_LEG ? 'Ida' : fixture.leg === SECOND_LEG ? 'Vuelta' : null
+}
+
+/** A match's round, and which of its tie's matches it is: "Semifinales, ida". */
+export function matchName(fixture: Pick<Fixture, 'round' | 'stage'> & Partial<Fixture>): string {
+  const leg = legName(fixture)
+
+  return leg ? `${roundName(fixture)}, ${leg.toLowerCase()}` : roundName(fixture)
 }
 
 /** Where a tournament's fixtures are saved on the device. */
@@ -133,16 +159,33 @@ export function deleteFixtures(tournament: NamedTournament): NewChange {
   }
 }
 
+/** How a tournament's playoffs are played, as whoever makes them chooses. */
+export interface PlayoffsPlan {
+  /** How many of the first teams in the standings go on: 2, 4, 8 or 16. */
+  teams: number
+  /** The matches in each tie before the final: 1, or 2 for a first and a second leg. */
+  legs: number
+  /** The matches in the final. */
+  finalLegs: number
+  /** Whether the teams that lose the semifinals play for third place. */
+  thirdPlace: boolean
+}
+
 /**
- * The change that makes a tournament's playoffs between this many of the
- * first teams in its standings, for the outbox. The API picks them and
- * answers with the whole schedule.
+ * The change that makes a tournament's playoffs between the first teams
+ * in its standings, for the outbox. The API picks them and answers with
+ * the whole schedule.
  */
-export function createPlayoffs(tournament: NamedTournament, teams: number): NewChange {
+export function createPlayoffs(tournament: NamedTournament, plan: PlayoffsPlan): NewChange {
   return {
     method: 'POST',
     path: `/tournaments/${tournament.id}/playoffs`,
-    body: { teams },
+    body: {
+      teams: plan.teams,
+      legs: plan.legs,
+      final_legs: plan.finalLegs,
+      third_place: plan.thirdPlace,
+    },
     label: `Crear la ${sportRules(tournament.sport).playoffsName} del torneo ${tournament.tournament_name}`,
   }
 }
@@ -248,12 +291,105 @@ export function fixtureTitle(fixture: Fixture): string {
   return `${fixture.home_team.team_name} ${score} ${fixture.away_team.team_name}`
 }
 
-/** The team that won a match, on penalties if it came to that. None without a result, or after a draw. */
+/**
+ * The team that won a match, on penalties if it came to that. None without
+ * a result, or after a draw. A tie that is played twice is won over both
+ * matches (see tieOutcome).
+ */
 export function winnerOf(fixture: Fixture): FixtureTeam | undefined {
   const { home_score: home, away_score: away, home_penalties, away_penalties } = fixture
   const lead = (home ?? 0) - (away ?? 0) || (home_penalties ?? 0) - (away_penalties ?? 0)
 
   return lead === 0 ? undefined : lead > 0 ? fixture.home_team : fixture.away_team
+}
+
+/** The matches of the playoff tie a match belongs to, in the order they are played. */
+export function tieOf<T extends Fixture>(fixture: Fixture, fixtures: T[]): T[] {
+  return fixtures
+    .filter(
+      (candidate) =>
+        isPlayoff(fixture) &&
+        candidate.stage === fixture.stage &&
+        candidate.bracket_position === fixture.bracket_position,
+    )
+    .sort((a, b) => a.leg - b.leg)
+}
+
+/** The first leg of the tie a match is the second leg of; none for any other match. */
+export function firstLegOf<T extends Fixture>(fixture: Fixture, fixtures: T[]): T | undefined {
+  return fixture.leg === SECOND_LEG
+    ? tieOf(fixture, fixtures).find((leg) => leg.leg === FIRST_LEG)
+    : undefined
+}
+
+/** Whether a match has to leave a winner: the only match of a playoff tie, or its second. */
+export function decidesTie(fixture: Fixture): boolean {
+  return isPlayoff(fixture) && fixture.leg !== FIRST_LEG
+}
+
+/** How a playoff tie stands once every match of it has a result. */
+export interface TieOutcome {
+  /** What each team scored over its matches, as they played the last one. */
+  home: number
+  away: number
+  /** None when nothing tells them apart, which the API doesn't let happen. */
+  winner: FixtureTeam | undefined
+  loser: FixtureTeam | undefined
+  /** The penalties of the last match decided it. */
+  onPenalties: boolean
+}
+
+/**
+ * Who won a playoff tie, as the API decides it: the team that scored more
+ * over its matches; when they are level, the one that won the penalties
+ * of the last match; and when there were none, because a team didn't show
+ * up to it, the one that did. Null until every match has a result.
+ */
+export function tieOutcome(legs: Fixture[]): TieOutcome | null {
+  const last = legs.at(-1)
+
+  if (!last || !legs.every(hasResult)) {
+    return null
+  }
+
+  const scoredBy = (team: FixtureTeam) =>
+    legs.reduce(
+      (sum, leg) => sum + ((leg.home_team.id === team.id ? leg.home_score : leg.away_score) ?? 0),
+      0,
+    )
+  const [home, away] = [scoredBy(last.home_team), scoredBy(last.away_team)]
+  const penalties = (last.home_penalties ?? 0) - (last.away_penalties ?? 0)
+  const showedUp =
+    Number(last.no_show_team_id === last.away_team.id) -
+    Number(last.no_show_team_id === last.home_team.id)
+  const lead = home - away || penalties || showedUp
+  const [winner, loser] =
+    lead === 0
+      ? [undefined, undefined]
+      : lead > 0
+        ? [last.home_team, last.away_team]
+        : [last.away_team, last.home_team]
+
+  return { home, away, winner, loser, onPenalties: home === away && penalties !== 0 }
+}
+
+/**
+ * How a tie that is played twice ended, to show under its second leg:
+ * "Global: 3 – 2. Gana Team Rex.", in the order that match lists its
+ * teams. Null for any other match, and until both have a result.
+ */
+export function aggregateSummary(fixture: Fixture, fixtures: Fixture[]): string | null {
+  const outcome = fixture.leg === SECOND_LEG ? tieOutcome(tieOf(fixture, fixtures)) : null
+
+  if (!outcome) {
+    return null
+  }
+
+  const score = `Global: ${outcome.home} – ${outcome.away}`
+
+  return outcome.winner
+    ? `${score}. Gana ${outcome.winner.team_name}${outcome.onPenalties ? ' en penales' : ''}.`
+    : `${score}.`
 }
 
 /** When and where a match is played, as far as it is known: "sábado, 16 de enero · 18:30 · Cancha 2". */
@@ -263,11 +399,13 @@ export function whenAndWhere(fixture: FixtureFields): string {
     .join(' · ')
 }
 
-/** Who won the tournament, once its final has a result. */
+/** Who won the tournament, once its final has a result: both, when it is played twice. */
 export function champion(fixtures: Fixture[]): FixtureTeam | undefined {
-  const final = fixtures.find(({ stage }) => stage === FINAL_STAGE)
+  const final = fixtures
+    .filter(({ stage }) => stage === FINAL_STAGE)
+    .sort((a, b) => complete(a).leg - complete(b).leg)
 
-  return final && winnerOf(final)
+  return tieOutcome(final)?.winner
 }
 
 /** The team that didn't show up to a match, if one didn't. */
@@ -400,35 +538,46 @@ export interface Schedule {
   creatingPlayoffs: boolean
 }
 
-/** The playoff match that a match's winner goes on to, if it has been made. */
-function nextMatch<T extends Fixture>(fixture: Fixture, fixtures: T[]): T | undefined {
-  return fixture.bracket_position === null
-    ? undefined
-    : fixtures.find(
-        (candidate) =>
-          candidate.stage === fixture.stage + 1 &&
-          candidate.bracket_position === Math.ceil(fixture.bracket_position! / 2),
-      )
+/** Whether a match is one that the winner of a playoff tie goes on to. */
+function followsWinner(tie: Fixture, candidate: Fixture): boolean {
+  return (
+    isPlayoff(tie) &&
+    tie.stage < FINAL_STAGE &&
+    tie.bracket_position !== null &&
+    candidate.stage === tie.stage + 1 &&
+    candidate.bracket_position === Math.ceil(tie.bracket_position / 2)
+  )
+}
+
+/** Whether a match is the one for third place that the loser of a semifinal goes on to. */
+function followsLoser(tie: Fixture, candidate: Fixture): boolean {
+  return tie.stage === SEMIFINALS_STAGE && candidate.stage === THIRD_PLACE_STAGE
+}
+
+function plays(fixture: Fixture, team: FixtureTeam | undefined): boolean {
+  return fixture.home_team.id === team?.id || fixture.away_team.id === team?.id
 }
 
 /**
- * Leaves out the playoff match that came from a result that changed, when
- * its teams are no longer the right ones. The API makes it again: until
- * then nobody can record a result for teams that won't play it.
+ * Leaves out the playoff matches that came from a result that changed,
+ * when their teams are no longer the right ones. The API makes them
+ * again: until then nobody can record a result for teams that won't play
+ * them.
  */
 function withoutOutdated(fixtures: ListedFixture[], changedId: number): ListedFixture[] {
   const changed = fixtures.find(({ id }) => id === changedId)
-  const next = changed && nextMatch(changed, fixtures)
 
-  if (!next) {
+  if (!changed || !isPlayoff(changed)) {
     return fixtures
   }
 
-  const winner = winnerOf(changed)
+  const outcome = tieOutcome(tieOf(changed, fixtures))
 
-  return next.home_team.id === winner?.id || next.away_team.id === winner?.id
-    ? fixtures
-    : fixtures.filter((fixture) => fixture !== next)
+  return fixtures.filter(
+    (fixture) =>
+      (!followsWinner(changed, fixture) || plays(fixture, outcome?.winner)) &&
+      (!followsLoser(changed, fixture) || plays(fixture, outcome?.loser)),
+  )
 }
 
 /**
@@ -525,10 +674,28 @@ export function resultLock(
       : null
   }
 
-  const next = nextMatch(fixture, schedule.fixtures)
+  // A tie of two matches is decided over both: the second needs the
+  // first one's result, and holds it once it has its own.
+  if (fixture.leg === FIRST_LEG) {
+    return tieOf(fixture, schedule.fixtures).some((leg) => leg.leg === SECOND_LEG && hasResult(leg))
+      ? 'El partido de vuelta ya tiene resultado. Quítalo para poder cambiar el de ida.'
+      : null
+  }
 
-  return next && hasResult(next)
-    ? `El siguiente partido de la ${playoffsName} ya tiene resultado. Quítalo para poder cambiar este.`
+  const firstLeg = firstLegOf(fixture, schedule.fixtures)
+
+  if (firstLeg && !hasResult(firstLeg)) {
+    return 'Registra primero el resultado del partido de ida.'
+  }
+
+  const played = schedule.fixtures.filter(hasResult)
+
+  if (played.some((later) => followsWinner(fixture, later))) {
+    return `El siguiente partido de la ${playoffsName} ya tiene resultado. Quítalo para poder cambiar este.`
+  }
+
+  return played.some((later) => followsLoser(fixture, later))
+    ? 'El partido por el tercer lugar ya tiene resultado. Quítalo para poder cambiar este.'
     : null
 }
 
@@ -537,6 +704,7 @@ export function playoffSizes({ fixtures }: Schedule): { teams: number; from: str
   const playing = teamsIn(fixtures).size
 
   return [...STAGE_NAMES]
+    .filter(([stage]) => stage <= FINAL_STAGE)
     .map(([stage, from]) => ({ teams: 2 ** (FINAL_STAGE + 1 - stage), from }))
     .filter(({ teams }) => teams <= playing)
     .reverse()

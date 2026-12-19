@@ -1,6 +1,6 @@
 import { calendarDate } from '@/lib/format'
 import { request } from '@/lib/http'
-import { hasResult, winnerOf, type Fixture } from './fixtures'
+import { hasResult, winnerOf, type Fixture, type FixtureTeam } from './fixtures'
 
 /** A team's match, with the tournament it is played in. */
 export interface TeamFixture extends Fixture {
@@ -61,19 +61,30 @@ export function teamMatches(fixtures: TeamFixture[], today = calendarDate()): Te
   return { next, upcoming, past: inOrder.filter((fixture) => !isToCome(fixture)).reverse() }
 }
 
-/** How a match went for a team: "Victoria", or null while it has no result. */
+/**
+ * How a match went for a team: "Victoria", or null while it has no result.
+ * In the second leg of a tie the penalties settle the tie, not the match:
+ * "Derrota; ganó la serie en penales".
+ */
 export function outcome(fixture: Fixture, teamId: number): string | null {
   if (!hasResult(fixture)) {
     return null
   }
 
-  const winner = winnerOf(fixture)
+  const { home_penalties: home, away_penalties: away } = fixture
+  const describe = (winner: FixtureTeam | undefined) =>
+    !winner ? 'Empate' : winner.id === teamId ? 'Victoria' : 'Derrota'
 
-  if (!winner) {
-    return 'Empate'
+  if (home === null || away === null) {
+    return describe(winnerOf(fixture))
   }
 
-  const result = winner.id === teamId ? 'Victoria' : 'Derrota'
+  if (fixture.leg !== 2) {
+    return `${describe(winnerOf(fixture))} en penales`
+  }
 
-  return fixture.home_penalties === null ? result : `${result} en penales`
+  const match = describe(winnerOf({ ...fixture, home_penalties: null, away_penalties: null }))
+  const through = home > away ? fixture.home_team : fixture.away_team
+
+  return `${match}; ${through.id === teamId ? 'ganó' : 'perdió'} la serie en penales`
 }

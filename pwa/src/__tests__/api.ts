@@ -74,6 +74,7 @@ export const rexHalcones: Fixture = {
   round: 1,
   stage: 1,
   bracket_position: null,
+  leg: 0,
   match_date: '2027-01-16',
   match_time: null,
   field_name: null,
