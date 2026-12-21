@@ -35,6 +35,8 @@ class ResultController extends Controller
 
     private const SECOND_LEG_SETTLED_MESSAGE = 'El partido de vuelta ya tiene resultado. Quítalo para poder cambiar el de ida.';
 
+    private const POSTPONED_MESSAGE = 'El partido está pospuesto. Reprográmalo antes de registrar su resultado.';
+
     private const FIRST_LEG_FIRST_MESSAGE = 'Registra primero el resultado del partido de ida.';
 
     private const NEEDS_PENALTIES_MESSAGE = 'En la %s no puede haber empate: escribe los penales.';
@@ -64,7 +66,8 @@ class ResultController extends Controller
      * them, and is refused in the others. In a tie of two matches that is
      * the second, by the score over both, so the first can end in a draw
      * and has to have its result before. It replaces any result the match
-     * had.
+     * had. A postponed match has to be given its day first: the one it
+     * keeps is not when it was played.
      *
      * What was noted of its players goes by the result: a score can't be
      * lower than what a team's players scored, and when a team didn't show
@@ -73,6 +76,10 @@ class ResultController extends Controller
     public function recordResult(int $id, int $fixtureId, Request $request): JsonResponse
     {
         return $this->change($id, $fixtureId, function (Fixture $fixture) use ($request): JsonResponse {
+            if ($fixture->isPostponed()) {
+                return response()->json(['success' => false, 'message' => self::POSTPONED_MESSAGE], $this->conflictStatus);
+            }
+
             $sport = $fixture->tournament->sport;
             $firstLeg = Playoffs::firstLegOf($fixture);
 

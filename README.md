@@ -171,6 +171,7 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | POST   | `/api/v1/tournaments/{id}/fixtures`   | Yes  |
 | DELETE | `/api/v1/tournaments/{id}/fixtures`   | Yes  |
 | PUT    | `/api/v1/tournaments/{id}/fixtures/{fixtureId}` | Yes |
+| PUT    | `/api/v1/tournaments/{id}/fixtures/{fixtureId}/postponement` | Yes |
 | PUT    | `/api/v1/tournaments/{id}/fixtures/{fixtureId}/result` | Yes |
 | DELETE | `/api/v1/tournaments/{id}/fixtures/{fixtureId}/result` | Yes |
 | GET    | `/api/v1/tournaments/{id}/standings`  | Yes  |
@@ -400,6 +401,7 @@ Only the league's responsible user puts teams in a tournament or takes them out.
 | `POST /api/v1/tournaments/{id}/fixtures`             | The league's responsible user |
 | `DELETE /api/v1/tournaments/{id}/fixtures`           | The league's responsible user |
 | `PUT /api/v1/tournaments/{id}/fixtures/{fixtureId}`  | The league's responsible user |
+| `PUT /api/v1/tournaments/{id}/fixtures/{fixtureId}/postponement` | The league's responsible user |
 
 `POST`, with no body, makes the whole schedule from the tournament's teams, format and start date, and answers with it under `data`, as `GET` lists it:
 
@@ -416,6 +418,7 @@ Only the league's responsible user puts teams in a tournament or takes them out.
   "field_name": null,
   "moved_at": null,
   "moved_from": null,
+  "postponed_at": null,
   "home_score": null,
   "away_score": null,
   "home_penalties": null,
@@ -429,7 +432,7 @@ Only the league's responsible user puts teams in a tournament or takes them out.
 
 - `stage` is `1` and `leg` is `0` in these rounds. The others, `bracket_position` and the penalties belong to the [playoffs](#playoffs).
 - `has_stats` says whether anyone noted the match's [scorers or cards](#scorers-and-cards).
-- `moved_at` and `moved_from` say whether the match was [moved](#moved-matches).
+- `moved_at` and `moved_from` say whether the match was [moved](#moved-matches), and `postponed_at` whether it is [postponed](#postponed-matches).
 - Every team plays every other once, or home and away, depending on the [format](#tournaments). A team plays at most once a round. With an odd number of teams, one rests in each round. Home matches are shared out evenly. `App\Support\RoundRobin` decides who plays whom, and the order of the teams is drawn at random each time.
 - The first round is on the tournament's start date, and the others follow one week apart.
 - It takes at least two teams, a start date and a format; without them it gets `409` with the reason under `message`. Deleted teams don't count.
@@ -451,6 +454,7 @@ Only the league's responsible user puts teams in a tournament or takes them out.
 - `DELETE` leaves the match without a result, e.g. when it was meant for another one. It succeeds when there was none.
 - A match's [scorers and cards](#scorers-and-cards) follow its result: taking the result back, or recording a no-show, removes them, and a corrected score can't be lower than what a team's players have noted. That gets `409` ("Los jugadores de Team Rex tienen registrados más goles que ese marcador. Corrige primero quién anotó.").
 - A result can be recorded on any day, and changing a match's day, time or field keeps it.
+- A [postponed](#postponed-matches) match takes no result until it has a day again: `PUT` gets `409` ("El partido está pospuesto. Reprográmalo antes de registrar su resultado.").
 - `403` and `404` work as for [fixtures](#fixtures).
 
 `standings` lists every team in the schedule, first to last, even before its first result. Without a schedule it is empty:
@@ -640,12 +644,40 @@ Every match has two fields for it, `null` while it is where it always was:
 - Putting it back exactly where `moved_from` says takes the notice away: both go back to `null`.
 - Neither is taken from a request. `App\Models\Fixture::noteMove` decides.
 
-`GET /api/v1/user/moved-fixtures` lists the moved matches of the teams the signed-in user captains or plays on, the latest move first, each as [a team's matches](#a-teams-matches) come, with its tournament:
+`GET /api/v1/user/moved-fixtures` lists the moved and the [postponed](#postponed-matches) matches of the teams the signed-in user captains or plays on, the latest change first, each as [a team's matches](#a-teams-matches) come, with its tournament:
 
-- Only the ones still to be played: a match with a result is left out, and so is one whose day passed. Which day it is depends on where the field is, so yesterday's are still sent, and the device leaves out the ones whose day passed there.
+- Only the ones still to be played: a match with a result is left out, and so is a moved one whose day passed. A postponed match stays whenever its day was, until it is played. Which day it is depends on where the field is, so yesterday's are still sent, and the device leaves out the ones whose day passed there.
 - Teams the user was dropped from, deleted teams, and matches of deleted tournaments or leagues are left out. At most 50 are listed.
-- Whoever moved the match is not told, unless they play in it.
+- Whoever moved or postponed the match is not told, unless they play in it.
 - The API doesn't keep who has seen which: the web app remembers it on the device. Nothing is sent by email or as a push notification.
+
+### Postponed matches
+
+A match that won't be played on its day, and has no new one yet (it rained, the field is closed), is postponed: it leaves the calendar without leaving the schedule, and its teams are told.
+
+| Endpoint                                                         | Who may call it               |
+|------------------------------------------------------------------|-------------------------------|
+| `PUT /api/v1/tournaments/{id}/fixtures/{fixtureId}/postponement` | The league's responsible user |
+
+It takes no body, and answers with the match under `data`, as the list has it:
+
+```json
+{
+  "match_date": "2027-01-16",
+  "match_time": "18:30",
+  "field_name": "Cancha 2",
+  "postponed_at": "2027-01-10T15:00:00.000000Z"
+}
+```
+
+- `postponed_at` is when it was postponed, in UTC, and `null` in any other match. It is never taken from a request.
+- A postponed match keeps the day, time and field it had: they say when it was going to be played, and nobody should go by them. It stays in its round.
+- Postponing a match that already is succeeds and changes nothing. One with a result was played, and gets `409` ("El partido ya tiene resultado. Quítalo para poder posponerlo.").
+- [`PUT /tournaments/{id}/fixtures/{fixtureId}`](#fixtures) is what ends it, by giving the match its day again. With a new day it counts as [moved](#moved-matches) from the one it had, so its teams are told again. With the day it had, it is played as it was going to be, and there is nothing left to tell.
+- It takes no [result](#results-and-standings) while it is postponed, so the [playoffs](#playoffs), which need every result of the regular rounds, wait for it.
+- A playoff match can be postponed too.
+- Its teams' players and captains find it in [`GET /user/moved-fixtures`](#moved-matches) until it is played.
+- `403` and `404` work as for [fixtures](#fixtures).
 
 ### A team's matches
 
@@ -668,6 +700,7 @@ Every match of a team, at home and away, in all the tournaments it is in: so its
   "field_name": "Cancha 2",
   "moved_at": null,
   "moved_from": null,
+  "postponed_at": null,
   "home_score": null,
   "away_score": null,
   "home_penalties": null,
@@ -736,22 +769,22 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/welcome`          | Visitors   | What Montana is, with links to create an account or sign in. Visitors opening `/app/` land here. |
 | `/app/login`            | Visitors   | Sign in                                                                                         |
 | `/app/register`         | Visitors   | Create an account                                                                               |
-| `/app/t/{token}`        | Anyone with the link | A shared tournament, without signing in: what it is, its table and its matches round by round, playoffs first, with the champion once there is one, and what changed in the ones that were moved (`GET /public/tournaments/{token}`). Nothing can be changed from it, and it shows nothing of the players. It is saved on the device like any screen, so it opens without signal. Once the link is turned off it says so, and the saved copy is forgotten |
+| `/app/t/{token}`        | Anyone with the link | A shared tournament, without signing in: what it is, its table and its matches round by round, playoffs first, with the champion once there is one, and what changed in the ones that were moved or postponed (`GET /public/tournaments/{token}`). Nothing can be changed from it, and it shows nothing of the players. It is saved on the device like any screen, so it opens without signal. Once the link is turned off it says so, and the saved copy is forgotten |
 | `/app/password/forgot`  | Anyone     | Ask for an email with a link to choose a new password (`POST /password/forgot`)                 |
 | `/app/password/reset`   | Anyone with the link | Choose the new password (`POST /password/reset`). If that account is signed in on the device, it signs in again and keeps its unsent changes; another account stays signed in |
-| `/app/`                 | Signed in  | Home: greeting (`GET /user`), then an "Avisos" card when a match of the user's teams was moved (`GET /user/moved-fixtures`): what changed ("Cambió de día y hora"), where it is now and where it was, each with an "Entendido" button that puts it away on this device until the match moves again. Below, the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
+| `/app/`                 | Signed in  | Home: greeting (`GET /user`), then an "Avisos" card when a match of the user's teams was moved or postponed (`GET /user/moved-fixtures`): what changed ("Cambió de día y hora", or "Pospuesto"), where it is now ("Por reprogramar" while it is postponed) and where it was, each with an "Entendido" button that puts it away on this device until the match moves again. Below, the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
 | `/app/profile`          | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
 | `/app/teams/new`        | Signed in  | Create a team, which the user captains: its name, sport and foundation date (`POST /teams`), with or without signal |
-| `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. A match of a two-legged tie says which it is ("Semifinales, ida"). One still to be played that was moved says what changed and where it was ("Cambió de día. Antes: sábado, 16 de enero · 18:30"). Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
+| `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. A match of a two-legged tie says which it is ("Semifinales, ida"). One still to be played that was moved says what changed and where it was ("Cambió de día. Antes: sábado, 16 de enero · 18:30"). The postponed ones are listed apart, under "Pospuestos", with the day they had: they are never the next match. Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
 | `/app/teams/{id}/edit`  | The team's captain | Change a team's name, sport and foundation date (`PUT /teams/{id}`) or delete it, after confirming (`DELETE /teams/{id}`), with or without signal. Anyone else is told that only the captain can |
 | `/app/leagues/new`      | Signed in  | Create a league, which the user becomes responsible for: its name, address and coordinates, pasted as maps apps copy them, with a link to check them on the map (`POST /leagues`), with or without signal |
 | `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their start date, format and rules (`GET /leagues/{id}/tournaments`). Each tournament opens its teams and fixtures. The league's responsible user can edit the league, and create and edit its tournaments, from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
 | `/app/leagues/{id}/edit` | The league's responsible user | Change a league (`PUT /leagues/{id}`) or delete it, after confirming (`DELETE /leagues/{id}`), with or without signal. Anyone else is told that only the responsible user can |
 | `/app/leagues/{id}/tournaments/new` | The league's responsible user | Create a tournament in the league: its name, sport, a description, its start date and format, and an `https://` link to its rules (`POST /leagues/{id}/tournaments`), with or without signal |
 | `/app/leagues/{id}/tournaments/{tournamentId}` | Signed in | A tournament: its description, start date, format, rules and teams by name (`GET /tournaments/{id}/teams`). The league's responsible user can add a team found by its captain's email (`POST /teams/lookup`, which needs a connection, then `POST /tournaments/{id}/teams`) and remove one, after confirming (`DELETE /tournaments/{id}/teams/{teamId}`). Adding and removing work with or without signal: a team waiting to be added shows as "Por enviar". Once the tournament has fixtures it opens them, the standings and the scorers, and its teams can't change. The responsible user can create its public link and turn it off, after confirming (`PUT` and `DELETE /tournaments/{id}/public-link`), with or without signal: only the API makes the link, so without signal it appears once it returns. While the tournament is shared, anyone looking at it can copy the link or send it with the phone's share sheet |
-| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures` | Signed in | A tournament's matches, round by round, with their results and the team that rests in each (`GET /tournaments/{id}/fixtures`). A match still to be played that was moved says what changed and where it was. It opens the standings and the tournament's scorers. Each match that was played opens its goals and cards: for the league's responsible user always, and for anyone else once something was noted (`has_stats`). The league's responsible user can create them all with one tap (`POST /tournaments/{id}/fixtures`), edit each one, record its result, and delete them all while none has a result, after confirming (`DELETE /tournaments/{id}/fixtures`), with or without signal. Only the API can draw them, so without signal they appear once it returns. Once every match has a result, the responsible user can create the playoffs, choosing how many teams go on, whether each tie is one match or two (with the final as one match or two as well), and whether there is a match for third place (`POST /tournaments/{id}/playoffs`), and delete them while none has a result (`DELETE` on the same address). They are listed first, with the champion once there is one. In a tie of two matches each says whether it is the "Ida" or the "Vuelta", and the second shows the score over both and who won ("Global: 3 – 2. Gana Team Rex.") |
-| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/edit` | The league's responsible user | Change a match's day, time and field (`PUT /tournaments/{id}/fixtures/{fixtureId}`), with or without signal. It says that the teams are told when a match is moved. Anyone else is told that only the responsible user can |
-| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/result` | The league's responsible user | Record or correct a match's score, or the team that didn't show up (`PUT /tournaments/{id}/fixtures/{fixtureId}/result`), with the penalties when a playoff tie is level, and take it back, after confirming (`DELETE` on the same address), with or without signal. The second leg of a tie shows how the first one ended, and is level or not by the score over both. Anyone else is told that only the responsible user can |
+| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures` | Signed in | A tournament's matches, round by round, with their results and the team that rests in each (`GET /tournaments/{id}/fixtures`). A match still to be played that was moved says what changed and where it was. A postponed one says "Por reprogramar" in place of its day, and when it was going to be played; the responsible user gets "Reprogramar" for it, and can't record its result until it has a day. It opens the standings and the tournament's scorers. Each match that was played opens its goals and cards: for the league's responsible user always, and for anyone else once something was noted (`has_stats`). The league's responsible user can create them all with one tap (`POST /tournaments/{id}/fixtures`), edit each one, record its result, and delete them all while none has a result, after confirming (`DELETE /tournaments/{id}/fixtures`), with or without signal. Only the API can draw them, so without signal they appear once it returns. Once every match has a result, the responsible user can create the playoffs, choosing how many teams go on, whether each tie is one match or two (with the final as one match or two as well), and whether there is a match for third place (`POST /tournaments/{id}/playoffs`), and delete them while none has a result (`DELETE` on the same address). They are listed first, with the champion once there is one. In a tie of two matches each says whether it is the "Ida" or the "Vuelta", and the second shows the score over both and who won ("Global: 3 – 2. Gana Team Rex.") |
+| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/edit` | The league's responsible user | Change a match's day, time and field (`PUT /tournaments/{id}/fixtures/{fixtureId}`), with or without signal. It says that the teams are told when a match is moved. A match without a result can be postponed from here with one tap (`PUT /tournaments/{id}/fixtures/{fixtureId}/postponement`), with or without signal. For a postponed match the screen is "Reprogramar partido": saving its new day puts it back in the calendar, and saving the day it had leaves it as it was going to be played. Anyone else is told that only the responsible user can |
+| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/result` | The league's responsible user | Record or correct a match's score, or the team that didn't show up (`PUT /tournaments/{id}/fixtures/{fixtureId}/result`), with the penalties when a playoff tie is level, and take it back, after confirming (`DELETE` on the same address), with or without signal. The second leg of a tie shows how the first one ended, and is level or not by the score over both. A postponed match has no form: it says to reschedule it first. Anyone else is told that only the responsible user can |
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/stats` | Signed in | A match's goals and cards, team by team (`GET /tournaments/{id}/fixtures/{fixtureId}/stats`). The league's responsible user gets both rosters and notes each player's goals and card, as many or as few as they want, with or without signal (`PUT` on the same address); a team's players can't add up to more than it scored. Anyone else reads what was noted ("2 goles · amarilla"). In American football it is "Puntos por jugador", without cards |
 | `/app/leagues/{id}/tournaments/{tournamentId}/stats` | Signed in | The tournament's scorers, and in soccer its cards, each player with their team (`GET /tournaments/{id}/stats`). Only the API adds them up, so it says when changes are still waiting to be sent, and refreshes once they are |
 | `/app/leagues/{id}/tournaments/{tournamentId}/standings` | Signed in | The tournament's table (`GET /tournaments/{id}/standings`). Only the API works it out, so it says when results are still waiting to be sent, and refreshes once they are. The column for what a team scored less what it let in (`score_difference`) is headed "DG" in soccer and "AVG", the average, in American football |

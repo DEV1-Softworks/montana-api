@@ -353,6 +353,30 @@ describe('HomeView, notices', () => {
     expect(wrapper.findAll('section.card')[0]?.get('h2').text()).toBe('Avisos')
   })
 
+  it('tells the user of a match of their teams that was postponed', async () => {
+    const postponed = moved(21, {
+      // Its day passed: it is still to be played.
+      match_date: '2020-01-18',
+      moved_at: null,
+      moved_from: null,
+      postponed_at: '2020-01-17T15:00:00.000000Z',
+    })
+    tells([postponed])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(notices(wrapper).exists()).toBe(true))
+    expect(lines(wrapper)).toEqual([
+      [
+        'Team Rex vs. Halcones',
+        'Pospuesto',
+        'Ahora: Por reprogramar',
+        'Antes: sábado, 18 de enero · 18:30 · Cancha 2',
+        'Jornada 1 · Apertura 2027',
+        'Entendido',
+      ],
+    ])
+  })
+
   it('has no card when there is nothing to tell', async () => {
     tells([moved(21, { home_score: 2, away_score: 1 }), moved(22, { match_date: '2020-01-17' })])
     const { wrapper } = await mountApp('/', { token: '1|abc' })

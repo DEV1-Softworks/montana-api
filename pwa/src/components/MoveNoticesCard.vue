@@ -9,8 +9,8 @@ import { pendingEntries } from '@/lib/outbox'
 import AppButton from './AppButton.vue'
 
 /**
- * The matches of the user's teams that were moved, for them to find out as
- * soon as they open the app. Each stays until they say they saw it, on
+ * The matches of the user's teams that were moved or postponed, for them to
+ * find out as soon as they open the app. Each stays until they say they saw it, on
  * this device. With nothing to tell, the card isn't there.
  */
 const props = defineProps<{ fixtures: CachedResource<TeamFixture[]> }>()

@@ -321,6 +321,48 @@ describe('FixturesView, matches that moved', () => {
   })
 })
 
+describe('FixturesView, postponed matches', () => {
+  const postponed: Fixture = {
+    ...rexHalcones,
+    match_time: '18:30',
+    field_name: 'Cancha 2',
+    postponed_at: '2027-01-10T15:00:00.000000Z',
+  }
+  const notes = (wrapper: VueWrapper) => wrapper.findAll('.moved-note').map((note) => note.text())
+
+  it('says so to anyone, instead of the day they had', async () => {
+    apertura([postponed, halconesToros], { '/leagues': () => ok([ligaNorte]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(2))
+    expect(shownRounds(wrapper)[0]).toContain('Por reprogramar')
+    expect(notes(wrapper)).toEqual(['Pospuesto. Antes: sábado, 16 de enero · 18:30 · Cancha 2'])
+    // Only the day it had is in the note.
+    expect(shownRounds(wrapper)[0]?.split('sábado, 16 de enero')).toHaveLength(2)
+    expect(wrapper.find('[aria-label^="Reprogramar"]').exists()).toBe(false)
+  })
+
+  it('stays in its round, though its day passed long ago', async () => {
+    apertura([{ ...postponed, match_date: '2020-01-18' }])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(1))
+    expect(notes(wrapper)).toEqual(['Pospuesto. Antes: sábado, 18 de enero · 18:30 · Cancha 2'])
+  })
+
+  it('lets the responsible user give it a day, and not a result', async () => {
+    apertura([postponed, halconesToros])
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(wrapper.find('[aria-label="Reprogramar Team Rex vs. Halcones"]').exists()).toBe(true),
+    )
+    expect(wrapper.find('[aria-label="Resultado de Team Rex vs. Halcones"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="Editar Halcones vs. Toros"]').exists()).toBe(true)
+    expect(wrapper.find('[aria-label="Resultado de Halcones vs. Toros"]').exists()).toBe(true)
+  })
+})
+
 describe('FixturesView, scorers and cards', () => {
   const stats = (wrapper: VueWrapper) =>
     wrapper

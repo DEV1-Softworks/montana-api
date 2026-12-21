@@ -78,6 +78,37 @@ describe('the moved matches of the user’s teams', () => {
     expect(moveKey(fixtures[2]!)).toBe('23:')
   })
 
+  it('include the postponed ones, whenever their day was', () => {
+    const postponed = moved(21, {
+      match_date: '2027-01-09',
+      moved_at: null,
+      moved_from: null,
+      postponed_at: '2027-01-10T15:00:00.000000Z',
+    })
+
+    expect(moveNotices([postponed], [], TODAY)).toEqual([
+      {
+        key: '21:p2027-01-10T15:00:00.000000Z',
+        fixture: postponed,
+        move: { summary: 'Pospuesto', before: 'sábado, 9 de enero · 18:30 · Cancha 2' },
+      },
+    ])
+    expect(moveNotices([{ ...postponed, home_score: 2, away_score: 1 }], [], TODAY)).toEqual([])
+  })
+
+  it('are news again when a moved match is postponed, and when it gets a day after that', () => {
+    const at = '2027-01-10T15:00:00.000000Z'
+    const first = moved(21)
+    const postponed = moved(21, { postponed_at: at })
+    const back = moved(21, { match_date: '2027-01-30', moved_at: '2027-01-12T09:00:00.000000Z' })
+
+    // Postponed at the very moment it had moved: still another notice.
+    expect(moveKey(postponed)).not.toBe(moveKey(first))
+    expect(moveNotices([postponed], [moveKey(first)], TODAY)).toHaveLength(1)
+    expect(moveNotices([back], [moveKey(first), moveKey(postponed)], TODAY)).toHaveLength(1)
+    expect(moveNotices([postponed], [moveKey(postponed)], TODAY)).toEqual([])
+  })
+
   it('go by today when no day is given', () => {
     expect(moveNotices([moved(21, { match_date: '2099-01-17' })], [])).toHaveLength(1)
     expect(moveNotices([moved(21, { match_date: '2020-01-17' })], [])).toEqual([])

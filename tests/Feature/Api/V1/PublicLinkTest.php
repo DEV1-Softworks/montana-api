@@ -308,6 +308,7 @@ class PublicLinkTest extends TestCase
                         'field_name' => 'Cancha 2',
                         'moved_at' => null,
                         'moved_from' => null,
+                        'postponed_at' => null,
                         'home_score' => 3,
                         'away_score' => 1,
                         'home_penalties' => null,

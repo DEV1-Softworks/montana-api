@@ -72,6 +72,7 @@ class TeamFixturesTest extends TestCase
             'field_name' => 'Cancha 2',
             'moved_at' => null,
             'moved_from' => null,
+            'postponed_at' => null,
             'home_score' => null,
             'away_score' => null,
             'home_penalties' => null,

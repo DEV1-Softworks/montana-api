@@ -8,8 +8,8 @@ import type { TeamFixture } from './teamFixtures'
 export const MOVED_FIXTURES_KEY = 'moved-fixtures'
 
 /**
- * The matches still to be played that were moved, of the teams the
- * signed-in user captains or plays on, the latest move first.
+ * The matches still to be played that were moved or postponed, of the
+ * teams the signed-in user captains or plays on, the latest change first.
  */
 export async function fetchMovedFixtures(token: string): Promise<TeamFixture[]> {
   const response = await request<{ data: TeamFixture[] }>('/user/moved-fixtures', { token })
@@ -23,9 +23,12 @@ export async function fetchMovedFixtures(token: string): Promise<TeamFixture[]> 
  */
 export const SEEN_MOVES_KEY = 'seen-moves'
 
-/** A move of a match: moving it again is news again. */
-export function moveKey(fixture: Pick<TeamFixture, 'id' | 'moved_at'>): string {
-  return `${fixture.id}:${fixture.moved_at ?? ''}`
+/**
+ * A move of a match, or its postponement: moving it again is news again,
+ * and so are postponing it and giving it a day after that.
+ */
+export function moveKey(fixture: Pick<TeamFixture, 'id' | 'moved_at' | 'postponed_at'>): string {
+  return `${fixture.id}:${fixture.postponed_at ? `p${fixture.postponed_at}` : (fixture.moved_at ?? '')}`
 }
 
 export interface MoveNotice {
@@ -35,8 +38,8 @@ export interface MoveNotice {
 }
 
 /**
- * What the user has to be told: the moves they haven't seen, of matches
- * that are still to be played.
+ * What the user has to be told: the moves and postponements they haven't
+ * seen, of matches that are still to be played.
  */
 export function moveNotices(
   fixtures: TeamFixture[],

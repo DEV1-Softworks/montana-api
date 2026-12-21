@@ -289,6 +289,7 @@ class MovedFixturesTest extends TestCase
             'field_name' => 'Cancha 1',
             'moved_at' => self::NOW,
             'moved_from' => ['match_date' => '2027-01-16', 'match_time' => '18:30', 'field_name' => 'Cancha 2'],
+            'postponed_at' => null,
             'home_score' => null,
             'away_score' => null,
             'home_penalties' => null,

@@ -103,6 +103,9 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::put('tournaments/{id}/fixtures/{fixtureId}', [FixtureController::class, 'updateFixture'])
         ->whereNumber(['id', 'fixtureId'])
         ->name('tournaments.fixtures.update');
+    Route::put('tournaments/{id}/fixtures/{fixtureId}/postponement', [FixtureController::class, 'postponeFixture'])
+        ->whereNumber(['id', 'fixtureId'])
+        ->name('tournaments.fixtures.postponement.update');
     Route::put('tournaments/{id}/fixtures/{fixtureId}/result', [ResultController::class, 'recordResult'])
         ->whereNumber(['id', 'fixtureId'])
         ->name('tournaments.fixtures.result.update');

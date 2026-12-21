@@ -306,6 +306,47 @@ describe('TeamView, matches that moved', () => {
     )
   })
 
+  it('lists the postponed ones apart, with the day they had', async () => {
+    const at = '2098-12-21T15:00:00.000000Z'
+    rex([
+      toCome(10, { postponed_at: at, match_time: '18:30' }),
+      // Its day passed, and it still has to be played.
+      behind(12, { postponed_at: at }),
+      toCome(17),
+      toCome(24),
+    ])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(listed(wrapper, 'Pospuestos')).toHaveLength(2))
+    expect(listed(wrapper, 'Pospuestos')).toEqual([
+      [
+        'Team Rex vs. Halcones',
+        'Pospuesto. Antes: domingo, 12 de enero',
+        'Jornada 12 · Apertura 2027',
+      ],
+      [
+        'Team Rex vs. Halcones',
+        'Pospuesto. Antes: sábado, 10 de enero · 18:30',
+        'Jornada 10 · Apertura 2027',
+      ],
+    ])
+    // The next one is the first with a day.
+    expect(listed(wrapper, 'Próximo partido')[0]).toContain('sábado, 17 de enero')
+    expect(listed(wrapper, 'Después')).toHaveLength(1)
+    expect(listed(wrapper, 'Anteriores')).toEqual([])
+  })
+
+  it('says so when all the matches a team has left are postponed', async () => {
+    rex([toCome(10, { postponed_at: '2098-12-21T15:00:00.000000Z' })])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(listed(wrapper, 'Pospuestos')).toHaveLength(1))
+    expect(card(wrapper).text()).toContain(
+      'No tiene partidos con día: los que le faltan están pospuestos.',
+    )
+    expect(card(wrapper).text()).not.toContain('No tiene partidos por jugar.')
+  })
+
   it('says nothing of the ones behind it', async () => {
     rex([
       movedFromTheDayBefore(behind(10)),

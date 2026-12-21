@@ -101,7 +101,7 @@ class FixturesTest extends TestCase
             [
                 'id', 'tournament_id', 'round', 'stage', 'bracket_position', 'leg', 'match_date', 'match_time', 'field_name', 'home_score',
                 'away_score', 'home_penalties', 'away_penalties', 'no_show_team_id', 'home_team', 'away_team', 'has_stats',
-                'moved_at', 'moved_from',
+                'moved_at', 'moved_from', 'postponed_at',
             ],
             array_keys($fixture),
         );

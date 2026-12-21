@@ -34,10 +34,10 @@ class TeamFixtureController extends Controller
     }
 
     /**
-     * The matches still to be played that were moved, of the teams the
-     * signed-in user captains or plays on: what they have to be told. The
-     * latest move comes first. Each comes like the matches of a team, with
-     * its tournament.
+     * The matches still to be played that were moved or postponed, of the
+     * teams the signed-in user captains or plays on: what they have to be
+     * told. The latest change comes first. Each comes like the matches of
+     * a team, with its tournament.
      */
     public function getMovedFixtures(): JsonResponse
     {
@@ -50,15 +50,22 @@ class TeamFixtureController extends Controller
             ->select('id');
 
         $fixtures = Fixture::query()
-            ->whereNotNull('moved_at')
             ->whereNull('home_score')
-            // Which day it is depends on where the field is, so yesterday's
-            // are sent too: the device leaves out the ones whose day passed.
-            ->whereDate('match_date', '>=', now()->subDay()->toDateString())
+            // A postponed match is news until it is played, whenever its
+            // day was. A moved one, until its day passes: which day it is
+            // depends on where the field is, so yesterday's are sent too,
+            // and the device leaves out the ones whose day passed.
+            ->where(fn (Builder $query) => $query
+                ->whereNotNull('postponed_at')
+                ->orWhere(fn (Builder $moved) => $moved
+                    ->whereNotNull('moved_at')
+                    ->whereDate('match_date', '>=', now()->subDay()->toDateString())))
             ->where(fn (Builder $query) => $query->whereIn('home_team_id', $teams)->orWhereIn('away_team_id', $teams))
             ->whereHas('tournament.league')
             ->with(['homeTeam:id,team_name', 'awayTeam:id,team_name', 'tournament:id,league_id,tournament_name,sport'])
-            ->orderByDesc('moved_at')
+            // A match is postponed after any move it had: giving it a day
+            // again is what ends the postponement.
+            ->orderByRaw('coalesce(postponed_at, moved_at) desc')
             ->orderBy('id')
             ->limit(self::MOST_MOVED)
             ->get();
