@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { fetchLeagues, LEAGUES_KEY, leaguesWithPendingChanges } from '@/api/leagues'
+import { fetchMovedFixtures, MOVED_FIXTURES_KEY } from '@/api/movedFixtures'
 import { CURRENT_USER_KEY, fetchCurrentUser, profileBeingSaved } from '@/api/profile'
 import {
   droppedPlayers,
@@ -15,6 +16,7 @@ import {
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
+import MoveNoticesCard from '@/components/MoveNoticesCard.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import TeamLinks from '@/components/TeamLinks.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
@@ -28,8 +30,11 @@ const account = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 const teams = useAccountResource(MY_TEAMS_KEY, fetchMyTeams)
 const playerTeams = useAccountResource(PLAYER_TEAMS_KEY, fetchPlayerTeams)
 const leagues = useAccountResource(LEAGUES_KEY, fetchLeagues)
+// The matches of the user's teams that were moved: what they are told first.
+const moved = useAccountResource(MOVED_FIXTURES_KEY, fetchMovedFixtures)
 
 onMounted(() => {
+  void moved.load()
   void account.load()
   void teams.load()
   void playerTeams.load()
@@ -107,7 +112,9 @@ async function logout(): Promise<void> {
       <AppButton :to="{ name: 'profile' }" block>Completar perfil</AppButton>
     </section>
 
-    <DataFreshness :resources="[account, teams, playerTeams, leagues]" />
+    <MoveNoticesCard :fixtures="moved" />
+
+    <DataFreshness :resources="[account, teams, playerTeams, leagues, moved]" />
 
     <section class="card" aria-labelledby="teams-title">
       <h2 id="teams-title" class="card__title">Equipos que capitaneas</h2>

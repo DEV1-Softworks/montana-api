@@ -4,7 +4,7 @@ import { ana, fakeApi, ligaNorte, ok, rexHalcones, torneoApertura } from '@/__te
 import { deferred, mountApp } from '@/__tests__/app'
 import { failingFetch, jsonResponse } from '@/__tests__/helpers'
 import type { Fixture } from '@/api/fixtures'
-import { writeCache } from '@/lib/cache'
+import { readCache, writeCache } from '@/lib/cache'
 import { flush, pendingCount } from '@/lib/outbox'
 
 const LIST = '/leagues/3/tournaments/11/fixtures'
@@ -64,6 +64,50 @@ describe('FixtureFormView', () => {
     ])
     expect(wrapper.get('h2').text()).toBe('Team Rex vs. Halcones')
     expect(wrapper.text()).toContain('Jornada 1')
+  })
+
+  it('warns that the teams are told of a change, unless the match was played', async () => {
+    apertura()
+    const first = await openForm()
+    expect(first.wrapper.text()).toContain('sus equipos verán un aviso del cambio.')
+    first.wrapper.unmount()
+
+    apertura({}, { ...rexHalcones, home_score: 2, away_score: 1 })
+    const { wrapper } = await openForm()
+    expect(wrapper.text()).not.toContain('verán un aviso')
+  })
+
+  it('keeps what the API says of the move, for the schedule to show', async () => {
+    const was = { match_date: '2099-01-16', match_time: '18:30', field_name: 'Cancha 2' }
+    const initial = { ...rexHalcones, ...was }
+    apertura(
+      {
+        '/tournaments/11/fixtures/21': (init) =>
+          jsonResponse(200, {
+            success: true,
+            data: {
+              ...initial,
+              ...JSON.parse(String(init.body)),
+              moved_at: '2098-12-21T15:00:00.000000Z',
+              moved_from: was,
+            },
+          }),
+        // The list itself is stale: only the answer to the change knows.
+        '/tournaments/11/fixtures': () => ok([initial]),
+      },
+      initial,
+    )
+    const { wrapper, date } = await openForm()
+
+    await date.setValue('2099-01-17')
+    await submit(wrapper)
+
+    await vi.waitFor(async () =>
+      expect((await readCache<Fixture[]>('tournament-fixtures:11'))?.data[0]).toMatchObject({
+        match_date: '2099-01-17',
+        moved_from: was,
+      }),
+    )
   })
 
   it('saves the day, time and field, and shows them in the schedule', async () => {

@@ -57,6 +57,21 @@ function listed(wrapper: VueWrapper, heading: string): string[][] {
   )
 }
 
+/** The same match, moved from the day before at 18:30 on Cancha 2. */
+function movedFromTheDayBefore(fixture: TeamFixture): TeamFixture {
+  const day = Number(fixture.match_date.slice(-2)) - 1
+
+  return {
+    ...fixture,
+    moved_at: '2098-12-21T15:00:00.000000Z',
+    moved_from: {
+      match_date: `${fixture.match_date.slice(0, 8)}${String(day).padStart(2, '0')}`,
+      match_time: '18:30',
+      field_name: 'Cancha 2',
+    },
+  }
+}
+
 function button(wrapper: VueWrapper, text: string) {
   const found = card(wrapper)
     .findAll('button')
@@ -264,5 +279,41 @@ describe('TeamView, its matches', () => {
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('No encontramos este equipo.'))
     expect(wrapper.find('[aria-labelledby="fixtures-title"]').exists()).toBe(false)
+  })
+})
+
+describe('TeamView, matches that moved', () => {
+  const notes = (wrapper: VueWrapper) =>
+    card(wrapper)
+      .findAll('.moved-note')
+      .map((note) => note.text())
+
+  it('says what changed in the next match and in the ones after it', async () => {
+    rex([
+      movedFromTheDayBefore(toCome(10, { match_time: '20:00', field_name: 'Cancha 2' })),
+      toCome(17),
+      movedFromTheDayBefore(toCome(24, { match_time: '18:30', field_name: 'Cancha 1' })),
+    ])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(listed(wrapper, 'Después')).toHaveLength(2))
+    expect(notes(wrapper)).toEqual([
+      'Cambió de día y hora. Antes: viernes, 9 de enero · 18:30 · Cancha 2',
+      'Cambió de día y cancha. Antes: viernes, 23 de enero · 18:30 · Cancha 2',
+    ])
+    expect(listed(wrapper, 'Próximo partido')[0]).toContain(
+      'Cambió de día y hora. Antes: viernes, 9 de enero · 18:30 · Cancha 2',
+    )
+  })
+
+  it('says nothing of the ones behind it', async () => {
+    rex([
+      movedFromTheDayBefore(behind(10)),
+      movedFromTheDayBefore(toCome(10, { home_score: 2, away_score: 1 })),
+    ])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(listed(wrapper, 'Anteriores')).toHaveLength(2))
+    expect(notes(wrapper)).toEqual([])
   })
 })

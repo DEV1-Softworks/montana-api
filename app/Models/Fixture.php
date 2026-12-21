@@ -14,6 +14,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * A match in a tournament's schedule. Its teams and round are set when the
  * schedule is made; its day, time and field can change. Its scores are null
  * until it has a result.
+ *
+ * A match that is moved says so (see noteMove): `moved_at` is when, and
+ * `moved_from` the day, time and field it had until then.
  */
 class Fixture extends Model
 {
@@ -42,7 +45,13 @@ class Fixture extends Model
         'away_team_id',
         'created_at',
         'updated_at',
+        // Sent together, as moved_from.
+        'moved_from_date',
+        'moved_from_time',
+        'moved_from_field',
     ];
+
+    protected $appends = ['moved_from'];
 
     protected function casts(): array
     {
@@ -55,6 +64,8 @@ class Fixture extends Model
             'home_team_id' => 'integer',
             'away_team_id' => 'integer',
             'match_date' => 'date:Y-m-d',
+            'moved_at' => 'datetime',
+            'moved_from_date' => 'date:Y-m-d',
             'home_score' => 'integer',
             'away_score' => 'integer',
             'home_penalties' => 'integer',
@@ -71,6 +82,69 @@ class Fixture extends Model
     protected function matchTime(): Attribute
     {
         return Attribute::get(fn (?string $value): ?string => null === $value ? null : substr($value, 0, 5));
+    }
+
+    /**
+     * Where the match was until it was last moved, as its day, time and
+     * field are sent, or null when it never was.
+     *
+     * @return Attribute<array{match_date: string, match_time: string|null, field_name: string|null}|null, never>
+     */
+    protected function movedFrom(): Attribute
+    {
+        return Attribute::get(fn (): ?array => null === $this->moved_at ? null : self::place(
+            $this->moved_from_date?->toDateString(),
+            $this->moved_from_time,
+            $this->moved_from_field,
+        ));
+    }
+
+    /**
+     * Notes whether the change about to be saved moves the match, for its
+     * teams to be told. Call it before saving a new day, time or field.
+     *
+     * A match moves when it changes something it already had: its day, or a
+     * time or field that were set. Giving it a time or a field for the first
+     * time completes the schedule, and moves nothing. Nor does a change to a
+     * match that was played, which only corrects the record.
+     *
+     * Putting it back where it was before its last move takes the notice
+     * away: then it didn't move after all.
+     */
+    public function noteMove(): void
+    {
+        $before = self::place(
+            $this->getOriginal('match_date')?->toDateString(),
+            $this->getOriginal('match_time'),
+            $this->getOriginal('field_name'),
+        );
+        $after = self::place($this->match_date?->toDateString(), $this->match_time, $this->field_name);
+
+        $moves = $before['match_date'] !== $after['match_date']
+            || (null !== $before['match_time'] && $before['match_time'] !== $after['match_time'])
+            || (null !== $before['field_name'] && $before['field_name'] !== $after['field_name']);
+
+        if (! $moves || null !== $this->home_score) {
+            return;
+        }
+
+        $isBack = $after === $this->moved_from;
+
+        $this->moved_at = $isBack ? null : now();
+        $this->moved_from_date = $isBack ? null : $before['match_date'];
+        $this->moved_from_time = $isBack ? null : $before['match_time'];
+        $this->moved_from_field = $isBack ? null : $before['field_name'];
+    }
+
+    /**
+     * A day, time and field, the way they are sent and compared.
+     *
+     * @return array{match_date: string|null, match_time: string|null, field_name: string|null}
+     */
+    private static function place(?string $date, ?string $time, ?string $field): array
+    {
+        // "18:30": some databases add the seconds.
+        return ['match_date' => $date, 'match_time' => null === $time ? null : substr($time, 0, 5), 'field_name' => $field];
     }
 
     /**

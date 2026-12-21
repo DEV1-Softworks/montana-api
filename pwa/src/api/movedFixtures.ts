@@ -1,0 +1,70 @@
+import { readCache, writeCache } from '@/lib/cache'
+import { calendarDate } from '@/lib/format'
+import { request } from '@/lib/http'
+import { moveOf, type Move } from './fixtures'
+import type { TeamFixture } from './teamFixtures'
+
+/** Where the moved matches of the user's teams are saved on the device. */
+export const MOVED_FIXTURES_KEY = 'moved-fixtures'
+
+/**
+ * The matches still to be played that were moved, of the teams the
+ * signed-in user captains or plays on, the latest move first.
+ */
+export async function fetchMovedFixtures(token: string): Promise<TeamFixture[]> {
+  const response = await request<{ data: TeamFixture[] }>('/user/moved-fixtures', { token })
+
+  return response.data
+}
+
+/**
+ * Where the moves the user has seen are kept. On the device only: it goes
+ * with the rest of the account's data when someone else signs in.
+ */
+export const SEEN_MOVES_KEY = 'seen-moves'
+
+/** A move of a match: moving it again is news again. */
+export function moveKey(fixture: Pick<TeamFixture, 'id' | 'moved_at'>): string {
+  return `${fixture.id}:${fixture.moved_at ?? ''}`
+}
+
+export interface MoveNotice {
+  key: string
+  fixture: TeamFixture
+  move: Move
+}
+
+/**
+ * What the user has to be told: the moves they haven't seen, of matches
+ * that are still to be played.
+ */
+export function moveNotices(
+  fixtures: TeamFixture[],
+  seen: string[],
+  today = calendarDate(),
+): MoveNotice[] {
+  return fixtures.flatMap((fixture) => {
+    const move = moveOf(fixture, today)
+    const key = moveKey(fixture)
+
+    return move && !seen.includes(key) ? [{ key, fixture, move }] : []
+  })
+}
+
+export async function readSeenMoves(): Promise<string[]> {
+  return (await readCache<string[]>(SEEN_MOVES_KEY))?.data ?? []
+}
+
+/**
+ * Remembers that the user saw a move, and returns all they have seen. The
+ * ones no longer listed are forgotten: their matches were played, or moved
+ * again.
+ */
+export async function markMoveSeen(key: string, listed: TeamFixture[]): Promise<string[]> {
+  const current = new Set(listed.map(moveKey))
+  const seen = [...new Set([...(await readSeenMoves()), key])].filter((each) => current.has(each))
+
+  await writeCache(SEEN_MOVES_KEY, seen)
+
+  return seen
+}

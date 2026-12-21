@@ -86,7 +86,8 @@ class FixtureController extends Controller
 
     /**
      * Changes when and where a match is played. A time or field left out is
-     * cleared: they may not be known yet.
+     * cleared: they may not be known yet. Returns the match, which says
+     * whether the change moved it (see Fixture::noteMove).
      */
     public function updateFixture(int $id, int $fixtureId, Request $request): JsonResponse
     {
@@ -116,9 +117,15 @@ class FixtureController extends Controller
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        $fixture->update(['match_time' => null, 'field_name' => null, ...$validator->validated()]);
+        $fixture->fill(['match_time' => null, 'field_name' => null, ...$validator->validated()]);
+        $fixture->noteMove();
+        $fixture->save();
 
-        return response()->json(['success' => true, 'message' => 'Partido actualizado correctamente.'], $this->successStatus);
+        return response()->json([
+            'success' => true,
+            'message' => 'Partido actualizado correctamente.',
+            'data' => $tournament->schedule()->find($fixture->id),
+        ], $this->successStatus);
     }
 
     /**

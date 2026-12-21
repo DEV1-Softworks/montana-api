@@ -7,6 +7,7 @@ import {
   fixtureTitle,
   legName,
   missingTeam,
+  moveNotice,
   rounds,
   whenAndWhere,
 } from '@/api/fixtures'
@@ -124,6 +125,7 @@ const winner = computed(() => champion(fixtures.value))
               <p class="muted">
                 {{ [legName(fixture), whenAndWhere(fixture)].filter(Boolean).join(' · ') }}
               </p>
+              <p v-if="moveNotice(fixture)" class="moved-note">{{ moveNotice(fixture) }}</p>
             </li>
           </ul>
           <p v-for="team in round.resting" :key="team.id" class="muted">

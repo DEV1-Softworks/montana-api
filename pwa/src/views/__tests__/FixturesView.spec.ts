@@ -286,6 +286,41 @@ describe('FixturesView, deleting the schedule', () => {
   })
 })
 
+describe('FixturesView, matches that moved', () => {
+  // Days far from today, so the tests don't depend on when they run.
+  const was = { match_date: '2099-01-16', match_time: '18:30', field_name: 'Cancha 2' }
+  const movedMatch: Fixture = {
+    ...rexHalcones,
+    ...was,
+    match_date: '2099-01-17',
+    moved_at: '2098-12-21T15:00:00.000000Z',
+    moved_from: was,
+  }
+  const notes = (wrapper: VueWrapper) => wrapper.findAll('.moved-note').map((note) => note.text())
+
+  it('says what changed in each, to anyone', async () => {
+    apertura([movedMatch, { ...halconesToros, match_date: '2099-01-23' }], {
+      '/leagues': () => ok([ligaNorte]),
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(2))
+    expect(notes(wrapper)).toEqual([
+      'Cambió de día. Antes: viernes, 16 de enero · 18:30 · Cancha 2',
+    ])
+    expect(shownRounds(wrapper)[0]).toContain('sábado, 17 de enero · 18:30 · Cancha 2')
+  })
+
+  it('says nothing once the match was played', async () => {
+    apertura([{ ...movedMatch, home_score: 2, away_score: 1 }])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(1))
+    await settle()
+    expect(notes(wrapper)).toEqual([])
+  })
+})
+
 describe('FixturesView, scorers and cards', () => {
   const stats = (wrapper: VueWrapper) =>
     wrapper

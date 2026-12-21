@@ -221,8 +221,8 @@ describe('TeamFormView, creating', () => {
 
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'))
     expect(pendingCount.value).toBe(1)
-    // One attempt to create it, then home's four lists.
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5))
+    // One attempt to create it, then home's five lists.
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6))
     await settle()
   })
 

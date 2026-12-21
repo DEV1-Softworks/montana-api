@@ -70,6 +70,8 @@ class TeamFixturesTest extends TestCase
             'match_date' => '2027-01-16',
             'match_time' => '18:30',
             'field_name' => 'Cancha 2',
+            'moved_at' => null,
+            'moved_from' => null,
             'home_score' => null,
             'away_score' => null,
             'home_penalties' => null,

@@ -1,8 +1,10 @@
 import type { VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
-import { ana, fakeApi, ligaNorte, ok, teamRex } from '@/__tests__/api'
+import { ana, fakeApi, ligaNorte, ok, rexHalcones, teamRex } from '@/__tests__/api'
 import { deferred, mountApp } from '@/__tests__/app'
+import { updateFixture } from '@/api/fixtures'
+import type { TeamFixture } from '@/api/teamFixtures'
 import { createTeam, leaveTeam } from '@/api/teams'
 import { failingFetch, jsonResponse, mockFetch, sentHeaders, settle } from '@/__tests__/helpers'
 import { readCache, writeCache } from '@/lib/cache'
@@ -53,7 +55,7 @@ describe('HomeView', () => {
     expect(wrapper.text()).not.toContain('Completa tu perfil')
     expect(link(wrapper, 'Editar perfil').attributes('href')).toBe('/profile')
     await vi.waitFor(() => expect(wrapper.text()).toContain('Actualizado:'))
-    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(fetchMock).toHaveBeenCalledTimes(5)
     fetchMock.mock.calls.forEach((_call, index) =>
       expect(sentHeaders(fetchMock, index).Authorization).toBe('Bearer 1|abc'),
     )
@@ -173,7 +175,7 @@ describe('HomeView', () => {
     const teams = card(wrapper, 'Equipos que capitaneas')
     await vi.waitFor(() => expect(teams.text()).toContain('Halcones'))
     // Every list tried to load and failed: nothing is saved to show instead.
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5))
     await settle()
     expect(teams.text()).toContain('Por enviar')
     expect(teams.text()).not.toContain('Todavía no capitaneas')
@@ -208,7 +210,7 @@ describe('HomeView', () => {
   it('asks for nothing before it knows who is signed in', async () => {
     const fetchMock = failingFetch()
     const { wrapper } = await mountApp('/', { token: '1|abc' })
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5))
     await settle()
 
     expect(wrapper.text()).not.toContain('Completa tu perfil')
@@ -306,6 +308,117 @@ describe('HomeView', () => {
 
     await button(wrapper, 'Cerrar sesión de todos modos').trigger('click')
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('login'))
+  })
+})
+
+describe('HomeView, notices', () => {
+  // Days far from today, so the tests don't depend on when they run.
+  const was = { match_date: '2099-01-16', match_time: '18:30', field_name: 'Cancha 2' }
+  const moved = (id: number, fields: Partial<TeamFixture> = {}): TeamFixture => ({
+    ...rexHalcones,
+    ...was,
+    id,
+    match_date: '2099-01-17',
+    moved_at: '2098-12-21T15:00:00.000000Z',
+    moved_from: was,
+    tournament: { id: 11, league_id: 3, tournament_name: 'Apertura 2027', sport: 1 },
+    ...fields,
+  })
+  const tells = (fixtures: TeamFixture[]) => fakeApi({ '/user/moved-fixtures': () => ok(fixtures) })
+  const notices = (wrapper: VueWrapper) => wrapper.find('[aria-labelledby="notices-title"]')
+  const lines = (wrapper: VueWrapper) =>
+    notices(wrapper)
+      .findAll('li')
+      .map((notice) => notice.findAll(':scope > *').map((line) => line.text()))
+
+  it('tells the user of a match of their teams that moved', async () => {
+    tells([moved(21)])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(notices(wrapper).exists()).toBe(true))
+    expect(notices(wrapper).get('h2').text()).toBe('Avisos')
+    expect(notices(wrapper).text()).toContain('Un partido de tus equipos cambió.')
+    expect(lines(wrapper)).toEqual([
+      [
+        'Team Rex vs. Halcones',
+        'Cambió de día',
+        'Ahora: sábado, 17 de enero · 18:30 · Cancha 2',
+        'Antes: viernes, 16 de enero · 18:30 · Cancha 2',
+        'Jornada 1 · Apertura 2027',
+        'Entendido',
+      ],
+    ])
+    expect(notices(wrapper).get('a').attributes('href')).toBe('/leagues/3/tournaments/11/fixtures')
+    // The first thing on the screen after the greeting.
+    expect(wrapper.findAll('section.card')[0]?.get('h2').text()).toBe('Avisos')
+  })
+
+  it('has no card when there is nothing to tell', async () => {
+    tells([moved(21, { home_score: 2, away_score: 1 }), moved(22, { match_date: '2020-01-17' })])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Actualizado:'))
+    await settle()
+    expect(notices(wrapper).exists()).toBe(false)
+  })
+
+  it('stops telling of a move once the user says they saw it, on this device', async () => {
+    tells([moved(21), moved(22, { match_time: '20:00' })])
+    const first = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(first.wrapper)).toHaveLength(2))
+    expect(notices(first.wrapper).text()).toContain('Partidos de tus equipos que cambiaron.')
+
+    await notices(first.wrapper)
+      .get('[aria-label="Entendido: Team Rex vs. Halcones"]')
+      .trigger('click')
+
+    await vi.waitFor(() => expect(lines(first.wrapper)).toHaveLength(1))
+    expect(lines(first.wrapper)[0]).toContain('Cambió de día y hora')
+    first.wrapper.unmount()
+
+    // Still seen the next time the app is opened.
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
+    await notices(wrapper).get('button').trigger('click')
+    await vi.waitFor(() => expect(notices(wrapper).exists()).toBe(false))
+  })
+
+  it('tells of it again when the match moves again', async () => {
+    tells([moved(21)])
+    const first = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(first.wrapper)).toHaveLength(1))
+    await notices(first.wrapper).get('button').trigger('click')
+    await vi.waitFor(() => expect(notices(first.wrapper).exists()).toBe(false))
+    first.wrapper.unmount()
+
+    tells([moved(21, { match_date: '2099-01-18', moved_at: '2098-12-22T09:00:00.000000Z' })])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
+    expect(lines(wrapper)[0]).toContain('Ahora: domingo, 18 de enero · 18:30 · Cancha 2')
+  })
+
+  it('shows the saved notices without signal', async () => {
+    await writeCache('moved-fixtures', [moved(21)])
+    failingFetch()
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
+  })
+
+  it('asks again once the user’s own changes to matches are sent', async () => {
+    const fetchMock = failingFetch()
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+    await enqueue(
+      updateFixture(rexHalcones, { match_date: '2099-01-17', match_time: null, field_name: null }),
+    )
+    await vi.waitFor(() => expect(pendingCount.value).toBe(1))
+    expect(fetchMock).toHaveBeenCalled()
+
+    tells([moved(21)])
+    await flush()
+
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
   })
 })
 

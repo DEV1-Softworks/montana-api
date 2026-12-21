@@ -168,6 +168,29 @@ describe('PublicTournamentView', () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(new RegExp(`${API}$`))
   })
 
+  it('says what changed in a match that was moved', async () => {
+    const was = { match_date: '2099-01-16', match_time: '18:30', field_name: 'Cancha 2' }
+    shares({
+      ...apertura,
+      fixtures: [
+        played,
+        {
+          ...next,
+          ...was,
+          field_name: 'Cancha 1',
+          moved_at: '2098-12-21T15:00:00.000000Z',
+          moved_from: was,
+        },
+      ],
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(roundsOf(wrapper)).toHaveLength(2))
+    expect(wrapper.findAll('.moved-note').map((note) => note.text())).toEqual([
+      'Cambió de cancha. Antes: viernes, 16 de enero · 18:30 · Cancha 2',
+    ])
+  })
+
   it('says which team did not show up', async () => {
     shares({
       ...apertura,

@@ -1,5 +1,5 @@
 import { updateCache } from '@/lib/cache'
-import { formatDay } from '@/lib/format'
+import { calendarDate, formatDay } from '@/lib/format'
 import type { OutboxEntry } from '@/lib/db'
 import { request } from '@/lib/http'
 import type { NewChange } from '@/lib/outbox'
@@ -88,6 +88,14 @@ export interface Fixture extends FixtureFields, FixtureResult {
   away_team: FixtureTeam
   /** Whether anything was noted of its players (see playerStats). Missing in copies saved before the API sent it. */
   has_stats?: boolean
+  /**
+   * When it was last moved, as the API tells time ("2027-01-10T15:00:00.000000Z"),
+   * or null when it is where it always was. Only the API decides what counts
+   * as a move. Missing in copies saved before it told.
+   */
+  moved_at?: string | null
+  /** The day, time and field it had until then. */
+  moved_from?: FixtureFields | null
 }
 
 /** Fills in what is missing from fixtures saved before the API sent it. */
@@ -399,6 +407,49 @@ export function whenAndWhere(fixture: FixtureFields): string {
   return [formatDay(fixture.match_date), fixture.match_time, fixture.field_name]
     .filter(Boolean)
     .join(' · ')
+}
+
+/** What its teams are told of a match that moved. */
+export interface Move {
+  /** What changed: "Cambió de día y hora". */
+  summary: string
+  /** When and where it was going to be played: "sábado, 16 de enero · 18:30 · Cancha 2". */
+  before: string
+}
+
+/** "día", "día y hora" or "día, hora y cancha". */
+function listed(parts: string[]): string {
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} y ${parts.at(-1)}`
+}
+
+/**
+ * What to tell of a match that moved, or null when there is nothing to: it
+ * never moved, it was played, or its day passed. A time or field it got
+ * after moving, having none before, is not part of what changed.
+ */
+export function moveOf(fixture: Fixture, today = calendarDate()): Move | null {
+  const from = fixture.moved_from
+
+  if (!fixture.moved_at || !from || hasResult(fixture) || fixture.match_date < today) {
+    return null
+  }
+
+  const parts = [
+    from.match_date !== fixture.match_date && 'día',
+    from.match_time !== null && from.match_time !== fixture.match_time && 'hora',
+    from.field_name !== null && from.field_name !== fixture.field_name && 'cancha',
+  ].filter((part) => part !== false)
+
+  return parts.length === 0
+    ? null
+    : { summary: `Cambió de ${listed(parts)}`, before: whenAndWhere(from) }
+}
+
+/** The same in one line: "Cambió de día. Antes: sábado, 16 de enero · 18:30". */
+export function moveNotice(fixture: Fixture, today = calendarDate()): string | null {
+  const move = moveOf(fixture, today)
+
+  return move && `${move.summary}. Antes: ${move.before}`
 }
 
 /** Who won the tournament, once its final has a result: both, when it is played twice. */
@@ -784,6 +835,26 @@ export function rounds(fixtures: ListedFixture[]): Round[] {
   return [...all.filter(isFirst), ...all.filter((round) => !isFirst(round))]
 }
 
+/**
+ * Whether a match moved, as the API answers when its day, time or field
+ * change: only it decides. Nothing when the answer doesn't say.
+ */
+function readMove(response: unknown, fixtureId: number): Pick<Fixture, 'moved_at' | 'moved_from'> {
+  const data = isRecord(response) && isRecord(response.data) ? response.data : null
+
+  if (data?.id !== fixtureId) {
+    return {}
+  }
+
+  const { moved_at: at, moved_from: from } = data
+
+  if (typeof at === 'string' && isFields(from)) {
+    return { moved_at: at, moved_from: plain(from) }
+  }
+
+  return at === null ? { moved_at: null, moved_from: null } : {}
+}
+
 function isFixtures(value: unknown): value is Fixture[] {
   return (
     Array.isArray(value) &&
@@ -825,9 +896,13 @@ export async function updateSavedFixtures(entry: OutboxEntry, response: unknown)
       return inOrder([...regular(), ...answered])
     }
 
+    const move = readMove(response, change.fixtureId)
+
     return inOrder(
       fixtures.map((fixture) =>
-        fixture.id === change.fixtureId ? { ...fixture, ...change.changed(fixture) } : fixture,
+        fixture.id === change.fixtureId
+          ? { ...fixture, ...change.changed(fixture), ...move }
+          : fixture,
       ),
     )
   })

@@ -5,6 +5,7 @@ import {
   fetchFixtures,
   fixtureName,
   fixturesKey,
+  hasResult,
   roundName,
   scheduleWithPendingChanges,
   updateFixture,
@@ -177,6 +178,11 @@ async function submit(): Promise<void> {
       <AppAlert v-if="!isOnline" tone="info">
         Sin señal: los cambios se guardarán en cuanto vuelva la conexión.
       </AppAlert>
+      <!-- A match that was played has nobody left to tell. -->
+      <p v-if="!hasResult(fixture)" class="muted">
+        Si cambias el día, o la hora o la cancha que ya tenía, sus equipos verán un aviso del
+        cambio.
+      </p>
 
       <form
         class="stack"
