@@ -59,6 +59,11 @@ function listen(key: string, listener: CacheListener): () => void {
   }
 }
 
+/** Forget one saved copy, e.g. of something that no longer exists. */
+export async function removeCache(key: string): Promise<void> {
+  await (await getDb()).delete('cache', key)
+}
+
 /** Forget every cached API response (on sign-out, so the next user starts clean). */
 export async function clearCache(): Promise<void> {
   await (await getDb()).clear('cache')

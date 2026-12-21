@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { effectScope } from 'vue'
 import { deferred } from '@/__tests__/app'
 import { NetworkError } from '../http'
-import { clearCache, readCache, updateCache, useCachedResource, writeCache } from '../cache'
+import {
+  clearCache,
+  readCache,
+  removeCache,
+  updateCache,
+  useCachedResource,
+  writeCache,
+} from '../cache'
 
 describe('cache storage', () => {
   it('writes, reads and clears entries', async () => {
@@ -13,6 +20,20 @@ describe('cache storage', () => {
 
     await clearCache()
     await expect(readCache('teams')).resolves.toBeUndefined()
+  })
+})
+
+describe('removing one saved copy', () => {
+  it('forgets it and leaves the others', async () => {
+    await writeCache('teams', [{ id: 1 }])
+    await writeCache('leagues', [{ id: 3 }])
+
+    await removeCache('teams')
+    // One that isn't there is no problem.
+    await removeCache('nothing')
+
+    await expect(readCache('teams')).resolves.toBeUndefined()
+    await expect(readCache('leagues')).resolves.toMatchObject({ data: [{ id: 3 }] })
   })
 })
 

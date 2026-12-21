@@ -35,6 +35,11 @@ export interface Tournament {
   start_date: string | null
   /** A code from tournamentFormats. Null in tournaments made before it was asked for. */
   format: number | null
+  /**
+   * What its public link ends in (see publicTournament), or null while it
+   * isn't shared. Missing from copies saved before tournaments could be.
+   */
+  public_token?: string | null
 }
 
 /** Where the leagues are saved on the device. */

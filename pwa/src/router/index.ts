@@ -144,6 +144,13 @@ export const routes: RouteRecordRaw[] = [
     name: 'password-reset',
     component: () => import('@/views/ResetPasswordView.vue'),
   },
+  {
+    // A tournament's public link: open to visitors and to signed-in users
+    // alike, so it has neither of the two marks.
+    path: '/t/:token([a-z0-9]{32})',
+    name: 'public-tournament',
+    component: () => import('@/views/PublicTournamentView.vue'),
+  },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 

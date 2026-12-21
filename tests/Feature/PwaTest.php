@@ -59,6 +59,17 @@ class PwaTest extends TestCase
         }
     }
 
+    public function test_search_engines_are_asked_to_leave_public_links_out(): void
+    {
+        $this->buildApp();
+
+        $this->visit('/app/t/'.str_repeat('a', 32))->assertOk()->assertHeader('X-Robots-Tag', 'noindex');
+
+        foreach (['/app/', '/app/login', '/app/teams/12'] as $path) {
+            $this->visit($path)->assertOk()->assertHeaderMissing('X-Robots-Tag');
+        }
+    }
+
     public function test_the_app_address_keeps_its_trailing_slash(): void
     {
         // Pages outside /app/ are outside the service worker's scope, so the

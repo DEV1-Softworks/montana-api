@@ -7,12 +7,14 @@ use App\Http\Controllers\Api\V1\Teams\TeamsController;
 use App\Http\Controllers\Api\V1\Tournaments\FixtureController;
 use App\Http\Controllers\Api\V1\Tournaments\PlayerStatsController;
 use App\Http\Controllers\Api\V1\Tournaments\PlayoffController;
+use App\Http\Controllers\Api\V1\Tournaments\PublicLinkController;
 use App\Http\Controllers\Api\V1\Tournaments\ResultController;
 use App\Http\Controllers\Api\V1\Tournaments\StandingsController;
 use App\Http\Controllers\Api\V1\Tournaments\TournamentController;
 use App\Http\Controllers\Api\V1\Tournaments\TournamentTeamController;
 use App\Http\Controllers\Api\V1\Users\PasswordController;
 use App\Http\Controllers\Api\V1\Users\UserController;
+use App\Models\Tournament;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -33,6 +35,12 @@ Route::post('password/forgot', [PasswordController::class, 'forgotPassword'])
     ->name('password.forgot');
 Route::post('password/reset', [PasswordController::class, 'resetPassword'])->name('password.reset');
 Route::get('unauthorized', [UserController::class, 'unauthorized'])->name('unauthorized');
+
+// A tournament its league shared, for anyone who has its link: no account
+// is needed, and the token in the address is all that opens it.
+Route::get('public/tournaments/{token}', [PublicLinkController::class, 'showTournament'])
+    ->where('token', '[a-z0-9]{'.Tournament::PUBLIC_TOKEN_LENGTH.'}')
+    ->name('public.tournaments.show');
 
 // Writes here can carry an Idempotency-Key header to be safely retried
 // (see App\Http\Middleware\HandleIdempotencyKey).
@@ -78,6 +86,9 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
         ->name('leagues.tournaments.store');
     Route::put('tournaments/{id}', [TournamentController::class, 'updateTournament'])->whereNumber('id')->name('tournaments.update');
     Route::delete('tournaments/{id}', [TournamentController::class, 'deleteTournament'])->whereNumber('id')->name('tournaments.destroy');
+
+    Route::put('tournaments/{id}/public-link', [PublicLinkController::class, 'createLink'])->whereNumber('id')->name('tournaments.public-link.update');
+    Route::delete('tournaments/{id}/public-link', [PublicLinkController::class, 'deleteLink'])->whereNumber('id')->name('tournaments.public-link.destroy');
 
     Route::get('tournaments/{id}/teams', [TournamentTeamController::class, 'getTeams'])->whereNumber('id')->name('tournaments.teams.index');
     Route::post('tournaments/{id}/teams', [TournamentTeamController::class, 'addTeam'])->whereNumber('id')->name('tournaments.teams.store');

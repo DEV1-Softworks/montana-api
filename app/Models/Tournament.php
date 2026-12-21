@@ -20,6 +20,9 @@ class Tournament extends Model
     /** @use HasFactory<TournamentFactory> */
     use HasFactory, SoftDeletes;
 
+    /** How long a public link's token is. Too long to guess: 36 to the 32nd. */
+    public const PUBLIC_TOKEN_LENGTH = 32;
+
     protected $fillable = [
         'league_id',
         'tournament_name',
@@ -58,6 +61,25 @@ class Tournament extends Model
     public static function findActive(int $id): ?self
     {
         return self::whereHas('league')->with('league')->find($id);
+    }
+
+    /**
+     * The tournament a public link is for, or null: when nobody shared one
+     * with that token, when the link was turned off, and when the
+     * tournament or its league is gone.
+     */
+    public static function findShared(string $token): ?self
+    {
+        return self::whereHas('league')->with('league')->where('public_token', $token)->first();
+    }
+
+    /**
+     * A token for a public link. Lower case, so it reads the same to
+     * databases that tell capitals apart and to the ones that don't.
+     */
+    public static function newPublicToken(): string
+    {
+        return Str::lower(Str::random(self::PUBLIC_TOKEN_LENGTH));
     }
 
     /**

@@ -77,6 +77,37 @@ export function deleteTournament(
   }
 }
 
+/** Where a tournament's public link is turned on and off. */
+function publicLinkPath(tournamentId: number): string {
+  return `/tournaments/${tournamentId}/public-link`
+}
+
+type SharedTournament = Pick<Tournament, 'id' | 'league_id' | 'tournament_name'>
+
+/**
+ * The change that shares a tournament, for the outbox: whoever has its
+ * public link sees it without an account. Only the API makes the link, and
+ * answers with the tournament that has it (see updateSavedTournaments).
+ */
+export function shareTournament(tournament: SharedTournament): NewChange {
+  return {
+    method: 'PUT',
+    path: publicLinkPath(tournament.id),
+    details: { league_id: tournament.league_id },
+    label: `Crear el enlace público de ${tournament.tournament_name}`,
+  }
+}
+
+/** The change that turns a tournament's public link off, for the outbox. */
+export function stopSharingTournament(tournament: SharedTournament): NewChange {
+  return {
+    method: 'DELETE',
+    path: publicLinkPath(tournament.id),
+    details: { league_id: tournament.league_id },
+    label: `Desactivar el enlace público de ${tournament.tournament_name}`,
+  }
+}
+
 function isFields(value: unknown): value is TournamentFields {
   return (
     isRecord(value) &&
@@ -93,6 +124,7 @@ type TournamentChange =
   | { kind: 'create'; leagueId: number; fields: TournamentFields }
   | { kind: 'update'; leagueId: number; tournamentId: number; fields: TournamentFields }
   | { kind: 'delete'; leagueId: number; tournamentId: number }
+  | { kind: 'share' | 'unshare'; leagueId: number; tournamentId: number }
 
 /** What an outbox change does to a league's tournaments, if it is about one. */
 function tournamentChange(entry: OutboxEntry): TournamentChange | null {
@@ -105,10 +137,27 @@ function tournamentChange(entry: OutboxEntry): TournamentChange | null {
       : null
   }
 
-  const changed = /^\/tournaments\/(\d+)$/.exec(entry.path)
   const leagueId = isRecord(entry.details) ? entry.details.league_id : undefined
 
-  if (!changed || typeof leagueId !== 'number') {
+  if (typeof leagueId !== 'number') {
+    return null
+  }
+
+  const link = /^\/tournaments\/(\d+)\/public-link$/.exec(entry.path)
+
+  if (link) {
+    const tournamentId = Number(link[1])
+
+    if (entry.method === 'PUT') {
+      return { kind: 'share', leagueId, tournamentId }
+    }
+
+    return entry.method === 'DELETE' ? { kind: 'unshare', leagueId, tournamentId } : null
+  }
+
+  const changed = /^\/tournaments\/(\d+)$/.exec(entry.path)
+
+  if (!changed) {
     return null
   }
 
@@ -123,8 +172,18 @@ function tournamentChange(entry: OutboxEntry): TournamentChange | null {
     : null
 }
 
-export interface ListedTournament extends Omit<Tournament, 'id' | 'league_id' | 'sport'> {
+export interface ListedTournament extends Omit<
+  Tournament,
+  'id' | 'league_id' | 'sport' | 'public_token'
+> {
   sport: number
+  /** Null while it isn't shared, and from the moment its link is turned off on this device. */
+  public_token: string | null
+  /**
+   * Its public link was turned on or off on this device, and the API doesn't
+   * know yet. Only the API makes the link, so one turned on has none to show.
+   */
+  linkChange: 'on' | 'off' | null
   /** Unique in a list: the tournament's id, or its queued change's while it has none. */
   key: string
   /** Missing until the API creates the tournament. */
@@ -157,6 +216,8 @@ export function tournamentsWithPendingChanges(
         // Missing from copies saved before the API sent them.
         start_date: tournament.start_date ?? null,
         format: tournament.format ?? null,
+        public_token: tournament.public_token ?? null,
+        linkChange: null,
         pending: false,
       },
     ]),
@@ -170,14 +231,32 @@ export function tournamentsWithPendingChanges(
     }
 
     if (change.kind === 'create') {
-      listed.set(entry.id, { ...change.fields, key: entry.id, pending: true })
+      listed.set(entry.id, {
+        ...change.fields,
+        key: entry.id,
+        public_token: null,
+        linkChange: null,
+        pending: true,
+      })
     } else if (change.kind === 'delete') {
       listed.delete(String(change.tournamentId))
     } else {
       const current = listed.get(String(change.tournamentId))
 
-      if (current) {
+      if (!current) {
+        continue
+      }
+
+      if (change.kind === 'update') {
         listed.set(current.key, { ...current, ...change.fields, pending: true })
+      } else if (change.kind === 'share') {
+        // One that has a link keeps it: sharing again changes nothing.
+        listed.set(current.key, {
+          ...current,
+          linkChange: current.public_token === null ? 'on' : current.linkChange,
+        })
+      } else {
+        listed.set(current.key, { ...current, public_token: null, linkChange: 'off' })
       }
     }
   }
@@ -198,9 +277,10 @@ function isTournament(value: unknown): value is Tournament {
  * Make a league's saved tournaments match a change the API accepted (see
  * updateSavedData), so it keeps showing after the change leaves the outbox,
  * even without signal: a created tournament joins as the API answered it, a
- * changed one takes its new fields and a deleted one leaves. Other changes
- * are left alone, and so is a creation the API answered without the
- * tournament (an older API's): the list catches up on its next refresh.
+ * changed one takes its new fields, a shared one the link the API made for
+ * it, and a deleted one leaves. Other changes are left alone, and so is a
+ * creation the API answered without the tournament (an older API's): the
+ * list catches up on its next refresh.
  */
 export async function updateSavedTournaments(entry: OutboxEntry, response: unknown): Promise<void> {
   const change = tournamentChange(entry)
@@ -225,11 +305,23 @@ export async function updateSavedTournaments(entry: OutboxEntry, response: unkno
     await updateCache<Tournament[]>(key, (tournaments) =>
       tournaments.filter((each) => each.id !== change.tournamentId),
     )
-  } else {
+  } else if (change.kind === 'update') {
     await updateCache<Tournament[]>(key, (tournaments) =>
       tournaments.map((each) =>
         each.id === change.tournamentId ? { ...each, ...change.fields } : each,
       ),
     )
+  } else {
+    const shared = isRecord(response) && isRecord(response.data) ? response.data.public_token : null
+    const token = change.kind === 'share' && typeof shared === 'string' ? shared : null
+
+    // A share the API answered without the link waits for the next refresh.
+    if (change.kind === 'unshare' || token !== null) {
+      await updateCache<Tournament[]>(key, (tournaments) =>
+        tournaments.map((each) =>
+          each.id === change.tournamentId ? { ...each, public_token: token } : each,
+        ),
+      )
+    }
   }
 }

@@ -1,0 +1,34 @@
+import { request } from '@/lib/http'
+import type { Fixture } from './fixtures'
+import type { Tournament } from './leagues'
+import type { Standing } from './standings'
+
+/**
+ * A tournament as anyone with its public link sees it, account or not: what
+ * it is, its matches and its table. Nothing of its players.
+ */
+export interface PublicTournament {
+  tournament: Pick<
+    Tournament,
+    'tournament_name' | 'description' | 'rules_url' | 'start_date' | 'format'
+  > & {
+    /** A code from sports. */
+    sport: number
+    league_name: string
+  }
+  fixtures: Fixture[]
+  /** Empty until the tournament has fixtures. */
+  standings: Standing[]
+}
+
+/** Where a shared tournament is saved on the device, to show it without signal. */
+export function publicTournamentKey(token: string): string {
+  return `public-tournament:${token}`
+}
+
+/** Needs no session: the token is all that opens it. */
+export async function fetchPublicTournament(token: string): Promise<PublicTournament> {
+  const response = await request<{ data: PublicTournament }>(`/public/tournaments/${token}`)
+
+  return response.data
+}

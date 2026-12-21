@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\Route;
 // Laravel's URL helpers drop trailing slashes, hence the plain Location.
 Route::get('/', fn () => redirect()->away(url('/app').'/'));
 
-Route::get('/app/{path?}', function (Request $request) {
+Route::get('/app/{path?}', function (Request $request, ?string $path = null) {
     if ($request->getPathInfo() === '/app') {
         $query = $request->getQueryString();
 
@@ -36,5 +36,8 @@ Route::get('/app/{path?}', function (Request $request) {
     return response(File::get($index), 200, [
         'Content-Type' => 'text/html; charset=UTF-8',
         'Cache-Control' => 'no-cache',
+        // A tournament's public link (/app/t/...) is for the people it was
+        // sent to: search engines are asked to leave it out of their results.
+        ...(str_starts_with((string) $path, 't/') ? ['X-Robots-Tag' => 'noindex'] : []),
     ]);
 })->where('path', '.*');

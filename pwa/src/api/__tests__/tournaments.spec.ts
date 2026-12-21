@@ -9,6 +9,8 @@ import { updateSavedData } from '../saved'
 import {
   createTournament,
   deleteTournament,
+  shareTournament,
+  stopSharingTournament,
   tournamentsWithPendingChanges,
   updateSavedTournaments,
   updateTournament,
@@ -26,6 +28,9 @@ const clausura: TournamentFields = {
 
 /** Clausura as the API answers once it creates it in Liga Norte (id 3). */
 const clausuraCreated: Tournament = { ...clausura, id: 12, league_id: 3 }
+
+/** What Apertura's public link ends in once it is shared. */
+const TOKEN = 'k3x9v2m7q1w8e5r4t6y0u3i9o2p5a7s1'
 
 let queuedCount = 0
 
@@ -80,6 +85,21 @@ describe('tournament changes for the outbox', () => {
     })
   })
 
+  it('shares a tournament and turns its link off, keeping its league on the device', () => {
+    expect(shareTournament(torneoApertura)).toEqual({
+      method: 'PUT',
+      path: '/tournaments/11/public-link',
+      details: { league_id: 3 },
+      label: 'Crear el enlace público de Apertura 2027',
+    })
+    expect(stopSharingTournament(torneoApertura)).toEqual({
+      method: 'DELETE',
+      path: '/tournaments/11/public-link',
+      details: { league_id: 3 },
+      label: 'Desactivar el enlace público de Apertura 2027',
+    })
+  })
+
   it('keeps a plain copy of just the fields, which IndexedDB can store', () => {
     const form = reactive({ ...clausura, id: 99, league_id: 4 })
 
@@ -102,8 +122,68 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
         rules_url: 'https://example.com/reglamento.pdf',
         start_date: '2027-01-16',
         format: 1,
+        public_token: null,
+        linkChange: null,
         pending: false,
       },
+    ])
+  })
+
+  it('has the link of a shared tournament', () => {
+    const shared = { ...torneoApertura, public_token: TOKEN }
+
+    expect(tournamentsWithPendingChanges([shared], [], 3)).toEqual([
+      expect.objectContaining({ public_token: TOKEN, linkChange: null, pending: false }),
+    ])
+  })
+
+  it('marks a tournament being shared, which has no link until the API makes it', () => {
+    const share = queued(shareTournament(torneoApertura))
+
+    expect(tournamentsWithPendingChanges([torneoApertura], [share], 3)).toEqual([
+      expect.objectContaining({ public_token: null, linkChange: 'on', pending: false }),
+    ])
+  })
+
+  it('keeps the link of one shared again: the API would too', () => {
+    const shared = { ...torneoApertura, public_token: TOKEN }
+    const share = queued(shareTournament(torneoApertura))
+
+    expect(tournamentsWithPendingChanges([shared], [share], 3)).toEqual([
+      expect.objectContaining({ public_token: TOKEN, linkChange: null }),
+    ])
+  })
+
+  it('takes the link off at once when it is turned off, and back on after', () => {
+    const shared = { ...torneoApertura, public_token: TOKEN }
+    const off = queued(stopSharingTournament(torneoApertura))
+    const on = queued(shareTournament(torneoApertura))
+
+    expect(tournamentsWithPendingChanges([shared], [off], 3)).toEqual([
+      expect.objectContaining({ public_token: null, linkChange: 'off' }),
+    ])
+    // The old link is gone for good: the new one is the API's to make.
+    expect(tournamentsWithPendingChanges([shared], [off, on], 3)).toEqual([
+      expect.objectContaining({ public_token: null, linkChange: 'on' }),
+    ])
+  })
+
+  it('keeps the link while other fields change', () => {
+    const shared = { ...torneoApertura, public_token: TOKEN }
+    const change = queued(updateTournament(torneoApertura, clausura))
+
+    expect(tournamentsWithPendingChanges([shared], [change], 3)).toEqual([
+      expect.objectContaining({ tournament_name: 'Clausura 2027', public_token: TOKEN }),
+    ])
+  })
+
+  it('ignores link changes it cannot read', () => {
+    const noLeague = queued({ method: 'PUT', path: '/tournaments/11/public-link', label: '' })
+    const read = queued({ ...shareTournament(torneoApertura), method: 'POST' })
+    const gone = queued(shareTournament({ ...torneoApertura, id: 99 }))
+
+    expect(tournamentsWithPendingChanges([torneoApertura], [noLeague, read, gone], 3)).toEqual([
+      expect.objectContaining({ id: 11, public_token: null, linkChange: null }),
     ])
   })
 
@@ -120,7 +200,7 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
 
     expect(tournamentsWithPendingChanges([torneoApertura], [creation], 3)).toEqual([
       expect.objectContaining({ key: '11', pending: false }),
-      { ...clausura, key: creation.id, pending: true },
+      { ...clausura, key: creation.id, public_token: null, linkChange: null, pending: true },
     ])
   })
 
@@ -128,7 +208,7 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
     const change = queued(updateTournament(torneoApertura, clausura))
 
     expect(tournamentsWithPendingChanges([torneoApertura], [change], 3)).toEqual([
-      { ...clausura, key: '11', id: 11, pending: true },
+      { ...clausura, key: '11', id: 11, public_token: null, linkChange: null, pending: true },
     ])
   })
 
@@ -227,6 +307,48 @@ describe('keeping the saved tournaments up to date', () => {
     await updateSavedTournaments(queued(deleteTournament(torneoApertura)), { success: true })
 
     await expect(savedTournaments(3)).resolves.toEqual([clausuraCreated])
+  })
+
+  it('gives a shared tournament the link the API made, and keeps its other fields', async () => {
+    await writeCache(leagueTournamentsKey(3), [torneoApertura, clausuraCreated])
+
+    await updateSavedTournaments(queued(shareTournament(torneoApertura)), {
+      success: true,
+      // The API's copy may be older or newer in the rest: only the link is taken.
+      data: { ...torneoApertura, tournament_name: 'Otro', public_token: TOKEN },
+    })
+
+    await expect(savedTournaments(3)).resolves.toEqual([
+      { ...torneoApertura, public_token: TOKEN },
+      clausuraCreated,
+    ])
+  })
+
+  it.each([
+    ['nothing', undefined],
+    ['no tournament', { success: true }],
+    ['a tournament without a link', { success: true, data: { ...torneoApertura } }],
+    ['a web page', '<!doctype html>'],
+  ])('waits for the next refresh when the API answers a share with %s', async (_case, response) => {
+    await writeCache(leagueTournamentsKey(3), [torneoApertura])
+
+    await updateSavedTournaments(queued(shareTournament(torneoApertura)), response)
+
+    await expect(savedTournaments(3)).resolves.toEqual([torneoApertura])
+  })
+
+  it('takes the link off a tournament once the API turned it off', async () => {
+    await writeCache(leagueTournamentsKey(3), [
+      { ...torneoApertura, public_token: TOKEN },
+      { ...clausuraCreated, public_token: 'z'.repeat(32) },
+    ])
+
+    await updateSavedTournaments(queued(stopSharingTournament(torneoApertura)), { success: true })
+
+    await expect(savedTournaments(3)).resolves.toEqual([
+      { ...torneoApertura, public_token: null },
+      { ...clausuraCreated, public_token: 'z'.repeat(32) },
+    ])
   })
 
   it('keeps when the list was fetched', async () => {

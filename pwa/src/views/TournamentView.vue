@@ -32,6 +32,7 @@ import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppTextField from '@/components/AppTextField.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
+import PublicLinkCard from '@/components/PublicLinkCard.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import TournamentFacts from '@/components/TournamentFacts.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
@@ -310,6 +311,13 @@ async function add(team: Team): Promise<void> {
         </AppButton>
       </template>
     </section>
+
+    <PublicLinkCard
+      v-if="!isGone && tournament && tournament.id !== undefined"
+      :tournament="{ ...tournament, id: tournament.id }"
+      :league-id="leagueId"
+      :can-manage="canManage"
+    />
 
     <section v-if="!isGone" class="card" aria-labelledby="teams-title">
       <h2 id="teams-title" class="card__title">Equipos</h2>
