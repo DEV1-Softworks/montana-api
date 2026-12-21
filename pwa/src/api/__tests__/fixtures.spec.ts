@@ -21,6 +21,8 @@ import {
   legName,
   matchName,
   missingTeam,
+  moveNotice,
+  moveOf,
   pendingResults,
   playoffSizes,
   recordResult,
@@ -363,6 +365,41 @@ describe('the saved fixtures once the API accepts a change', () => {
     expect(await saved()).toEqual([sameRound, { ...rexHalcones, ...moved }])
   })
 
+  it('takes whether the change moved the match from the API’s answer', async () => {
+    const was = { match_date: '2027-01-16', match_time: null, field_name: null }
+    const answered = { ...rexHalcones, ...moved, moved_at: '2027-01-10T15:00:00.000000Z' }
+    await writeCache(KEY, [rexHalcones, halconesToros])
+
+    await updateSavedData(move(), { success: true, data: { ...answered, moved_from: was } })
+
+    expect(await saved()).toEqual([{ ...answered, moved_from: was }, halconesToros])
+
+    // Put back where it was: the notice goes with the answer too.
+    await updateSavedData(move(rexHalcones, was), {
+      success: true,
+      data: { ...rexHalcones, moved_at: null, moved_from: null },
+    })
+
+    expect(await saved()).toEqual([
+      { ...rexHalcones, moved_at: null, moved_from: null },
+      halconesToros,
+    ])
+  })
+
+  it.each([
+    ['another match', { ...halconesToros, moved_at: 'x', moved_from: moved }],
+    ['a match that does not say', { ...rexHalcones }],
+    ['a move without where it was', { ...rexHalcones, moved_at: 'x', moved_from: null }],
+    ['a move from nowhere readable', { ...rexHalcones, moved_at: 'x', moved_from: { a: 1 } }],
+    ['something else', 'no'],
+  ])('keeps the change alone when the API answers with %s', async (_case, data) => {
+    await writeCache(KEY, [rexHalcones])
+
+    await updateSavedData(move(), { success: true, data })
+
+    expect(await saved()).toEqual([{ ...rexHalcones, ...moved }])
+  })
+
   it('lets go of a deleted schedule', async () => {
     await writeCache(KEY, all)
 
@@ -380,6 +417,77 @@ describe('the saved fixtures once the API accepts a change', () => {
     )
 
     expect(await saved()).toEqual(all)
+  })
+})
+
+describe('a match that was moved', () => {
+  const TODAY = '2027-01-10'
+  const was: FixtureFields = {
+    match_date: '2027-01-16',
+    match_time: '18:30',
+    field_name: 'Cancha 2',
+  }
+  /** Team Rex vs. Halcones, moved to these from Saturday the 16th at 18:30 on Cancha 2. */
+  const movedTo = (fields: Partial<Fixture>, from: FixtureFields = was): Fixture => ({
+    ...rexHalcones,
+    ...was,
+    ...fields,
+    moved_at: '2027-01-10T15:00:00.000000Z',
+    moved_from: from,
+  })
+
+  it.each<[string, Partial<Fixture>, string]>([
+    ['its day', { match_date: '2027-01-17' }, 'Cambió de día'],
+    ['its time', { match_time: '20:00' }, 'Cambió de hora'],
+    ['its field', { field_name: 'Cancha 1' }, 'Cambió de cancha'],
+    ['two of them', { match_date: '2027-01-17', match_time: '20:00' }, 'Cambió de día y hora'],
+    [
+      'all three',
+      { match_date: '2027-01-17', match_time: '20:00', field_name: 'Cancha 1' },
+      'Cambió de día, hora y cancha',
+    ],
+    ['a time no longer known', { match_time: null }, 'Cambió de hora'],
+  ])('says what changed when it is %s', (_case, now, summary) => {
+    expect(moveOf(movedTo(now), TODAY)).toEqual({
+      summary,
+      before: 'sábado, 16 de enero · 18:30 · Cancha 2',
+    })
+  })
+
+  it('reads in one line where matches are listed', () => {
+    expect(moveNotice(movedTo({ match_date: '2027-01-17' }), TODAY)).toBe(
+      'Cambió de día. Antes: sábado, 16 de enero · 18:30 · Cancha 2',
+    )
+  })
+
+  it('leaves out a time or field it got later, having none before', () => {
+    const bare = { match_date: '2027-01-16', match_time: null, field_name: null }
+
+    expect(moveOf(movedTo({ match_date: '2027-01-17', match_time: '18:30' }, bare), TODAY)).toEqual(
+      { summary: 'Cambió de día', before: 'sábado, 16 de enero' },
+    )
+  })
+
+  it.each<[string, Fixture]>([
+    ['never moved', rexHalcones],
+    ['comes from a copy saved before the API told', { ...rexHalcones, moved_at: undefined }],
+    ['has no place it moved from', { ...movedTo({ match_date: '2027-01-17' }), moved_from: null }],
+    ['was played', movedTo({ match_date: '2027-01-17', home_score: 2, away_score: 1 })],
+    ['was to be played on a day that passed', movedTo({ match_date: '2027-01-09' })],
+    ['is where it was', movedTo({})],
+  ])('has nothing to tell of a match that %s', (_case, fixture) => {
+    expect(moveOf(fixture, TODAY)).toBeNull()
+    expect(moveNotice(fixture, TODAY)).toBeNull()
+  })
+
+  it('is still news on the day of the match', () => {
+    expect(moveOf(movedTo({ match_date: '2027-01-17' }), '2027-01-17')).not.toBeNull()
+    expect(moveOf(movedTo({ match_date: '2027-01-17' }), '2027-01-18')).toBeNull()
+  })
+
+  it('goes by today when no day is given', () => {
+    expect(moveOf(movedTo({ match_date: '2099-01-17' }))).not.toBeNull()
+    expect(moveNotice(movedTo({ match_date: '2020-01-17' }))).toBeNull()
   })
 })
 

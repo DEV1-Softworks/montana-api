@@ -14,6 +14,7 @@ import {
   hasResults,
   legName,
   missingTeam,
+  moveNotice,
   resultLock,
   rounds,
   scheduleWithPendingChanges,
@@ -206,6 +207,7 @@ async function remove(): Promise<void> {
             <p class="muted">
               {{ [legName(fixture), whenAndWhere(fixture)].filter(Boolean).join(' · ') }}
             </p>
+            <p v-if="moveNotice(fixture)" class="moved-note">{{ moveNotice(fixture) }}</p>
             <p v-if="fixture.pending" class="muted">Por enviar</p>
             <RouterLink
               v-if="!canManage && fixture.has_stats && wasPlayed(fixture)"

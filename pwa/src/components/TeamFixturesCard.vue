@@ -6,6 +6,7 @@ import {
   fixtureTitle,
   matchName,
   missingTeam,
+  moveNotice,
   pendingFixtureChanges,
   whenAndWhere,
 } from '@/api/fixtures'
@@ -74,6 +75,9 @@ function schedule(fixture: TeamFixture) {
         <div v-if="matches.next" class="match match--next">
           <strong class="match__teams">{{ fixtureName(matches.next) }}</strong>
           <span>{{ whenAndWhere(matches.next) }}</span>
+          <span v-if="moveNotice(matches.next)" class="moved-note">
+            {{ moveNotice(matches.next) }}
+          </span>
           <RouterLink :to="schedule(matches.next)">
             {{ matchName(matches.next) }} · {{ matches.next.tournament.tournament_name }}
           </RouterLink>
@@ -87,6 +91,7 @@ function schedule(fixture: TeamFixture) {
           <li v-for="fixture in upcoming" :key="fixture.id" class="list__item match">
             <strong class="match__teams">{{ fixtureName(fixture) }}</strong>
             <span class="muted">{{ whenAndWhere(fixture) }}</span>
+            <span v-if="moveNotice(fixture)" class="moved-note">{{ moveNotice(fixture) }}</span>
             <RouterLink :to="schedule(fixture)">
               {{ matchName(fixture) }} · {{ fixture.tournament.tournament_name }}
             </RouterLink>

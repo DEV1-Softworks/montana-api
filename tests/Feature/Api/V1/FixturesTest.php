@@ -101,6 +101,7 @@ class FixturesTest extends TestCase
             [
                 'id', 'tournament_id', 'round', 'stage', 'bracket_position', 'leg', 'match_date', 'match_time', 'field_name', 'home_score',
                 'away_score', 'home_penalties', 'away_penalties', 'no_show_team_id', 'home_team', 'away_team', 'has_stats',
+                'moved_at', 'moved_from',
             ],
             array_keys($fixture),
         );
@@ -282,7 +283,8 @@ class FixturesTest extends TestCase
             'home_team_id' => 999,
         ])
             ->assertOk()
-            ->assertExactJson(['success' => true, 'message' => 'Partido actualizado correctamente.']);
+            ->assertJson(['success' => true, 'message' => 'Partido actualizado correctamente.'])
+            ->assertJsonPath('data.id', $fixture->id);
 
         $changed = collect($this->getJson($this->url())->json('data'))->firstWhere('id', $fixture->id);
         $this->assertSame(['2027-01-17', '18:30', 'Cancha 2', 1], [
