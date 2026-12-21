@@ -89,7 +89,9 @@ class TournamentController extends Controller
      * Only the responsible user of the tournament's league may change it,
      * and never which league it belongs to. While it has fixtures, its start
      * date and format stay too: the fixtures were made from them. So does
-     * its sport while it has teams.
+     * its sport while it has teams. The yellow cards that suspend a player
+     * stay as they are when the request doesn't say: changes made before
+     * there was such a thing may still be on their way from a phone.
      */
     public function updateTournament(int $id, Request $request): JsonResponse
     {
@@ -110,7 +112,14 @@ class TournamentController extends Controller
         }
 
         $errors = $tournament->whileLocked(function (Tournament $tournament) use ($validator): array {
-            $tournament->fill($validator->validated());
+            $fields = $validator->validated();
+            $hadCards = $tournament->sport->hasCards();
+            $tournament->fill($fields);
+
+            // One that becomes of a sport with cards starts like a new one.
+            if (! $hadCards && ! array_key_exists('yellow_card_limit', $fields)) {
+                $tournament->yellow_card_limit = Tournament::DEFAULT_YELLOW_CARD_LIMIT;
+            }
 
             $changed = $tournament->getDirty();
             $errors = [
@@ -159,7 +168,9 @@ class TournamentController extends Controller
      * and the rules are an https link, so it can't be a `javascript:` one.
      * It may have started already: leagues also bring in tournaments that
      * are under way. Its league is not up to the request body: it comes from
-     * the address on create, and never changes after.
+     * the address on create, and never changes after. The yellow cards that
+     * suspend a player are optional, and null for none; a sport without
+     * cards has none whatever is sent (see Tournament::booted).
      *
      * @return array<string, string|list<mixed>>
      */
@@ -172,6 +183,7 @@ class TournamentController extends Controller
             'rules_url' => 'required|string|max:255|url:https',
             'start_date' => 'required|date_format:Y-m-d',
             'format' => ['required', 'integer', Rule::enum(TournamentFormat::class)],
+            'yellow_card_limit' => 'nullable|integer|between:2,10',
         ];
     }
 

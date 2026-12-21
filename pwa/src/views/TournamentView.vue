@@ -18,6 +18,7 @@ import {
 } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
 import { SOCCER, sportName, sportRules } from '@/api/sports'
+import { suspensionRule } from '@/api/suspensions'
 import type { Team } from '@/api/teams'
 import { tournamentsWithPendingChanges } from '@/api/tournaments'
 import {
@@ -261,6 +262,7 @@ async function add(team: Team): Promise<void> {
           :start-date="tournament.start_date"
           :format="tournament.format"
         />
+        <p v-if="suspensionRule(tournament)" class="muted">{{ suspensionRule(tournament) }}</p>
         <a v-if="rulesUrl" :href="rulesUrl" target="_blank" rel="noopener noreferrer">
           Ver reglamento
         </a>

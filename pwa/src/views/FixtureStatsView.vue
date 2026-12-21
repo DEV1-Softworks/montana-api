@@ -347,6 +347,9 @@ async function submit(): Promise<void> {
               <ul class="list">
                 <li v-for="player in team.players" :key="player.id" class="list__item player">
                   <strong class="player__name">{{ name(player) }}</strong>
+                  <span v-if="rules.hasCards && player.suspended" class="suspended-note">
+                    Suspendido para este partido
+                  </span>
                   <div class="player__fields">
                     <div class="field">
                       <label :for="`scores-${keyOf(team, player)}`" class="field__label">
@@ -406,6 +409,9 @@ async function submit(): Promise<void> {
             <ul class="list">
               <li v-for="player in team.players" :key="player.id" class="list__item player">
                 <strong class="player__name">{{ name(player) }}</strong>
+                <span v-if="rules.hasCards && player.suspended" class="suspended-note">
+                  Suspendido para este partido
+                </span>
                 <span>{{ notesInWords(player, rules) }}</span>
               </li>
             </ul>

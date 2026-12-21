@@ -40,6 +40,12 @@ export interface Tournament {
    * isn't shared. Missing from copies saved before tournaments could be.
    */
   public_token?: string | null
+  /**
+   * How many yellow cards suspend a player for a match (see suspensions),
+   * or null when they never do, which is all a sport without cards has.
+   * Missing from copies saved before the API told.
+   */
+  yellow_card_limit?: number | null
 }
 
 /** Where the leagues are saved on the device. */

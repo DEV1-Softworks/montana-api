@@ -271,6 +271,7 @@ return [
         'rules_url' => 'enlace del reglamento',
         'start_date' => 'fecha de inicio',
         'format' => 'formato',
+        'yellow_card_limit' => 'amarillas para suspender',
 
         // Fixtures
         'match_date' => 'día',

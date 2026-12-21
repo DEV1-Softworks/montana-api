@@ -341,8 +341,9 @@ describe('TeamView, leaving the team', () => {
     const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => expect(players(wrapper)).toHaveLength(2))
-    // Team, roster, its matches, the user's teams and who is signed in.
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5))
+    // Team, roster, its matches, who is suspended, the user's teams and
+    // who is signed in.
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6))
     await settle()
     expect(wrapper.text()).not.toContain('Salir del equipo')
   })
@@ -433,7 +434,7 @@ describe('TeamView, adding players', () => {
     const { wrapper } = await mountApp('/teams/7', { token: '1|abc' })
 
     await vi.waitFor(() => expect(players(wrapper)).toEqual(['Ana López']))
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6))
     await settle()
     expect(wrapper.find('[aria-labelledby="add-title"]').exists()).toBe(false)
   })

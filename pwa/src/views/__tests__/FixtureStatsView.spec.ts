@@ -326,3 +326,72 @@ describe('FixtureStatsView, American football', () => {
     )
   })
 })
+
+describe('FixtureStatsView, suspended players', () => {
+  const MARK = 'Suspendido para este partido'
+  /** Beto had to miss this match; Ana and Carla didn't. */
+  const betoSuspended = roster(
+    [{ ...anaLopez, suspended: false }, player(2, 'Beto', { scores: 1, suspended: true })],
+    [player(3, 'Carla', { suspended: false })],
+  )
+
+  /** Who has the mark, by name. */
+  const marked = (wrapper: VueWrapper) =>
+    wrapper
+      .findAll('.player')
+      .filter((row) => row.find('.suspended-note').exists())
+      .map((row) => row.get('.player__name').text())
+
+  it('are marked for whoever notes the match, who can still note them', async () => {
+    const fetchMock = apertura(betoSuspended)
+    const { wrapper } = await openForm()
+
+    expect(marked(wrapper)).toEqual(['Beto'])
+    expect(wrapper.get('.suspended-note').text()).toBe(MARK)
+
+    await field(wrapper, 'Goles de Beto').setValue('2')
+    await submit(wrapper)
+
+    await vi.waitFor(() =>
+      expect(sent(fetchMock)).toEqual([
+        [{ team_id: 7, user_id: 2, scores: 2, yellow_cards: 0, red_card: false }],
+      ]),
+    )
+  })
+
+  it('are marked for anyone else when something was noted of them', async () => {
+    apertura(betoSuspended, { '/leagues': () => ok([ligaNorte]) })
+    const { wrapper } = await mountApp(STATS, { token: '1|abc' })
+
+    await vi.waitFor(() => expect(teamCards(wrapper)).toHaveLength(1))
+    await settle()
+    expect(marked(wrapper)).toEqual(['Beto'])
+    expect(teamCards(wrapper)[0]?.replace(/\s+/g, ' ')).toBe(`Team RexBeto ${MARK} 1 gol`)
+  })
+
+  it('are not marked when the API says nothing of it', async () => {
+    apertura()
+    const { wrapper } = await openForm()
+
+    expect(wrapper.findAll('.player')).toHaveLength(3)
+    expect(wrapper.text()).not.toContain(MARK)
+  })
+
+  it.each([
+    ['whoever notes the match', ligaDeAna],
+    ['anyone else', ligaNorte],
+  ])('are never marked in American football, for %s', async (_case, league) => {
+    apertura(betoSuspended, {
+      '/leagues': () => ok([league]),
+      '/leagues/3/tournaments': () => ok([{ ...torneoApertura, sport: 2 }]),
+    })
+    const { wrapper } = await mountApp(STATS, { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.findAll('.player').length).toBeGreaterThan(0))
+    await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Puntos por jugador'))
+    await settle()
+    expect(wrapper.text()).toContain('Beto')
+    expect(wrapper.find('.suspended-note').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Suspendido')
+  })
+})

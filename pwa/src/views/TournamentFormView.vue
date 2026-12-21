@@ -17,7 +17,12 @@ import {
 } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
 import { knownCode } from '@/api/profileCodes'
-import { sportName, SPORTS } from '@/api/sports'
+import { sportName, sportRules, SPORTS } from '@/api/sports'
+import {
+  DEFAULT_YELLOW_CARD_LIMIT,
+  NO_YELLOW_CARD_LIMIT,
+  YELLOW_CARD_LIMITS,
+} from '@/api/suspensions'
 import { TOURNAMENT_FORMATS } from '@/api/tournamentFormats'
 import {
   createTournament,
@@ -144,12 +149,16 @@ const form = reactive({
   startDate: '',
   format: null as number | null,
   rulesUrl: '',
+  /** A choice from YELLOW_CARD_LIMITS. Only asked for in a sport with cards. */
+  limit: DEFAULT_YELLOW_CARD_LIMIT as number | null,
 })
 const fieldErrors = ref<Record<string, string>>({})
 const submitting = ref(false)
 /** The user changed a field: what they typed is never replaced. */
 const edited = ref(false)
 const confirmingDelete = ref(false)
+/** The user picked the limit of yellow cards themselves. */
+const limitChosen = ref(false)
 
 watch(
   tournament,
@@ -164,8 +173,21 @@ watch(
     form.startDate = current.start_date ?? ''
     form.format = knownCode(TOURNAMENT_FORMATS, current.format)
     form.rulesUrl = current.rules_url
+    form.limit = limitChoice(current)
   },
   { immediate: true },
+)
+
+/**
+ * The sport the tournament will be of, once one is chosen: the one it has
+ * while that can't change.
+ */
+const chosenSport = computed(() =>
+  hasTeams.value && tournament.value ? tournament.value.sport : knownCode(SPORTS, form.sport),
+)
+/** Whether its players are shown cards, which is what can suspend them. */
+const hasCards = computed(
+  () => chosenSport.value !== null && sportRules(chosenSport.value).hasCards,
 )
 
 // Found out after the user changed them: back to what they have to be.
@@ -181,6 +203,19 @@ watch(isScheduled, (scheduled) => {
     form.format = knownCode(TOURNAMENT_FORMATS, tournament.value.format)
   }
 })
+
+/**
+ * A tournament's limit of yellow cards as the form offers it. One of a
+ * sport without cards has none: if it becomes of one that has them, it
+ * starts with the usual, as does one saved before the API told its own.
+ */
+function limitChoice(current: { sport: number; yellow_card_limit?: number | null }): number {
+  if (!sportRules(current.sport).hasCards || current.yellow_card_limit === undefined) {
+    return DEFAULT_YELLOW_CARD_LIMIT
+  }
+
+  return current.yellow_card_limit ?? NO_YELLOW_CARD_LIMIT
+}
 
 /** Why there is no form to show, once everything it needs is known. */
 const problem = computed(() => {
@@ -198,6 +233,18 @@ const problem = computed(() => {
   // tournament just deleted must not read as "not found" meanwhile.
   return editing && !tournament.value && !submitting.value ? 'No encontramos este torneo.' : null
 })
+
+/**
+ * The copy of the tournament on this device was saved before the API told
+ * its limit, so the form shows the usual one without knowing the real one.
+ * It is sent only if the user picks one: otherwise the API keeps its own.
+ */
+const limitUnknown = computed(
+  () =>
+    tournament.value !== undefined &&
+    sportRules(tournament.value.sport).hasCards &&
+    tournament.value.yellow_card_limit === undefined,
+)
 
 /** The tournament to save, or null after showing what to fix. */
 function validated(): TournamentFields | null {
@@ -239,6 +286,12 @@ function validated(): TournamentFields | null {
     errors.rulesUrl = `El enlace puede tener hasta ${MAX_LENGTH} caracteres.`
   }
 
+  const limit = knownCode(YELLOW_CARD_LIMITS, form.limit)
+
+  if (hasCards.value && limit === null) {
+    errors.limit = 'Elige cuántas amarillas suspenden a un jugador.'
+  }
+
   fieldErrors.value = errors
 
   if (sport === null || format === null || Object.keys(errors).length > 0) {
@@ -252,6 +305,11 @@ function validated(): TournamentFields | null {
     rules_url: form.rulesUrl,
     start_date: form.startDate,
     format,
+    // Only a sport with cards has a limit: for any other, nothing is sent.
+    ...(sportRules(sport).hasCards &&
+      (limitChosen.value || !limitUnknown.value) && {
+        yellow_card_limit: limit === NO_YELLOW_CARD_LIMIT ? null : limit,
+      }),
   }
 }
 
@@ -265,7 +323,10 @@ function isUnchanged(fields: TournamentFields): boolean {
     current.description === fields.description &&
     current.rules_url === fields.rules_url &&
     current.start_date === fields.start_date &&
-    current.format === fields.format
+    current.format === fields.format &&
+    // Nothing is sent of it in a sport without cards, nor of one not known.
+    (fields.yellow_card_limit === undefined ||
+      current.yellow_card_limit === fields.yellow_card_limit)
   )
 }
 
@@ -411,6 +472,16 @@ async function remove(): Promise<void> {
             :error="fieldErrors.format"
           />
         </template>
+        <AppSelectField
+          v-if="hasCards"
+          v-model="form.limit"
+          label="Amarillas para suspender"
+          :options="YELLOW_CARD_LIMITS"
+          hint="Al acumularlas, el jugador se pierde el siguiente partido de su equipo. Una expulsión siempre suspende un partido. La cuenta empieza de nuevo en la liguilla."
+          required
+          :error="fieldErrors.limit"
+          @change="limitChosen = true"
+        />
         <AppTextField
           v-model="form.rulesUrl"
           label="Enlace al reglamento"

@@ -117,7 +117,7 @@ class PlayerStatsTest extends TestCase
      */
     private function listed(User $user, int $scores = 0, int $yellow = 0, bool $red = false): array
     {
-        return ['id' => $user->id, 'name' => $user->name, 'first_name' => null, 'last_name' => null, 'scores' => $scores, 'yellow_cards' => $yellow, 'red_card' => $red];
+        return ['id' => $user->id, 'name' => $user->name, 'first_name' => null, 'last_name' => null, 'scores' => $scores, 'yellow_cards' => $yellow, 'red_card' => $red, 'suspended' => false];
     }
 
     /**
@@ -185,7 +185,7 @@ class PlayerStatsTest extends TestCase
 
         $this->assertSame(['Team Rex' => ['Beto 1/0/0'], 'Halcones' => []], $this->sheet($response));
         // Names only, as teammates see each other.
-        $this->assertSame(['id', 'name', 'first_name', 'last_name', 'scores', 'yellow_cards', 'red_card'], array_keys($response->json('data.teams.0.players.0')));
+        $this->assertSame(['id', 'name', 'first_name', 'last_name', 'scores', 'yellow_cards', 'red_card', 'suspended'], array_keys($response->json('data.teams.0.players.0')));
     }
 
     public function test_players_go_by_the_name_on_their_profile(): void
@@ -398,6 +398,8 @@ class PlayerStatsTest extends TestCase
                 ['player' => $player($this->carla), 'team' => $halcones, 'yellow_cards' => 2, 'red_cards' => 0],
                 ['player' => $player($dana), 'team' => $halcones, 'yellow_cards' => 1, 'red_cards' => 0],
             ],
+            // Nobody has a match left to miss.
+            'suspended' => [],
         ]]);
     }
 
@@ -405,7 +407,7 @@ class PlayerStatsTest extends TestCase
     {
         Sanctum::actingAs($this->carla);
 
-        $this->getJson($this->url())->assertOk()->assertExactJson(['success' => true, 'data' => ['scorers' => [], 'cards' => []]]);
+        $this->getJson($this->url())->assertOk()->assertExactJson(['success' => true, 'data' => ['scorers' => [], 'cards' => [], 'suspended' => []]]);
     }
 
     public function test_a_player_counts_apart_for_each_team_and_tournament(): void

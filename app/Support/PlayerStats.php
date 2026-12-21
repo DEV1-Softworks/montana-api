@@ -22,15 +22,18 @@ class PlayerStats
      * A match's two teams, the home one first, each with its players in
      * alphabetical order and what was noted of them. With the rosters,
      * every player a team has now is listed, to pick from; without them,
-     * only the ones with something to their name.
+     * only the ones with something to their name. Each says whether they
+     * had to miss the match (see Suspensions), which shows when someone
+     * who was suspended is noted as playing.
      *
      * @return array{fixture_id: int, teams: list<array{id: int, team_name: string, players: list<array<string, mixed>>}>}
      */
     public static function ofMatch(Fixture $fixture, bool $withRosters): array
     {
         $noted = $fixture->players()->with('user.profile')->get()->groupBy('team_id');
+        $missed = Suspensions::of($fixture->tournament)->missedIn($fixture->id);
 
-        $teams = array_map(function (Team $team) use ($noted, $withRosters): array {
+        $teams = array_map(function (Team $team) use ($noted, $missed, $withRosters): array {
             $players = collect($noted->get($team->id))->map(fn (FixturePlayer $player): array => [
                 ...$player->user->toPublicArray(),
                 'scores' => $player->scores,
@@ -53,10 +56,16 @@ class PlayerStats
                 $players = $players->concat($rest);
             }
 
+            $suspended = $missed[$team->id] ?? [];
+
             return [
                 'id' => $team->id,
                 'team_name' => $team->team_name,
-                'players' => $players->sortBy(self::byName(...))->values()->all(),
+                'players' => $players
+                    ->map(fn (array $player): array => [...$player, 'suspended' => in_array($player['id'], $suspended, true)])
+                    ->sortBy(self::byName(...))
+                    ->values()
+                    ->all(),
             ];
         }, [$fixture->homeTeam, $fixture->awayTeam]);
 
@@ -68,9 +77,10 @@ class PlayerStats
      * ones who scored, the most first, and the ones shown a card, by red
      * ones and then by yellow ones. Players level on what a list counts
      * share a position in the first, and both go by name. A player counts
-     * apart for each team they played on.
+     * apart for each team they played on. With them, the players who miss
+     * their team's next match for their cards (see Suspensions).
      *
-     * @return array{scorers: list<array<string, mixed>>, cards: list<array<string, mixed>>}
+     * @return array{scorers: list<array<string, mixed>>, cards: list<array<string, mixed>>, suspended: list<array<string, mixed>>}
      */
     public static function ofTournament(Tournament $tournament): array
     {
@@ -101,6 +111,7 @@ class PlayerStats
         return [
             'scorers' => self::ranked($scorers)->all(),
             'cards' => $cards->map(fn (array $row): array => collect($row)->except('scores')->all())->all(),
+            'suspended' => Suspensions::of($tournament)->pending(),
         ];
     }
 
@@ -131,7 +142,7 @@ class PlayerStats
      *
      * @param  array{name: string, first_name: ?string, last_name: ?string}  $player
      */
-    private static function byName(array $player): string
+    public static function byName(array $player): string
     {
         $fullName = trim($player['first_name'].' '.$player['last_name']);
 

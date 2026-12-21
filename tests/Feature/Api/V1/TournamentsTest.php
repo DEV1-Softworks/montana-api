@@ -547,4 +547,137 @@ class TournamentsTest extends TestCase
         $this->putJson($url, $this->tournamentPayload(['sport' => 2]))->assertOk();
         $this->assertSame(Sport::AmericanFootball, $tournament->refresh()->sport);
     }
+
+    // The yellow cards that suspend a player
+
+    public function test_a_soccer_tournament_starts_with_the_usual_limit_of_yellow_cards(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+
+        $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload())
+            ->assertOk()
+            ->assertJsonPath('data.yellow_card_limit', 5);
+
+        $this->getJson("/api/v1/leagues/{$league->id}/tournaments")->assertOk()->assertJsonPath('data.0.yellow_card_limit', 5);
+    }
+
+    public function test_a_tournament_can_set_its_own_limit_or_have_none(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+        $url = "/api/v1/leagues/{$league->id}/tournaments";
+
+        $this->postJson($url, $this->tournamentPayload(['yellow_card_limit' => 3]))->assertOk()->assertJsonPath('data.yellow_card_limit', 3);
+        // None: yellow cards never add up to a suspension.
+        $this->postJson($url, $this->tournamentPayload(['yellow_card_limit' => null]))->assertOk()->assertJsonPath('data.yellow_card_limit', null);
+    }
+
+    /**
+     * @return array<string, array{0: mixed, 1: string}>
+     */
+    public static function badLimitProvider(): array
+    {
+        return [
+            'one, which every yellow card would reach' => [1, 'El campo amarillas para suspender debe estar entre 2 y 10.'],
+            'too many' => [11, 'El campo amarillas para suspender debe estar entre 2 y 10.'],
+            'a word' => ['cinco', 'El campo amarillas para suspender debe ser un número entero.'],
+            'a fraction' => [2.5, 'El campo amarillas para suspender debe ser un número entero.'],
+        ];
+    }
+
+    #[DataProvider('badLimitProvider')]
+    public function test_the_limit_of_yellow_cards_must_be_valid(mixed $limit, string $message): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        Sanctum::actingAs($responsible);
+
+        foreach ([['POST', "/api/v1/leagues/{$tournament->league_id}/tournaments"], ['PUT', "/api/v1/tournaments/{$tournament->id}"]] as [$method, $url]) {
+            $this->json($method, $url, $this->tournamentPayload(['yellow_card_limit' => $limit]))
+                ->assertBadRequest()
+                ->assertJsonPath('error.yellow_card_limit.0', $message);
+        }
+
+        $this->assertSame(5, $tournament->refresh()->yellow_card_limit);
+    }
+
+    public function test_updating_changes_the_limit_and_keeps_it_when_it_does_not_say(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        Sanctum::actingAs($responsible);
+        $url = "/api/v1/tournaments/{$tournament->id}";
+
+        $this->putJson($url, $this->tournamentPayload(['yellow_card_limit' => 3]))->assertOk();
+        $this->assertSame(3, $tournament->refresh()->yellow_card_limit);
+
+        // A change made by an app from before there was a limit.
+        $this->putJson($url, $this->tournamentPayload(['tournament_name' => 'Clausura 2027']))->assertOk();
+        $this->assertSame(3, $tournament->refresh()->yellow_card_limit);
+        $this->assertSame('Clausura 2027', $tournament->tournament_name);
+
+        $this->putJson($url, $this->tournamentPayload(['yellow_card_limit' => null]))->assertOk();
+        $this->assertNull($tournament->refresh()->yellow_card_limit);
+
+        $this->putJson($url, $this->tournamentPayload())->assertOk();
+        $this->assertNull($tournament->refresh()->yellow_card_limit);
+    }
+
+    public function test_the_limit_can_change_while_the_tournament_has_teams_and_fixtures(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        [$home, $away] = Team::factory()->count(2)->create()->all();
+        $tournament->teamEntries()->createMany([['team_id' => $home->id], ['team_id' => $away->id]]);
+        $tournament->fixtures()->create(['round' => 1, 'home_team_id' => $home->id, 'away_team_id' => $away->id, 'match_date' => '2027-01-16']);
+        Sanctum::actingAs($responsible);
+
+        $this->putJson("/api/v1/tournaments/{$tournament->id}", $this->tournamentPayload([
+            'start_date' => $tournament->start_date->toDateString(),
+            'format' => $tournament->format->value,
+            'yellow_card_limit' => 4,
+        ]))->assertOk();
+
+        $this->assertSame(4, $tournament->refresh()->yellow_card_limit);
+    }
+
+    public function test_american_football_has_no_limit_of_yellow_cards_whatever_is_sent(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+
+        $id = $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload(['sport' => 2, 'yellow_card_limit' => 3]))
+            ->assertOk()
+            ->assertJsonPath('data.yellow_card_limit', null)
+            ->json('data.id');
+        $this->postJson("/api/v1/leagues/{$league->id}/tournaments", $this->tournamentPayload(['sport' => 2]))
+            ->assertOk()
+            ->assertJsonPath('data.yellow_card_limit', null);
+
+        $this->putJson("/api/v1/tournaments/{$id}", $this->tournamentPayload(['sport' => 2, 'yellow_card_limit' => 4]))->assertOk();
+        $this->assertNull(Tournament::findOrFail($id)->yellow_card_limit);
+        // It is still checked, like any other field.
+        $this->putJson("/api/v1/tournaments/{$id}", $this->tournamentPayload(['sport' => 2, 'yellow_card_limit' => 99]))->assertBadRequest();
+    }
+
+    public function test_a_tournament_that_changes_sport_takes_or_loses_its_limit(): void
+    {
+        [$tournament, $responsible] = $this->managedTournament();
+        Sanctum::actingAs($responsible);
+        $url = "/api/v1/tournaments/{$tournament->id}";
+        $tournament->update(['yellow_card_limit' => 3]);
+
+        $this->putJson($url, $this->tournamentPayload(['sport' => 2]))->assertOk();
+        $this->assertNull($tournament->refresh()->yellow_card_limit);
+
+        // Back to soccer: it starts like a new one, unless the change says.
+        $this->putJson($url, $this->tournamentPayload(['sport' => 1]))->assertOk();
+        $this->assertSame(5, $tournament->refresh()->yellow_card_limit);
+
+        $tournament->update(['sport' => Sport::AmericanFootball]);
+        $this->putJson($url, $this->tournamentPayload(['sport' => 1, 'yellow_card_limit' => null]))->assertOk();
+        $this->assertNull($tournament->refresh()->yellow_card_limit);
+
+        $tournament->update(['sport' => Sport::AmericanFootball]);
+        $this->putJson($url, $this->tournamentPayload(['sport' => 1, 'yellow_card_limit' => 7]))->assertOk();
+        $this->assertSame(7, $tournament->refresh()->yellow_card_limit);
+    }
 }

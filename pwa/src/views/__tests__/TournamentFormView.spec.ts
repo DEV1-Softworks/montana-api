@@ -1,6 +1,14 @@
 import type { VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import { ana, fakeApi, ligaNorte, ok, rexHalcones, torneoApertura } from '@/__tests__/api'
+import {
+  ana,
+  aperturaWithoutLimit,
+  fakeApi,
+  ligaNorte,
+  ok,
+  rexHalcones,
+  torneoApertura,
+} from '@/__tests__/api'
 import { deferred, mountApp } from '@/__tests__/app'
 import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
 import type { Tournament } from '@/api/leagues'
@@ -21,6 +29,9 @@ const clausura = {
   start_date: '2027-07-31',
   format: 2 as number | null,
 }
+
+/** The label of the limit of yellow cards, asked for only in a sport with cards. */
+const LIMIT = 'Amarillas para suspender'
 
 const NEW = '/leagues/3/tournaments/new'
 const EDIT = '/leagues/3/tournaments/11/edit'
@@ -74,15 +85,21 @@ function calls(fetchMock: ReturnType<typeof fakeApi>, method: string, path: stri
 function fields(wrapper: VueWrapper) {
   const [name, description, start, rules] = wrapper.findAll('input')
 
-  // The sport comes first. It is left out once the tournament has teams.
-  const selects = wrapper.findAll('select')
+  // The sport is left out once the tournament has teams, the format once it
+  // has fixtures, and the limit of yellow cards in a sport without cards.
+  const select = (label: string) =>
+    wrapper
+      .findAll('.field')
+      .find((field) => field.find('label').text() === label)
+      ?.find('select')
 
   return {
     name: name!,
-    sport: selects[0]!,
+    sport: select('Deporte')!,
     description: description!,
     start: start!,
-    format: selects.at(-1)!,
+    format: select('Formato')!,
+    limit: select(LIMIT)!,
     rules: rules!,
   }
 }
@@ -459,6 +476,7 @@ describe('TournamentFormView, editing', () => {
       rules_url: 'https://example.com/reglamento.pdf',
       start_date: '2027-01-16',
       format: 1,
+      yellow_card_limit: 5,
     })
     expect(init?.headers).toMatchObject({ 'Idempotency-Key': expect.any(String) })
     await vi.waitFor(() => expect(names(wrapper)).toEqual(['Apertura 2027 (varonil)']))
@@ -494,7 +512,8 @@ describe('TournamentFormView, editing', () => {
 
     expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(1)
     await expect(readCache('league-tournaments:3')).resolves.toMatchObject({
-      data: [{ ...torneoApertura, ...clausura }],
+      // American football has no cards, so no limit of them either.
+      data: [{ ...torneoApertura, ...clausura, yellow_card_limit: null }],
     })
     expect(pendingCount.value).toBe(0)
   })
@@ -624,7 +643,9 @@ describe('TournamentFormView, editing a tournament with fixtures', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain(NOTE))
     expect(wrapper.text()).toContain('Inicio: 16 de enero de 2027')
     expect(wrapper.find('input[type="date"]').exists()).toBe(false)
-    expect(wrapper.find('select').exists()).toBe(false)
+    // The limit of yellow cards can change at any time.
+    expect(wrapper.findAll('select')).toHaveLength(1)
+    expect(fields(wrapper).limit.element.value).toBe('5')
 
     await wrapper.get('input').setValue('Apertura 2027 A')
     await wrapper.get('form').trigger('submit')
@@ -637,6 +658,7 @@ describe('TournamentFormView, editing a tournament with fixtures', () => {
       rules_url: torneoApertura.rules_url,
       start_date: '2027-01-16',
       format: 1,
+      yellow_card_limit: 5,
     })
   })
 
@@ -651,7 +673,8 @@ describe('TournamentFormView, editing a tournament with fixtures', () => {
         'Ya hay resultados, así que la fecha de inicio y el formato no se pueden cambiar.',
       ),
     )
-    expect(wrapper.find('select').exists()).toBe(false)
+    expect(wrapper.findAll('select')).toHaveLength(1)
+    expect(fields(wrapper).format).toBeUndefined()
   })
 
   it('puts back a start date and format changed before the fixtures arrived', async () => {
@@ -803,8 +826,9 @@ describe('TournamentFormView, the tournament’s sport', () => {
 
     await vi.waitFor(() => expect(wrapper.text()).toContain(NOTE))
     expect(wrapper.text()).toContain('Fútbol soccer')
-    // Only the format is left to pick.
-    expect(wrapper.findAll('select')).toHaveLength(1)
+    // The format and the limit of yellow cards are left to pick.
+    expect(wrapper.findAll('select')).toHaveLength(2)
+    expect(fields(wrapper).sport).toBeUndefined()
 
     await fillIn(wrapper, { tournament_name: 'Apertura 2027 A' })
 
@@ -827,5 +851,231 @@ describe('TournamentFormView, the tournament’s sport', () => {
     await wrapper.get('form').trigger('submit')
     await settle()
     expect(wrapper.text()).not.toContain('Fútbol americano')
+  })
+})
+
+describe('TournamentFormView, the limit of yellow cards', () => {
+  const copa = { ...clausura, tournament_name: 'Copa 2027', sport: 1 }
+
+  const body = (fetchMock: ReturnType<typeof fakeApi>, method: string, path: string) =>
+    JSON.parse(String(calls(fetchMock, method, path)[0]![1]?.body))
+
+  async function saved(fetchMock: ReturnType<typeof fakeApi>) {
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(1))
+
+    return body(fetchMock, 'PUT', '/tournaments/11')
+  }
+
+  it('is asked for only in soccer, starting at the usual five', async () => {
+    apiOfLiga()
+    const { wrapper } = await mountApp(NEW, { token: '1|abc' })
+    await formShown(wrapper)
+    expect(fields(wrapper).limit).toBeUndefined()
+    expect(wrapper.text()).not.toContain(LIMIT)
+
+    await fields(wrapper).sport.setValue('1')
+
+    expect(fields(wrapper).limit.element.value).toBe('5')
+    expect(
+      fields(wrapper)
+        .limit.findAll('option')
+        .map((option) => option.text()),
+    ).toEqual([
+      'Elige una opción',
+      '2 amarillas',
+      '3 amarillas',
+      '4 amarillas',
+      '5 amarillas',
+      '6 amarillas',
+      '7 amarillas',
+      '8 amarillas',
+      '9 amarillas',
+      '10 amarillas',
+      'Nunca: las amarillas no suspenden',
+    ])
+    expect(wrapper.text()).toContain('Una expulsión siempre suspende un partido.')
+
+    await fields(wrapper).sport.setValue('2')
+
+    expect(fields(wrapper).limit).toBeUndefined()
+    expect(wrapper.text()).not.toContain(LIMIT)
+  })
+
+  it.each([
+    ['the usual limit', null, 5],
+    ['the limit picked', '3', 3],
+    ['no limit', '0', null],
+  ])('creates a soccer tournament with %s', async (_case, pick, limit) => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(NEW, { token: '1|abc' })
+    await formShown(wrapper)
+    await fields(wrapper).sport.setValue('1')
+
+    if (pick !== null) {
+      await fields(wrapper).limit.setValue(pick)
+    }
+
+    await fillIn(wrapper, copa)
+
+    await inLeague(router)
+    await vi.waitFor(() =>
+      expect(calls(fetchMock, 'POST', '/leagues/3/tournaments')).toHaveLength(1),
+    )
+    expect(body(fetchMock, 'POST', '/leagues/3/tournaments')).toEqual({
+      ...copa,
+      yellow_card_limit: limit,
+    })
+  })
+
+  it('sends nothing of it for American football, even after one was picked', async () => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(NEW, { token: '1|abc' })
+    await formShown(wrapper)
+    await fields(wrapper).sport.setValue('1')
+    await fields(wrapper).limit.setValue('3')
+
+    await fillIn(wrapper, clausura)
+
+    await inLeague(router)
+    await vi.waitFor(() =>
+      expect(calls(fetchMock, 'POST', '/leagues/3/tournaments')).toHaveLength(1),
+    )
+    expect(body(fetchMock, 'POST', '/leagues/3/tournaments')).toEqual(clausura)
+    expect(body(fetchMock, 'POST', '/leagues/3/tournaments')).not.toHaveProperty(
+      'yellow_card_limit',
+    )
+  })
+
+  it.each([
+    [3, '3'],
+    [10, '10'],
+    [null, '0'],
+  ])('opens with the tournament’s own: %s', async (limit, shown) => {
+    apiOfLiga({}, [{ ...torneoApertura, yellow_card_limit: limit }])
+    const { wrapper } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+
+    expect(fields(wrapper).limit.element.value).toBe(shown)
+  })
+
+  it.each([
+    ['another limit', '3', 3],
+    ['no limit', '0', null],
+  ])('saves %s on its own', async (_case, pick, limit) => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+
+    await fields(wrapper).limit.setValue(pick)
+    await wrapper.get('form').trigger('submit')
+
+    await inLeague(router)
+    expect(await saved(fetchMock)).toEqual({
+      tournament_name: 'Apertura 2027',
+      sport: 1,
+      description: torneoApertura.description,
+      rules_url: torneoApertura.rules_url,
+      start_date: '2027-01-16',
+      format: 1,
+      yellow_card_limit: limit,
+    })
+  })
+
+  it('is never asked for when editing an American football tournament', async () => {
+    const fetchMock = apiOfLiga({}, [{ ...torneoApertura, sport: 2, yellow_card_limit: null }])
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+    expect(fields(wrapper).limit).toBeUndefined()
+
+    await fillIn(wrapper, { tournament_name: 'Apertura 2027 A' })
+
+    await inLeague(router)
+    expect(await saved(fetchMock)).not.toHaveProperty('yellow_card_limit')
+  })
+
+  it('gives a tournament that becomes a soccer one the limit shown', async () => {
+    const fetchMock = apiOfLiga({}, [{ ...torneoApertura, sport: 2, yellow_card_limit: null }])
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+
+    await fields(wrapper).sport.setValue('1')
+    expect(fields(wrapper).limit.element.value).toBe('5')
+    await wrapper.get('form').trigger('submit')
+
+    await inLeague(router)
+    expect(await saved(fetchMock)).toMatchObject({ sport: 1, yellow_card_limit: 5 })
+  })
+
+  it('takes the limit away from a tournament that becomes an American football one', async () => {
+    const fetchMock = apiOfLiga()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+
+    await fillIn(wrapper, { sport: 2 })
+
+    await inLeague(router)
+    expect(await saved(fetchMock)).not.toHaveProperty('yellow_card_limit')
+    // The league shows it without one from then on.
+    await expect(readCache('league-tournaments:3')).resolves.toMatchObject({
+      data: [{ id: 11, sport: 2, yellow_card_limit: null }],
+    })
+  })
+
+  describe('of a tournament saved before the API told it', () => {
+    it('shows the usual one, and sends nothing when nothing changed', async () => {
+      const fetchMock = apiOfLiga({}, [aperturaWithoutLimit])
+      const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+      await formShown(wrapper)
+      expect(fields(wrapper).limit.element.value).toBe('5')
+
+      await fillIn(wrapper, {})
+
+      await inLeague(router)
+      expect(pendingCount.value).toBe(0)
+      expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(0)
+    })
+
+    it('is left to the API when something else changes', async () => {
+      const fetchMock = apiOfLiga({}, [aperturaWithoutLimit])
+      const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+
+      await fillIn(wrapper, { tournament_name: 'Apertura 2027 A' })
+
+      await inLeague(router)
+      const sent = await saved(fetchMock)
+      expect(sent).toMatchObject({ tournament_name: 'Apertura 2027 A', sport: 1 })
+      expect(sent).not.toHaveProperty('yellow_card_limit')
+    })
+
+    it.each([
+      ['another one', '4', 4],
+      ['the usual one', '5', 5],
+    ])('is sent once the user picks %s', async (_case, pick, limit) => {
+      const fetchMock = apiOfLiga({}, [aperturaWithoutLimit])
+      const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+      await formShown(wrapper)
+
+      await fields(wrapper).limit.setValue(pick)
+      await wrapper.get('form').trigger('submit')
+
+      await inLeague(router)
+      expect(await saved(fetchMock)).toMatchObject({ yellow_card_limit: limit })
+    })
+  })
+
+  it('asks to pick one when the tournament has a limit the form does not offer', async () => {
+    const fetchMock = apiOfLiga({}, [{ ...torneoApertura, yellow_card_limit: 15 }])
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+
+    await fillIn(wrapper, {})
+
+    expect(wrapper.text()).toContain('Elige cuántas amarillas suspenden a un jugador.')
+    expect(router.currentRoute.value.name).toBe('tournament-edit')
+    expect(calls(fetchMock, 'PUT', '/tournaments/11')).toHaveLength(0)
+
+    await fields(wrapper).limit.setValue('10')
+    await wrapper.get('form').trigger('submit')
+
+    await inLeague(router)
+    expect(await saved(fetchMock)).toMatchObject({ yellow_card_limit: 10 })
   })
 })

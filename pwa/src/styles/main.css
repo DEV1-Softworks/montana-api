@@ -148,8 +148,10 @@ a {
 }
 
 /* Lists of items inside a card. */
-/* What changed in a match that was moved: it has to stand out in a list. */
-.moved-note {
+/* What changed in a match that was moved: it has to stand out in a list.
+   So does a player who is suspended. */
+.moved-note,
+.suspended-note {
   width: fit-content;
   max-width: 100%;
   padding: var(--space-1) var(--space-2);

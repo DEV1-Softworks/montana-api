@@ -65,7 +65,20 @@ export const torneoApertura: Tournament = {
   start_date: '2027-01-16',
   // Every team plays every other once.
   format: 1,
+  // A player misses a match at every fifth yellow card.
+  yellow_card_limit: 5,
 }
+
+/**
+ * Apertura 2027 as a device saved it before the API told how many yellow
+ * cards suspend a player: nothing is known of its limit.
+ */
+export const aperturaWithoutLimit: Tournament = (() => {
+  const older = { ...torneoApertura }
+  delete older.yellow_card_limit
+
+  return older
+})()
 
 /** The first match of Apertura 2027, with no time, field or result yet. */
 export const rexHalcones: Fixture = {
@@ -170,6 +183,10 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
       return init.method === 'DELETE' || init.method === 'PUT'
         ? jsonResponse(200, { success: true, message: 'Listo.' })
         : ok([])
+    }
+
+    if (/^\/teams\/\d+\/suspensions$/.test(path)) {
+      return ok([])
     }
 
     if (/^\/teams\/\d+\/fixtures$/.test(path)) {

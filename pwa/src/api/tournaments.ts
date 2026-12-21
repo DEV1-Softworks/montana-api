@@ -3,7 +3,7 @@ import type { OutboxEntry } from '@/lib/db'
 import type { NewChange } from '@/lib/outbox'
 import { isRecord } from '@/lib/records'
 import { leagueTournamentsKey, type Tournament } from './leagues'
-import { SOCCER } from './sports'
+import { SOCCER, sportRules } from './sports'
 
 /**
  * What a league's responsible user fills in to create or change a
@@ -20,6 +20,12 @@ export interface TournamentFields {
   start_date: string
   /** A code from tournamentFormats. */
   format: number
+  /**
+   * How many yellow cards suspend a player, or null for none (see
+   * suspensions). Only said for a sport with cards: left out, the API
+   * keeps the one the tournament has, or gives a new one the usual.
+   */
+  yellow_card_limit?: number | null
 }
 
 /** A plain copy of just the fields: IndexedDB can't store a reactive proxy. */
@@ -31,7 +37,20 @@ function plain(fields: TournamentFields): TournamentFields {
     rules_url: fields.rules_url,
     start_date: fields.start_date,
     format: fields.format,
+    ...(fields.yellow_card_limit !== undefined && { yellow_card_limit: fields.yellow_card_limit }),
   }
+}
+
+/**
+ * A tournament's limit of yellow cards as the API will leave it after a
+ * change: none in a sport without cards, whatever it had.
+ */
+function limitAfter<T extends { sport?: number; yellow_card_limit?: number | null }>(
+  tournament: T,
+): T {
+  return sportRules(tournament.sport).hasCards
+    ? tournament
+    : { ...tournament, yellow_card_limit: null }
 }
 
 /**
@@ -116,7 +135,11 @@ function isFields(value: unknown): value is TournamentFields {
     typeof value.description === 'string' &&
     typeof value.rules_url === 'string' &&
     typeof value.start_date === 'string' &&
-    typeof value.format === 'number'
+    typeof value.format === 'number' &&
+    // Changes queued before there was a limit don't say.
+    (value.yellow_card_limit === undefined ||
+      value.yellow_card_limit === null ||
+      typeof value.yellow_card_limit === 'number')
   )
 }
 
@@ -216,6 +239,7 @@ export function tournamentsWithPendingChanges(
         // Missing from copies saved before the API sent them.
         start_date: tournament.start_date ?? null,
         format: tournament.format ?? null,
+        yellow_card_limit: tournament.yellow_card_limit,
         public_token: tournament.public_token ?? null,
         linkChange: null,
         pending: false,
@@ -232,7 +256,7 @@ export function tournamentsWithPendingChanges(
 
     if (change.kind === 'create') {
       listed.set(entry.id, {
-        ...change.fields,
+        ...limitAfter(change.fields),
         key: entry.id,
         public_token: null,
         linkChange: null,
@@ -248,7 +272,7 @@ export function tournamentsWithPendingChanges(
       }
 
       if (change.kind === 'update') {
-        listed.set(current.key, { ...current, ...change.fields, pending: true })
+        listed.set(current.key, { ...limitAfter({ ...current, ...change.fields }), pending: true })
       } else if (change.kind === 'share') {
         // One that has a link keeps it: sharing again changes nothing.
         listed.set(current.key, {
@@ -308,7 +332,7 @@ export async function updateSavedTournaments(entry: OutboxEntry, response: unkno
   } else if (change.kind === 'update') {
     await updateCache<Tournament[]>(key, (tournaments) =>
       tournaments.map((each) =>
-        each.id === change.tournamentId ? { ...each, ...change.fields } : each,
+        each.id === change.tournamentId ? limitAfter({ ...each, ...change.fields }) : each,
       ),
     )
   } else {
