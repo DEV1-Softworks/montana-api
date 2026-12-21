@@ -16,7 +16,8 @@ use Illuminate\Support\Facades\Validator;
 /**
  * A tournament's schedule. The app makes it, from the tournament's teams,
  * format and start date; the responsible user of its league asks for it,
- * sets each match's day, time and field, and may delete it to start over.
+ * sets each match's day, time and field, postpones the ones that won't be
+ * played on theirs, and may delete it to start over.
  */
 class FixtureController extends Controller
 {
@@ -33,6 +34,8 @@ class FixtureController extends Controller
     private const INCOMPLETE_TOURNAMENT_MESSAGE = 'Elige la fecha de inicio y el formato del torneo antes de crear los partidos.';
 
     private const TOO_FEW_TEAMS_MESSAGE = 'El torneo necesita al menos dos equipos para crear los partidos.';
+
+    private const HAS_RESULT_MESSAGE = 'El partido ya tiene resultado. Quítalo para poder posponerlo.';
 
     private const HAS_RESULTS_MESSAGE = 'Ya hay resultados registrados. Quítalos para poder eliminar los partidos.';
 
@@ -87,7 +90,8 @@ class FixtureController extends Controller
     /**
      * Changes when and where a match is played. A time or field left out is
      * cleared: they may not be known yet. Returns the match, which says
-     * whether the change moved it (see Fixture::noteMove).
+     * whether the change moved it (see Fixture::noteMove). A postponed match
+     * is no longer postponed.
      */
     public function updateFixture(int $id, int $fixtureId, Request $request): JsonResponse
     {
@@ -126,6 +130,49 @@ class FixtureController extends Controller
             'message' => 'Partido actualizado correctamente.',
             'data' => $tournament->schedule()->find($fixture->id),
         ], $this->successStatus);
+    }
+
+    /**
+     * Leaves a match waiting for a new day, e.g. when it rains, for its
+     * teams to be told. It keeps the day it had until updateFixture gives
+     * it one again. A match with a result was played: it can't be
+     * postponed. Postponing one that already is succeeds, and changes
+     * nothing. Returns the match.
+     */
+    public function postponeFixture(int $id, int $fixtureId): JsonResponse
+    {
+        $tournament = Tournament::findActive($id);
+
+        if (null === $tournament) {
+            return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
+        }
+
+        if (! $tournament->league->isManagedBy($this->user())) {
+            return response()->json(['success' => false, 'message' => self::UPDATE_NOT_RESPONSIBLE_MESSAGE], $this->forbiddenStatus);
+        }
+
+        // Locked, as results are recorded: so one can't come in from
+        // another phone just as the match is postponed.
+        return $tournament->whileLocked(function (Tournament $tournament) use ($fixtureId): JsonResponse {
+            $fixture = $tournament->fixtures()->find($fixtureId);
+
+            if (null === $fixture) {
+                return response()->json(['success' => false, 'message' => self::FIXTURE_NOT_FOUND_MESSAGE], $this->notFoundStatus);
+            }
+
+            if (null !== $fixture->home_score) {
+                return response()->json(['success' => false, 'message' => self::HAS_RESULT_MESSAGE], $this->conflictStatus);
+            }
+
+            $fixture->postpone();
+            $fixture->save();
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Partido pospuesto correctamente.',
+                'data' => $tournament->schedule()->find($fixture->id),
+            ], $this->successStatus);
+        });
     }
 
     /**

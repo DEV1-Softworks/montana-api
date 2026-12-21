@@ -14,6 +14,7 @@ import {
   hasResults,
   legName,
   missingTeam,
+  isPostponed,
   moveNotice,
   resultLock,
   rounds,
@@ -234,9 +235,9 @@ async function remove(): Promise<void> {
                   params: { id: leagueId, tournamentId, fixtureId: fixture.id },
                 }"
                 variant="secondary"
-                :aria-label="`Editar ${fixtureName(fixture)}`"
+                :aria-label="`${isPostponed(fixture) ? 'Reprogramar' : 'Editar'} ${fixtureName(fixture)}`"
               >
-                Editar
+                {{ isPostponed(fixture) ? 'Reprogramar' : 'Editar' }}
               </AppButton>
               <AppButton
                 v-if="wasPlayed(fixture)"

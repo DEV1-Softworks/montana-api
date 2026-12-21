@@ -468,6 +468,11 @@ describe('ResultFormView, playoffs', () => {
       ],
       'El siguiente partido de la liguilla ya tiene resultado.',
     ],
+    [
+      'the match is postponed',
+      [{ ...rexHalcones, postponed_at: '2027-01-10T15:00:00.000000Z' }],
+      'El partido está pospuesto. Reprográmalo antes de registrar su resultado.',
+    ],
   ])('says why it cannot change when %s', async (_case, fixtures, reason) => {
     apertura(rexHalcones, { '/tournaments/11/fixtures': () => ok(fixtures) })
     const { wrapper } = await mountApp(RESULT, { token: '1|abc' })

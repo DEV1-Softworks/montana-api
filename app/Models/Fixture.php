@@ -17,6 +17,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  *
  * A match that is moved says so (see noteMove): `moved_at` is when, and
  * `moved_from` the day, time and field it had until then.
+ *
+ * A match that won't be played on its day, and has no new one yet, is
+ * postponed (see postpone): `postponed_at` is when that was said. It keeps
+ * the day, time and field it had, which nobody should go by until it is
+ * given them again.
  */
 class Fixture extends Model
 {
@@ -65,6 +70,7 @@ class Fixture extends Model
             'away_team_id' => 'integer',
             'match_date' => 'date:Y-m-d',
             'moved_at' => 'datetime',
+            'postponed_at' => 'datetime',
             'moved_from_date' => 'date:Y-m-d',
             'home_score' => 'integer',
             'away_score' => 'integer',
@@ -99,9 +105,26 @@ class Fixture extends Model
         ));
     }
 
+    public function isPostponed(): bool
+    {
+        return null !== $this->postponed_at;
+    }
+
+    /**
+     * Leaves the match waiting for a new day. One that already is stays as
+     * it was: saying it again is no news to its teams.
+     */
+    public function postpone(): void
+    {
+        $this->postponed_at ??= now();
+    }
+
     /**
      * Notes whether the change about to be saved moves the match, for its
      * teams to be told. Call it before saving a new day, time or field.
+     *
+     * Saving them is also what puts a postponed match back in the schedule:
+     * it is no longer postponed, whether its day is new or the one it had.
      *
      * A match moves when it changes something it already had: its day, or a
      * time or field that were set. Giving it a time or a field for the first
@@ -113,6 +136,8 @@ class Fixture extends Model
      */
     public function noteMove(): void
     {
+        $this->postponed_at = null;
+
         $before = self::place(
             $this->getOriginal('match_date')?->toDateString(),
             $this->getOriginal('match_time'),

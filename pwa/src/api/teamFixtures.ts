@@ -1,6 +1,6 @@
 import { calendarDate } from '@/lib/format'
 import { request } from '@/lib/http'
-import { hasResult, winnerOf, type Fixture, type FixtureTeam } from './fixtures'
+import { hasResult, isPostponed, winnerOf, type Fixture, type FixtureTeam } from './fixtures'
 
 /** A team's match, with the tournament it is played in. */
 export interface TeamFixture extends Fixture {
@@ -34,6 +34,8 @@ export interface TeamMatches {
   next: TeamFixture | undefined
   /** The ones after that, the soonest first. */
   upcoming: TeamFixture[]
+  /** The ones waiting for a new day, by the day they had. */
+  postponed: TeamFixture[]
   /** The ones it played, and those whose day passed without a result yet, the latest first. */
   past: TeamFixture[]
 }
@@ -46,7 +48,8 @@ function moment(fixture: TeamFixture): string {
 /**
  * Sorts a team's matches into the ones to come and the ones behind it,
  * each by when it is played. A match is still to come while it has no
- * result and its day hasn't passed.
+ * result and its day hasn't passed. A postponed one is neither: nobody
+ * knows when it will be played, and the day it keeps says nothing.
  */
 export function teamMatches(fixtures: TeamFixture[], today = calendarDate()): TeamMatches {
   // Compared as text, character by character: "~" then follows every digit.
@@ -55,10 +58,17 @@ export function teamMatches(fixtures: TeamFixture[], today = calendarDate()): Te
 
     return first === second ? a.id - b.id : first < second ? -1 : 1
   })
-  const isToCome = (fixture: TeamFixture) => !hasResult(fixture) && fixture.match_date >= today
+  const isWaiting = (fixture: TeamFixture) => !hasResult(fixture) && isPostponed(fixture)
+  const isToCome = (fixture: TeamFixture) =>
+    !hasResult(fixture) && !isPostponed(fixture) && fixture.match_date >= today
   const [next, ...upcoming] = inOrder.filter(isToCome)
 
-  return { next, upcoming, past: inOrder.filter((fixture) => !isToCome(fixture)).reverse() }
+  return {
+    next,
+    upcoming,
+    postponed: inOrder.filter(isWaiting),
+    past: inOrder.filter((fixture) => !isToCome(fixture) && !isWaiting(fixture)).reverse(),
+  }
 }
 
 /**

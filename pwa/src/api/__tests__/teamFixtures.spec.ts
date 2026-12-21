@@ -114,7 +114,42 @@ describe('teamMatches', () => {
   })
 
   it('has nothing for a team without matches', () => {
-    expect(teamMatches([])).toEqual({ next: undefined, upcoming: [], past: [] })
+    expect(teamMatches([])).toEqual({ next: undefined, upcoming: [], postponed: [], past: [] })
+  })
+
+  it('keeps postponed matches apart: nobody knows when they will be played', () => {
+    const at = '2027-01-10T15:00:00.000000Z'
+    const matches = teamMatches(
+      [
+        // Its day is the soonest, and the other's passed: neither says anything.
+        match('2027-01-21', { id: 31, postponed_at: at }),
+        match('2027-01-09', { id: 32, postponed_at: at }),
+        match('2027-01-23', { id: 33 }),
+        match('2027-01-30', { id: 34 }),
+        match('2027-01-16', { id: 35, home_score: 1, away_score: 0 }),
+      ],
+      TODAY,
+    )
+
+    expect(matches.next?.id).toBe(33)
+    expect(matches.upcoming.map(({ id }) => id)).toEqual([34])
+    expect(matches.postponed.map(({ id }) => id)).toEqual([32, 31])
+    expect(matches.past.map(({ id }) => id)).toEqual([35])
+  })
+
+  it('leaves a match that was played behind, whatever else it says', () => {
+    const played = match('2027-01-16', {
+      home_score: 1,
+      away_score: 0,
+      postponed_at: '2027-01-10T15:00:00.000000Z',
+    })
+
+    expect(teamMatches([played], TODAY)).toEqual({
+      next: undefined,
+      upcoming: [],
+      postponed: [],
+      past: [played],
+    })
   })
 
   it('goes by the phone’s day when none is given', () => {
@@ -163,6 +198,9 @@ describe('what the lists of matches share', () => {
     expect(whenAndWhere(match('2027-01-16'))).toBe('sábado, 16 de enero')
     expect(whenAndWhere(match('2027-01-16', { match_time: '18:30', field_name: 'Cancha 2' }))).toBe(
       'sábado, 16 de enero · 18:30 · Cancha 2',
+    )
+    expect(whenAndWhere(match('2027-01-16', { postponed_at: '2027-01-10T15:00:00.000000Z' }))).toBe(
+      'Por reprogramar',
     )
   })
 

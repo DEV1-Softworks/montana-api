@@ -191,6 +191,19 @@ describe('PublicTournamentView', () => {
     ])
   })
 
+  it('says that a match is postponed, instead of the day it had', async () => {
+    shares({
+      ...apertura,
+      fixtures: [played, { ...next, postponed_at: '2027-01-10T15:00:00.000000Z' }],
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(roundsOf(wrapper)).toHaveLength(2))
+    expect(roundsOf(wrapper)[1]?.matches).toEqual([
+      'Halcones vs. Toros | Por reprogramar | Pospuesto. Antes: sábado, 23 de enero',
+    ])
+  })
+
   it('says which team did not show up', async () => {
     shares({
       ...apertura,

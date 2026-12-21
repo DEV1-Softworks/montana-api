@@ -19,7 +19,7 @@ import ResourceBlock from './ResourceBlock.vue'
 
 /**
  * A team's matches in all its tournaments: the next one first, then the
- * ones after it and the ones behind it. Players open their team to see
+ * ones after it, the postponed ones and the ones behind it. Players open their team to see
  * when they play, so they don't have to look through each schedule.
  */
 const props = defineProps<{ teamId: number; fixtures: CachedResource<TeamFixture[]> }>()
@@ -82,6 +82,9 @@ function schedule(fixture: TeamFixture) {
             {{ matchName(matches.next) }} · {{ matches.next.tournament.tournament_name }}
           </RouterLink>
         </div>
+        <p v-else-if="matches.postponed.length > 0" class="muted">
+          No tiene partidos con día: los que le faltan están pospuestos.
+        </p>
         <p v-else class="muted">No tiene partidos por jugar.</p>
       </div>
 
@@ -105,6 +108,19 @@ function schedule(fixture: TeamFixture) {
         >
           Ver los {{ matches.upcoming.length }} que siguen
         </AppButton>
+      </div>
+
+      <div v-if="matches.postponed.length > 0" class="matches">
+        <h3 class="matches__title">Pospuestos</h3>
+        <ul class="list">
+          <li v-for="fixture in matches.postponed" :key="fixture.id" class="list__item match">
+            <strong class="match__teams">{{ fixtureName(fixture) }}</strong>
+            <span class="moved-note">{{ moveNotice(fixture) }}</span>
+            <RouterLink :to="schedule(fixture)">
+              {{ matchName(fixture) }} · {{ fixture.tournament.tournament_name }}
+            </RouterLink>
+          </li>
+        </ul>
       </div>
 
       <div v-if="past.length > 0" class="matches">

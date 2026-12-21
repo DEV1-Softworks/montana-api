@@ -6,6 +6,8 @@ import {
   fixtureName,
   fixturesKey,
   hasResult,
+  isPostponed,
+  postponeFixture,
   roundName,
   scheduleWithPendingChanges,
   updateFixture,
@@ -69,6 +71,9 @@ const fixture = computed(() =>
     tournamentId,
   ).fixtures.find((candidate) => candidate.id === fixtureId),
 )
+
+/** Waiting for a new day: saving one is what puts it back in the schedule. */
+const postponed = computed(() => Boolean(fixture.value && isPostponed(fixture.value)))
 
 const form = reactive({ date: '', time: '', field: '' })
 const fieldErrors = ref<Record<string, string>>({})
@@ -144,8 +149,10 @@ async function submit(): Promise<void> {
   submitting.value = true
 
   try {
-    // Saving without a change sends nothing.
+    // Saving without a change sends nothing, unless it is what ends a
+    // postponement: the match is played when it was going to be.
     if (
+      isPostponed(current) ||
       current.match_date !== fields.match_date ||
       current.match_time !== fields.match_time ||
       current.field_name !== fields.field_name
@@ -158,13 +165,33 @@ async function submit(): Promise<void> {
     submitting.value = false
   }
 }
+
+const postponing = ref(false)
+
+/** Leaves the match waiting for a new day. Through the outbox too. */
+async function postpone(): Promise<void> {
+  const current = fixture.value
+
+  if (postponing.value || submitting.value || !current) {
+    return
+  }
+
+  postponing.value = true
+
+  try {
+    await enqueue(postponeFixture(current))
+    await router.replace(fixturesRoute)
+  } finally {
+    postponing.value = false
+  }
+}
 </script>
 
 <template>
   <section class="page">
     <RouterLink :to="fixturesRoute" class="back-link">‹ Partidos</RouterLink>
 
-    <h1 class="page__title">Editar partido</h1>
+    <h1 class="page__title">{{ postponed ? 'Reprogramar partido' : 'Editar partido' }}</h1>
 
     <AppAlert v-if="loadError" tone="error">{{ errorMessage(loadError) }}</AppAlert>
     <p v-else-if="loading" class="muted">Cargando…</p>
@@ -178,8 +205,12 @@ async function submit(): Promise<void> {
       <AppAlert v-if="!isOnline" tone="info">
         Sin señal: los cambios se guardarán en cuanto vuelva la conexión.
       </AppAlert>
+      <AppAlert v-if="postponed" tone="warning">
+        Este partido está pospuesto. Elige su nuevo día y guarda para reprogramarlo: sus equipos
+        verán el cambio. Si guardas el día que tenía, se jugará como estaba.
+      </AppAlert>
       <!-- A match that was played has nobody left to tell. -->
-      <p v-if="!hasResult(fixture)" class="muted">
+      <p v-else-if="!hasResult(fixture)" class="muted">
         Si cambias el día, o la hora o la cancha que ya tenía, sus equipos verán un aviso del
         cambio.
       </p>
@@ -211,8 +242,25 @@ async function submit(): Promise<void> {
           :error="fieldErrors.field"
         />
 
-        <AppButton type="submit" block :loading="submitting">Guardar cambios</AppButton>
+        <AppButton type="submit" block :loading="submitting">
+          {{ postponed ? 'Reprogramar partido' : 'Guardar cambios' }}
+        </AppButton>
       </form>
+
+      <section
+        v-if="!postponed && !hasResult(fixture)"
+        class="card"
+        aria-labelledby="postpone-title"
+      >
+        <h2 id="postpone-title" class="card__title">Posponer</h2>
+        <p class="muted">
+          Si no se jugará ese día y todavía no tiene uno nuevo, pospón el partido: sus equipos verán
+          el aviso. Después podrás reprogramarlo aquí mismo.
+        </p>
+        <AppButton variant="secondary" block :loading="postponing" @click="postpone">
+          Posponer partido
+        </AppButton>
+      </section>
     </template>
   </section>
 </template>

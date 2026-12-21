@@ -18,13 +18,16 @@ import {
   hasPlayoffs,
   hasResults,
   hasSchedule,
+  isPostponed,
   legName,
   matchName,
   missingTeam,
   moveNotice,
   moveOf,
+  pendingFixtureChanges,
   pendingResults,
   playoffSizes,
+  postponeFixture,
   recordResult,
   regularRoundsAreOver,
   resultLock,
@@ -33,6 +36,7 @@ import {
   scheduleWithPendingChanges,
   tieOutcome,
   updateFixture,
+  whenAndWhere,
   type Fixture,
   type FixtureFields,
   type NewResult,
@@ -65,6 +69,8 @@ const moved: FixtureFields = {
   match_time: '18:30',
   field_name: 'Cancha 2',
 }
+/** What saving them leaves in a match: one that is given its day isn't postponed. */
+const set = { ...moved, postponed_at: null }
 
 /** Playoffs between this many teams: one match per tie and none for third place, unless told. */
 const plan = (teams: number, more: Partial<PlayoffsPlan> = {}): PlayoffsPlan => ({
@@ -94,6 +100,7 @@ function queued(change: NewChange): OutboxEntry {
 const generate = () => queued(generateFixtures(torneoApertura))
 const remove = () => queued(deleteFixtures(torneoApertura))
 const move = (fixture = rexHalcones, fields = moved) => queued(updateFixture(fixture, fields))
+const postpone = (fixture = rexHalcones) => queued(postponeFixture(fixture))
 const listed = (fixture: Fixture, pending = false) => ({ ...fixture, pending })
 
 describe('fixture changes for the outbox', () => {
@@ -121,6 +128,14 @@ describe('fixture changes for the outbox', () => {
     })
     expect(isProxy(change.body)).toBe(false)
   })
+
+  it('postpones a match, with nothing to send but its address', () => {
+    expect(postponeFixture(rexHalcones)).toEqual({
+      method: 'PUT',
+      path: '/tournaments/11/fixtures/21/postponement',
+      label: 'Posponer el partido Team Rex vs. Halcones',
+    })
+  })
 })
 
 describe('a schedule with the changes waiting to be sent', () => {
@@ -134,9 +149,43 @@ describe('a schedule with the changes waiting to be sent', () => {
 
   it('shows a changed match as it will be', () => {
     expect(scheduleWithPendingChanges([rexHalcones, torosRex], [move()], 11).fixtures).toEqual([
-      listed({ ...rexHalcones, ...moved }, true),
+      listed({ ...rexHalcones, ...set }, true),
       listed(torosRex),
     ])
+  })
+
+  it('shows a postponed match as postponed since the change was made', () => {
+    const change = { ...postpone(), createdAt: Date.UTC(2027, 0, 10, 15) }
+
+    expect(scheduleWithPendingChanges([rexHalcones, torosRex], [change], 11).fixtures).toEqual([
+      listed({ ...rexHalcones, postponed_at: '2027-01-10T15:00:00.000Z' }, true),
+      listed(torosRex),
+    ])
+  })
+
+  it('shows a postponed match that is given a day as back in the schedule', () => {
+    const waiting = { ...rexHalcones, postponed_at: '2027-01-10T15:00:00.000000Z' }
+
+    expect(scheduleWithPendingChanges([waiting], [move(waiting)], 11).fixtures).toEqual([
+      listed({ ...waiting, ...set }, true),
+    ])
+    // Postponed and given a day before either was sent.
+    expect(scheduleWithPendingChanges([rexHalcones], [postpone(), move()], 11).fixtures).toEqual([
+      listed({ ...rexHalcones, ...set }, true),
+    ])
+  })
+
+  it('ignores a change to a postponement it cannot read', () => {
+    const undo = { ...postpone(), method: 'DELETE' as const }
+
+    expect(scheduleWithPendingChanges([rexHalcones], [undo], 11).fixtures).toEqual([
+      listed(rexHalcones),
+    ])
+  })
+
+  it('counts a postponement among the changes to matches, and not among the results', () => {
+    expect(pendingFixtureChanges([postpone()])).toBe(1)
+    expect(pendingResults([postpone()], 11)).toBe(0)
   })
 
   it('is on its way after being asked for, and gone after being deleted', () => {
@@ -362,12 +411,12 @@ describe('the saved fixtures once the API accepts a change', () => {
 
     await updateSavedData(move(), { success: true })
 
-    expect(await saved()).toEqual([sameRound, { ...rexHalcones, ...moved }])
+    expect(await saved()).toEqual([sameRound, { ...rexHalcones, ...set }])
   })
 
   it('takes whether the change moved the match from the API’s answer', async () => {
     const was = { match_date: '2027-01-16', match_time: null, field_name: null }
-    const answered = { ...rexHalcones, ...moved, moved_at: '2027-01-10T15:00:00.000000Z' }
+    const answered = { ...rexHalcones, ...set, moved_at: '2027-01-10T15:00:00.000000Z' }
     await writeCache(KEY, [rexHalcones, halconesToros])
 
     await updateSavedData(move(), { success: true, data: { ...answered, moved_from: was } })
@@ -377,11 +426,11 @@ describe('the saved fixtures once the API accepts a change', () => {
     // Put back where it was: the notice goes with the answer too.
     await updateSavedData(move(rexHalcones, was), {
       success: true,
-      data: { ...rexHalcones, moved_at: null, moved_from: null },
+      data: { ...rexHalcones, moved_at: null, moved_from: null, postponed_at: null },
     })
 
     expect(await saved()).toEqual([
-      { ...rexHalcones, moved_at: null, moved_from: null },
+      { ...rexHalcones, moved_at: null, moved_from: null, postponed_at: null },
       halconesToros,
     ])
   })
@@ -397,7 +446,43 @@ describe('the saved fixtures once the API accepts a change', () => {
 
     await updateSavedData(move(), { success: true, data })
 
-    expect(await saved()).toEqual([{ ...rexHalcones, ...moved }])
+    expect(await saved()).toEqual([{ ...rexHalcones, ...set }])
+  })
+
+  it('takes when a match was postponed from the API’s answer', async () => {
+    const answered = {
+      ...rexHalcones,
+      moved_at: null,
+      moved_from: null,
+      postponed_at: '2027-01-10T15:00:07.000000Z',
+    }
+    await writeCache(KEY, [rexHalcones, halconesToros])
+
+    await updateSavedData(postpone(), { success: true, data: answered })
+
+    expect(await saved()).toEqual([answered, halconesToros])
+
+    // Given a new day: the answer says it moved, and that it isn't postponed.
+    const was = { match_date: '2027-01-16', match_time: null, field_name: null }
+    const back = { ...answered, ...set, moved_at: '2027-01-12T09:00:00.000000Z', moved_from: was }
+
+    await updateSavedData(move(), { success: true, data: back })
+
+    expect(await saved()).toEqual([back, halconesToros])
+  })
+
+  it.each([
+    ['nothing', undefined],
+    ['another match', { ...halconesToros, postponed_at: 'x' }],
+    ['a match that does not say', { ...rexHalcones }],
+    ['something unreadable', { ...rexHalcones, postponed_at: 7 }],
+  ])('keeps a postponement as the device has it when the API answers with %s', async (_c, data) => {
+    const change = { ...postpone(), createdAt: Date.UTC(2027, 0, 10, 15) }
+    await writeCache(KEY, [rexHalcones])
+
+    await updateSavedData(change, { success: true, data })
+
+    expect(await saved()).toEqual([{ ...rexHalcones, postponed_at: '2027-01-10T15:00:00.000Z' }])
   })
 
   it('lets go of a deleted schedule', async () => {
@@ -488,6 +573,70 @@ describe('a match that was moved', () => {
   it('goes by today when no day is given', () => {
     expect(moveOf(movedTo({ match_date: '2099-01-17' }))).not.toBeNull()
     expect(moveNotice(movedTo({ match_date: '2020-01-17' }))).toBeNull()
+  })
+})
+
+describe('a match that was postponed', () => {
+  const TODAY = '2027-01-10'
+  /** Team Rex vs. Halcones, which was going to be played on Saturday the 16th at 18:30 on Cancha 2. */
+  const waiting: Fixture = {
+    ...rexHalcones,
+    match_time: '18:30',
+    field_name: 'Cancha 2',
+    moved_at: null,
+    moved_from: null,
+    postponed_at: '2027-01-10T15:00:00.000000Z',
+  }
+
+  it('is one the API says so of', () => {
+    expect(isPostponed(waiting)).toBe(true)
+    expect(isPostponed({ ...waiting, postponed_at: null })).toBe(false)
+    // A copy saved before the API told.
+    expect(isPostponed(rexHalcones)).toBe(false)
+  })
+
+  it('has no day to go by, though it keeps the one it had', () => {
+    expect(whenAndWhere(waiting)).toBe('Por reprogramar')
+    expect(whenAndWhere({ ...waiting, postponed_at: null })).toBe(
+      'sábado, 16 de enero · 18:30 · Cancha 2',
+    )
+  })
+
+  it('tells its teams, with when it was going to be played', () => {
+    expect(moveOf(waiting, TODAY)).toEqual({
+      summary: 'Pospuesto',
+      before: 'sábado, 16 de enero · 18:30 · Cancha 2',
+    })
+    expect(moveNotice(waiting, TODAY)).toBe(
+      'Pospuesto. Antes: sábado, 16 de enero · 18:30 · Cancha 2',
+    )
+  })
+
+  it('is news whenever its day was, until it is played', () => {
+    expect(moveNotice(waiting, '2027-06-01')).toBe(
+      'Pospuesto. Antes: sábado, 16 de enero · 18:30 · Cancha 2',
+    )
+    expect(moveOf({ ...waiting, home_score: 2, away_score: 1 }, TODAY)).toBeNull()
+  })
+
+  it('says it is postponed, not where it had been moved from before that', () => {
+    const was = { match_date: '2027-01-09', match_time: '18:30', field_name: 'Cancha 2' }
+    const movedFirst = { ...waiting, moved_at: '2027-01-05T15:00:00.000000Z', moved_from: was }
+
+    expect(moveOf(movedFirst, TODAY)?.summary).toBe('Pospuesto')
+    expect(moveOf(movedFirst, TODAY)?.before).toBe('sábado, 16 de enero · 18:30 · Cancha 2')
+  })
+
+  it('takes no result until it has a day again', () => {
+    const lock = (fixture: Fixture) =>
+      resultLock(fixture, scheduleWithPendingChanges([fixture], [], 11), SOCCER)
+
+    expect(lock(waiting)).toBe(
+      'El partido está pospuesto. Reprográmalo antes de registrar su resultado.',
+    )
+    expect(lock({ ...waiting, postponed_at: null })).toBeNull()
+    // One that somehow has a result can have it corrected.
+    expect(lock({ ...waiting, home_score: 2, away_score: 1 })).toBeNull()
   })
 })
 

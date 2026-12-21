@@ -96,6 +96,12 @@ export interface Fixture extends FixtureFields, FixtureResult {
   moved_at?: string | null
   /** The day, time and field it had until then. */
   moved_from?: FixtureFields | null
+  /**
+   * When it was postponed, as the API tells time, or null when it wasn't.
+   * A postponed match is waiting for a new day: it keeps the one it had,
+   * which is no longer when it is played (see whenAndWhere).
+   */
+  postponed_at?: string | null
 }
 
 /** Fills in what is missing from fixtures saved before the API sent it. */
@@ -230,6 +236,18 @@ export function updateFixture(fixture: Fixture, fields: FixtureFields): NewChang
     path: `/tournaments/${fixture.tournament_id}/fixtures/${fixture.id}`,
     body: plain(fields),
     label: `Guardar el partido ${fixtureName(fixture)}`,
+  }
+}
+
+/**
+ * The change that leaves a match waiting for a new day, for the outbox.
+ * Saving its day again (see updateFixture) is what ends it.
+ */
+export function postponeFixture(fixture: Fixture): NewChange {
+  return {
+    method: 'PUT',
+    path: `/tournaments/${fixture.tournament_id}/fixtures/${fixture.id}/postponement`,
+    label: `Posponer el partido ${fixtureName(fixture)}`,
   }
 }
 
@@ -402,16 +420,29 @@ export function aggregateSummary(fixture: Fixture, fixtures: Fixture[]): string 
     : `${score}.`
 }
 
-/** When and where a match is played, as far as it is known: "sábado, 16 de enero · 18:30 · Cancha 2". */
-export function whenAndWhere(fixture: FixtureFields): string {
+/** Whether a match is waiting for a new day. */
+export function isPostponed(fixture: Pick<Fixture, 'postponed_at'>): boolean {
+  return Boolean(fixture.postponed_at)
+}
+
+/**
+ * When and where a match is played, as far as it is known: "sábado, 16 de
+ * enero · 18:30 · Cancha 2". A postponed match has no day to go by: "Por
+ * reprogramar".
+ */
+export function whenAndWhere(fixture: FixtureFields & Pick<Fixture, 'postponed_at'>): string {
+  if (isPostponed(fixture)) {
+    return 'Por reprogramar'
+  }
+
   return [formatDay(fixture.match_date), fixture.match_time, fixture.field_name]
     .filter(Boolean)
     .join(' · ')
 }
 
-/** What its teams are told of a match that moved. */
+/** What its teams are told of a match that moved, or was postponed. */
 export interface Move {
-  /** What changed: "Cambió de día y hora". */
+  /** What changed: "Cambió de día y hora", or "Pospuesto". */
   summary: string
   /** When and where it was going to be played: "sábado, 16 de enero · 18:30 · Cancha 2". */
   before: string
@@ -426,11 +457,22 @@ function listed(parts: string[]): string {
  * What to tell of a match that moved, or null when there is nothing to: it
  * never moved, it was played, or its day passed. A time or field it got
  * after moving, having none before, is not part of what changed.
+ *
+ * A postponed match is told of until it is played, whenever its day was:
+ * what it had is where it was going to be played.
  */
 export function moveOf(fixture: Fixture, today = calendarDate()): Move | null {
+  if (hasResult(fixture)) {
+    return null
+  }
+
+  if (isPostponed(fixture)) {
+    return { summary: 'Pospuesto', before: whenAndWhere(plain(fixture)) }
+  }
+
   const from = fixture.moved_from
 
-  if (!fixture.moved_at || !from || hasResult(fixture) || fixture.match_date < today) {
+  if (!fixture.moved_at || !from || fixture.match_date < today) {
     return null
   }
 
@@ -445,7 +487,7 @@ export function moveOf(fixture: Fixture, today = calendarDate()): Move | null {
     : { summary: `Cambió de ${listed(parts)}`, before: whenAndWhere(from) }
 }
 
-/** The same in one line: "Cambió de día. Antes: sábado, 16 de enero · 18:30". */
+/** The same in one line: "Cambió de día. Antes: sábado, 16 de enero · 18:30", or "Pospuesto. Antes: …". */
 export function moveNotice(fixture: Fixture, today = calendarDate()): string | null {
   const move = moveOf(fixture, today)
 
@@ -515,6 +557,9 @@ function readResult(
     : null
 }
 
+/** What a match that isn't postponed has. */
+const ON: Pick<Fixture, 'postponed_at'> = { postponed_at: null }
+
 type FixtureChange =
   | { kind: 'generate'; tournamentId: number }
   | { kind: 'delete'; tournamentId: number }
@@ -539,7 +584,9 @@ function fixtureChange(entry: OutboxEntry): FixtureChange | null {
     }
   }
 
-  const path = /^\/tournaments\/(\d+)\/fixtures(?:\/(\d+)(\/result)?)?$/.exec(entry.path)
+  const path = /^\/tournaments\/(\d+)\/fixtures(?:\/(\d+)(\/result|\/postponement)?)?$/.exec(
+    entry.path,
+  )
 
   if (!path) {
     return null
@@ -552,7 +599,13 @@ function fixtureChange(entry: OutboxEntry): FixtureChange | null {
     let changed: ((fixture: Fixture) => Partial<Fixture>) | null = null
 
     if (path[3] === undefined) {
-      changed = method === 'PUT' && isFields(body) ? () => plain(body) : null
+      // A match that is given its day is no longer postponed.
+      changed = method === 'PUT' && isFields(body) ? () => ({ ...plain(body), ...ON }) : null
+    } else if (path[3] === '/postponement') {
+      // Since the change was made, until the API says when it got it.
+      const at = new Date(entry.createdAt).toISOString()
+
+      changed = method === 'PUT' ? () => ({ postponed_at: at }) : null
     } else {
       changed = method === 'DELETE' ? () => NO_RESULT : readResult(body, entry.details)
     }
@@ -721,6 +774,11 @@ export function resultLock(
 ): string | null {
   const { playoffsName } = sportRules(sport)
 
+  // The day it keeps is not when it will be played.
+  if (isPostponed(fixture) && !hasResult(fixture)) {
+    return 'El partido está pospuesto. Reprográmalo antes de registrar su resultado.'
+  }
+
   if (!isPlayoff(fixture)) {
     return hasPlayoffs(schedule)
       ? `El torneo ya tiene ${playoffsName}. Elimínala para poder cambiar los resultados de las jornadas.`
@@ -835,24 +893,29 @@ export function rounds(fixtures: ListedFixture[]): Round[] {
   return [...all.filter(isFirst), ...all.filter((round) => !isFirst(round))]
 }
 
+/** What the API decides of a match when it changes: whether it moved, and whether it is postponed. */
+type Told = Pick<Fixture, 'moved_at' | 'moved_from' | 'postponed_at'>
+
 /**
- * Whether a match moved, as the API answers when its day, time or field
- * change: only it decides. Nothing when the answer doesn't say.
+ * Whether a match moved or is postponed, as the API answers when its day,
+ * time or field change, or when it is postponed: only it decides. Nothing
+ * when the answer doesn't say.
  */
-function readMove(response: unknown, fixtureId: number): Pick<Fixture, 'moved_at' | 'moved_from'> {
+function readTold(response: unknown, fixtureId: number): Told {
   const data = isRecord(response) && isRecord(response.data) ? response.data : null
 
   if (data?.id !== fixtureId) {
     return {}
   }
 
-  const { moved_at: at, moved_from: from } = data
+  const { moved_at: at, moved_from: from, postponed_at: postponed } = data
+  const told: Told = isNullableString(postponed) ? { postponed_at: postponed } : {}
 
   if (typeof at === 'string' && isFields(from)) {
-    return { moved_at: at, moved_from: plain(from) }
+    return { ...told, moved_at: at, moved_from: plain(from) }
   }
 
-  return at === null ? { moved_at: null, moved_from: null } : {}
+  return at === null ? { ...told, moved_at: null, moved_from: null } : told
 }
 
 function isFixtures(value: unknown): value is Fixture[] {
@@ -896,12 +959,12 @@ export async function updateSavedFixtures(entry: OutboxEntry, response: unknown)
       return inOrder([...regular(), ...answered])
     }
 
-    const move = readMove(response, change.fixtureId)
+    const told = readTold(response, change.fixtureId)
 
     return inOrder(
       fixtures.map((fixture) =>
         fixture.id === change.fixtureId
-          ? { ...fixture, ...change.changed(fixture), ...move }
+          ? { ...fixture, ...change.changed(fixture), ...told }
           : fixture,
       ),
     )
