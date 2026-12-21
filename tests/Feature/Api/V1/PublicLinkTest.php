@@ -1,0 +1,451 @@
+<?php
+
+namespace Tests\Feature\Api\V1;
+
+use App\Enums\TournamentFormat;
+use App\Models\Fixture;
+use App\Models\League;
+use App\Models\Team;
+use App\Models\Tournament;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+class PublicLinkTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const TOKEN = '/^[a-z0-9]{32}$/';
+
+    private Tournament $tournament;
+
+    private User $responsible;
+
+    private Team $rex;
+
+    private Team $halcones;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->responsible = User::factory()->create();
+        $this->tournament = Tournament::factory()
+            ->for(League::factory()->for($this->responsible, 'responsible')->state(['league_name' => 'Liga Norte']))
+            ->create([
+                'tournament_name' => 'Apertura 2027',
+                'description' => 'Torneo de liga.',
+                'rules_url' => 'https://example.com/reglamento.pdf',
+                'start_date' => '2027-01-16',
+                'format' => TournamentFormat::SingleRoundRobin,
+            ]);
+        [$this->rex, $this->halcones] = Team::factory()
+            ->count(2)
+            ->sequence(['team_name' => 'Team Rex'], ['team_name' => 'Halcones'])
+            ->create()
+            ->all();
+    }
+
+    private function linkUrl(?Tournament $tournament = null): string
+    {
+        return '/api/v1/tournaments/'.($tournament ?? $this->tournament)->id.'/public-link';
+    }
+
+    private function publicUrl(string $token): string
+    {
+        return "/api/v1/public/tournaments/{$token}";
+    }
+
+    /** Shares the tournament as its league's responsible user, and returns its token. */
+    private function share(): string
+    {
+        Sanctum::actingAs($this->responsible);
+
+        return $this->putJson($this->linkUrl())->assertOk()->json('data.public_token');
+    }
+
+    /** Whoever opens a link is nobody to the API. */
+    private function signOut(): void
+    {
+        $this->app['auth']->forgetGuards();
+    }
+
+    /** Team Rex 3–1 Halcones. */
+    private function playedMatch(): Fixture
+    {
+        return $this->tournament->fixtures()->create([
+            'round' => 1,
+            'home_team_id' => $this->rex->id,
+            'away_team_id' => $this->halcones->id,
+            'match_date' => '2027-01-16',
+            'match_time' => '18:30',
+            'field_name' => 'Cancha 2',
+            'home_score' => 3,
+            'away_score' => 1,
+        ]);
+    }
+
+    // Sharing
+
+    public function test_a_tournament_has_no_public_link_until_it_is_shared(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->getJson("/api/v1/leagues/{$this->tournament->league_id}/tournaments")
+            ->assertOk()
+            ->assertJsonPath('data.0.public_token', null);
+    }
+
+    public function test_the_responsible_user_shares_the_tournament(): void
+    {
+        Sanctum::actingAs($this->responsible);
+
+        $response = $this->putJson($this->linkUrl())
+            ->assertOk()
+            ->assertJson(['success' => true, 'message' => 'Enlace público activado correctamente.']);
+
+        $token = $this->tournament->refresh()->public_token;
+
+        $this->assertMatchesRegularExpression(self::TOKEN, $token);
+        $response->assertJsonPath('data', $this->tournament->toArray());
+    }
+
+    public function test_anyone_signed_in_sees_the_link_of_a_shared_tournament(): void
+    {
+        $token = $this->share();
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->getJson("/api/v1/leagues/{$this->tournament->league_id}/tournaments")
+            ->assertOk()
+            ->assertJsonPath('data.0.public_token', $token);
+    }
+
+    public function test_sharing_again_keeps_the_same_link(): void
+    {
+        $token = $this->share();
+
+        $this->assertSame($token, $this->share());
+    }
+
+    public function test_each_tournament_gets_its_own_link(): void
+    {
+        $other = Tournament::factory()->for($this->tournament->league)->create();
+        Sanctum::actingAs($this->responsible);
+
+        $this->assertNotSame($this->share(), $this->putJson($this->linkUrl($other))->json('data.public_token'));
+    }
+
+    public function test_changing_the_tournament_keeps_its_link(): void
+    {
+        $token = $this->share();
+
+        $this->putJson("/api/v1/tournaments/{$this->tournament->id}", [
+            'tournament_name' => 'Clausura 2027',
+            'sport' => 1,
+            'description' => 'Otro nombre.',
+            'rules_url' => 'https://example.com/reglamento.pdf',
+            'start_date' => '2027-01-16',
+            'format' => 1,
+            // Never up to the request.
+            'public_token' => str_repeat('a', 32),
+        ])->assertOk();
+
+        $this->assertSame($token, $this->tournament->refresh()->public_token);
+    }
+
+    public function test_a_tournament_is_never_created_shared(): void
+    {
+        Sanctum::actingAs($this->responsible);
+
+        $this->postJson("/api/v1/leagues/{$this->tournament->league_id}/tournaments", [
+            'tournament_name' => 'Clausura 2027',
+            'sport' => 1,
+            'description' => 'Nuevo.',
+            'rules_url' => 'https://example.com/reglamento.pdf',
+            'start_date' => '2027-08-01',
+            'format' => 1,
+            'public_token' => str_repeat('a', 32),
+        ])->assertOk()->assertJsonPath('data.public_token', null);
+    }
+
+    // Turning it off
+
+    public function test_the_responsible_user_turns_the_link_off(): void
+    {
+        $token = $this->share();
+
+        $this->deleteJson($this->linkUrl())
+            ->assertOk()
+            ->assertExactJson(['success' => true, 'message' => 'Enlace público desactivado correctamente.']);
+
+        $this->assertNull($this->tournament->refresh()->public_token);
+        $this->signOut();
+        $this->getJson($this->publicUrl($token))->assertNotFound();
+    }
+
+    public function test_turning_off_a_link_that_is_not_there_succeeds(): void
+    {
+        Sanctum::actingAs($this->responsible);
+
+        $this->deleteJson($this->linkUrl())->assertOk()->assertJson(['success' => true]);
+    }
+
+    public function test_sharing_again_after_turning_it_off_makes_a_new_link(): void
+    {
+        $old = $this->share();
+        $this->deleteJson($this->linkUrl())->assertOk();
+
+        $new = $this->share();
+
+        $this->assertNotSame($old, $new);
+        $this->signOut();
+        $this->getJson($this->publicUrl($old))->assertNotFound();
+        $this->getJson($this->publicUrl($new))->assertOk();
+    }
+
+    // Who may
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function changes(): array
+    {
+        return ['share' => ['PUT'], 'turn off' => ['DELETE']];
+    }
+
+    #[DataProvider('changes')]
+    public function test_changing_the_link_requires_authentication(string $method): void
+    {
+        $this->json($method, $this->linkUrl())->assertUnauthorized();
+
+        $this->assertNull($this->tournament->refresh()->public_token);
+    }
+
+    #[DataProvider('changes')]
+    public function test_nobody_else_changes_the_link(string $method): void
+    {
+        $token = $this->share();
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->json($method, $this->linkUrl())
+            ->assertForbidden()
+            ->assertExactJson(['success' => false, 'message' => 'Solo el responsable de la liga puede compartir sus torneos.']);
+
+        $this->assertSame($token, $this->tournament->refresh()->public_token);
+    }
+
+    #[DataProvider('changes')]
+    public function test_the_link_of_an_unknown_tournament_returns_404(string $method): void
+    {
+        Sanctum::actingAs($this->responsible);
+
+        $this->json($method, '/api/v1/tournaments/999/public-link')
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Torneo no encontrado.']);
+    }
+
+    #[DataProvider('changes')]
+    public function test_the_link_of_a_deleted_tournament_returns_404(string $method): void
+    {
+        Sanctum::actingAs($this->responsible);
+        $this->tournament->delete();
+
+        $this->json($method, $this->linkUrl())->assertNotFound();
+    }
+
+    #[DataProvider('changes')]
+    public function test_the_link_of_a_tournament_whose_league_was_deleted_returns_404(string $method): void
+    {
+        Sanctum::actingAs($this->responsible);
+        $this->tournament->league->delete();
+
+        $this->json($method, $this->linkUrl())->assertNotFound();
+    }
+
+    public function test_a_retried_share_answers_the_same_link(): void
+    {
+        Sanctum::actingAs($this->responsible);
+        $headers = ['Idempotency-Key' => 'share-1'];
+
+        $first = $this->putJson($this->linkUrl(), [], $headers)->assertOk()->json('data.public_token');
+
+        $this->putJson($this->linkUrl(), [], $headers)->assertOk()->assertJsonPath('data.public_token', $first);
+    }
+
+    // Opening the link
+
+    public function test_anyone_with_the_link_sees_the_tournament_without_an_account(): void
+    {
+        $match = $this->playedMatch();
+        $token = $this->share();
+        $this->signOut();
+
+        $this->getJson($this->publicUrl($token))
+            ->assertOk()
+            ->assertExactJson([
+                'success' => true,
+                'data' => [
+                    'tournament' => [
+                        'tournament_name' => 'Apertura 2027',
+                        'sport' => 1,
+                        'description' => 'Torneo de liga.',
+                        'rules_url' => 'https://example.com/reglamento.pdf',
+                        'start_date' => '2027-01-16',
+                        'format' => 1,
+                        'league_name' => 'Liga Norte',
+                    ],
+                    'fixtures' => [[
+                        'id' => $match->id,
+                        'tournament_id' => $this->tournament->id,
+                        'round' => 1,
+                        'stage' => 1,
+                        'bracket_position' => null,
+                        'leg' => 0,
+                        'match_date' => '2027-01-16',
+                        'match_time' => '18:30',
+                        'field_name' => 'Cancha 2',
+                        'home_score' => 3,
+                        'away_score' => 1,
+                        'home_penalties' => null,
+                        'away_penalties' => null,
+                        'no_show_team_id' => null,
+                        'home_team' => ['id' => $this->rex->id, 'team_name' => 'Team Rex'],
+                        'away_team' => ['id' => $this->halcones->id, 'team_name' => 'Halcones'],
+                    ]],
+                    'standings' => [
+                        [
+                            'position' => 1,
+                            'team' => ['id' => $this->rex->id, 'team_name' => 'Team Rex'],
+                            'played' => 1, 'won' => 1, 'drawn' => 0, 'lost' => 0,
+                            'score_for' => 3, 'score_against' => 1, 'score_difference' => 2,
+                            'points' => 3,
+                        ],
+                        [
+                            'position' => 2,
+                            'team' => ['id' => $this->halcones->id, 'team_name' => 'Halcones'],
+                            'played' => 1, 'won' => 0, 'drawn' => 0, 'lost' => 1,
+                            'score_for' => 1, 'score_against' => 3, 'score_difference' => -2,
+                            'points' => 0,
+                        ],
+                    ],
+                ],
+            ]);
+    }
+
+    public function test_a_shared_tournament_without_matches_is_empty(): void
+    {
+        $token = $this->share();
+        $this->signOut();
+
+        $this->getJson($this->publicUrl($token))
+            ->assertOk()
+            ->assertJsonPath('data.fixtures', [])
+            ->assertJsonPath('data.standings', []);
+    }
+
+    public function test_the_link_shows_nothing_of_the_players(): void
+    {
+        $scorer = User::factory()->create(['name' => 'Goleadora Secreta']);
+        $this->rex->members()->create(['user_id' => $scorer->id]);
+        $this->playedMatch()->players()->create(['team_id' => $this->rex->id, 'user_id' => $scorer->id, 'scores' => 2]);
+        $token = $this->share();
+        $this->signOut();
+
+        $body = $this->getJson($this->publicUrl($token))->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('Goleadora', $body);
+        $this->assertStringNotContainsString('has_stats', $body);
+        $this->assertStringNotContainsString($this->responsible->email, $body);
+        $this->assertStringNotContainsString('public_token', $body);
+    }
+
+    public function test_the_link_opens_nothing_else(): void
+    {
+        $token = $this->share();
+        $id = $this->tournament->id;
+        $this->signOut();
+
+        $this->getJson("/api/v1/tournaments/{$id}/fixtures")->assertUnauthorized();
+        $this->getJson("/api/v1/tournaments/{$id}/stats")->assertUnauthorized();
+        $this->getJson("/api/v1/tournaments/{$id}/fixtures?public_token={$token}")->assertUnauthorized();
+    }
+
+    public function test_someone_signed_in_opens_the_link_too(): void
+    {
+        $token = $this->share();
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->getJson($this->publicUrl($token))->assertOk()->assertJsonPath('data.tournament.tournament_name', 'Apertura 2027');
+    }
+
+    public function test_a_link_nobody_shared_returns_404(): void
+    {
+        $this->share();
+        $this->signOut();
+
+        $this->getJson($this->publicUrl(str_repeat('a', 32)))
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Torneo no encontrado.']);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function notTokens(): array
+    {
+        return [
+            'an id' => ['1'],
+            'too short' => [str_repeat('a', 31)],
+            'too long' => [str_repeat('a', 33)],
+            'capitals' => [str_repeat('A', 32)],
+            'other characters' => [str_repeat('a', 31).'%'],
+        ];
+    }
+
+    #[DataProvider('notTokens')]
+    public function test_an_address_that_is_not_a_link_returns_404(string $token): void
+    {
+        $this->getJson($this->publicUrl($token))->assertNotFound();
+    }
+
+    public function test_a_tournament_that_is_not_shared_cannot_be_opened_by_guessing(): void
+    {
+        // An empty token never matches the tournaments without one.
+        $this->getJson('/api/v1/public/tournaments/')->assertNotFound();
+        $this->getJson('/api/v1/public/tournaments/null')->assertNotFound();
+    }
+
+    public function test_the_link_of_a_deleted_tournament_stops_working(): void
+    {
+        $token = $this->share();
+        $this->tournament->delete();
+        $this->signOut();
+
+        $this->getJson($this->publicUrl($token))
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Torneo no encontrado.']);
+    }
+
+    public function test_the_link_of_a_tournament_whose_league_was_deleted_stops_working(): void
+    {
+        $token = $this->share();
+        $this->tournament->league->delete();
+        $this->signOut();
+
+        $this->getJson($this->publicUrl($token))->assertNotFound();
+    }
+
+    public function test_opening_links_is_limited_like_the_rest_of_the_api(): void
+    {
+        $token = $this->share();
+        $this->signOut();
+
+        for ($i = 0; $i < 60; $i++) {
+            $this->getJson($this->publicUrl($token))->assertOk();
+        }
+
+        $this->getJson($this->publicUrl($token))->assertTooManyRequests();
+    }
+}

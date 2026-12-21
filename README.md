@@ -160,6 +160,9 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | POST   | `/api/v1/leagues/{leagueId}/tournaments` | Yes |
 | PUT    | `/api/v1/tournaments/{id}`            | Yes  |
 | DELETE | `/api/v1/tournaments/{id}`            | Yes  |
+| PUT    | `/api/v1/tournaments/{id}/public-link` | Yes |
+| DELETE | `/api/v1/tournaments/{id}/public-link` | Yes |
+| GET    | `/api/v1/public/tournaments/{token}`  | No   |
 | GET    | `/api/v1/tournaments/{id}/teams`      | Yes  |
 | POST   | `/api/v1/tournaments/{id}/teams`      | Yes  |
 | DELETE | `/api/v1/tournaments/{id}/teams/{teamId}` | Yes |
@@ -321,12 +324,53 @@ A tournament belongs to one league, and only that league's responsible user may 
 - Tournaments created before `start_date` and `format` existed answer `null` in both until someone edits them.
 - The format codes are defined in `App\Enums\TournamentFormat`, and the web app keeps the same list in `pwa/src/api/tournamentFormats.ts`: change both together, and never renumber a code, because saved tournaments keep theirs.
 - `POST` answers with the new tournament under `data`, as the list returns it, so clients learn its id.
+- Every tournament also has `public_token`: `null`, or what its [public link](#public-link) ends in while it is shared. It is never taken from the request.
 - The league comes from the address on create and never changes: a `league_id` in the request is ignored, so a tournament can't be put in, or moved to, another league.
 - Anyone else gets `403` ("Solo el responsable de la liga puede crear torneos en ella.", "… modificar sus torneos." or "… eliminar sus torneos."), before their input is checked.
 - Listing the tournaments of an unknown or deleted league, or creating one in it, gets `404` ("Liga no encontrada."). An unknown or deleted tournament gets `404` ("Torneo no encontrado."), and so does a tournament whose league was deleted: nobody is left to manage it.
 - A deleted tournament leaves its league's list.
 - While a tournament has teams, its `sport` can't change: it gets `400` ("El torneo ya tiene equipos. Quítalos para poder cambiar el deporte."). Teams their captains deleted don't count.
 - While a tournament has [fixtures](#fixtures), its `start_date` and `format` can't change: they get `400` ("El torneo ya tiene partidos. Elimínalos para poder cambiar el formato."). Sending them as they are is fine.
+
+### Public link
+
+A tournament can be shared with people who have no account, such as the players' families: whoever has its link sees its matches, results and table. It is off until the league's responsible user turns it on.
+
+| Endpoint                                      | Who may call it               |
+|-----------------------------------------------|-------------------------------|
+| `PUT /api/v1/tournaments/{id}/public-link`    | The league's responsible user |
+| `DELETE /api/v1/tournaments/{id}/public-link` | The league's responsible user |
+| `GET /api/v1/public/tournaments/{token}`      | Anyone, without signing in    |
+
+- `PUT`, with no body, shares the tournament and answers with it under `data`. Its `public_token` is 32 lower-case letters and digits, drawn at random. The web app's page for it is `/app/t/{token}`.
+- A tournament that is shared already keeps its link, so asking twice never breaks the one people have.
+- `DELETE` turns the link off for everyone who has it, and for good: sharing the tournament again makes a different one. It succeeds when there was none.
+- Anyone signed in sees the `public_token` of a shared tournament, in its league's list, so they can pass the link on. Only the responsible user turns it on or off: anyone else gets `403` ("Solo el responsable de la liga puede compartir sus torneos."). `404` works as for [tournaments](#tournaments).
+
+`GET /api/v1/public/tournaments/{token}` answers everything the page shows at once, since phones open it on a weak signal:
+
+```json
+{
+  "tournament": {
+    "tournament_name": "Apertura 2027",
+    "sport": 1,
+    "description": "Torneo de liga.",
+    "rules_url": "https://example.com/reglamento.pdf",
+    "start_date": "2027-01-16",
+    "format": 1,
+    "league_name": "Liga Norte"
+  },
+  "fixtures": [],
+  "standings": []
+}
+```
+
+- `fixtures` are the tournament's matches as [`GET /tournaments/{id}/fixtures`](#fixtures) lists them, playoffs included, without `has_stats`. `standings` is its [table](#results-and-standings).
+- Nothing of the players is in it: not their names, nor the [scorers and cards](#scorers-and-cards). Those stay for signed-in users.
+- The token opens that answer and nothing else: every other endpoint still needs a session.
+- A token nobody shared, a link that was turned off, and the link of a tournament that was deleted, or whose league was, all get the same `404` ("Torneo no encontrado.").
+- It shares the API's limit of 60 requests a minute, counted by IP address for callers without a session.
+- Laravel answers `/app/t/...` with `X-Robots-Tag: noindex`, to ask search engines to leave public links out of their results.
 
 ### Teams in a tournament
 
@@ -653,6 +697,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/welcome`          | Visitors   | What Montana is, with links to create an account or sign in. Visitors opening `/app/` land here. |
 | `/app/login`            | Visitors   | Sign in                                                                                         |
 | `/app/register`         | Visitors   | Create an account                                                                               |
+| `/app/t/{token}`        | Anyone with the link | A shared tournament, without signing in: what it is, its table and its matches round by round, playoffs first, with the champion once there is one (`GET /public/tournaments/{token}`). Nothing can be changed from it, and it shows nothing of the players. It is saved on the device like any screen, so it opens without signal. Once the link is turned off it says so, and the saved copy is forgotten |
 | `/app/password/forgot`  | Anyone     | Ask for an email with a link to choose a new password (`POST /password/forgot`)                 |
 | `/app/password/reset`   | Anyone with the link | Choose the new password (`POST /password/reset`). If that account is signed in on the device, it signs in again and keeps its unsent changes; another account stays signed in |
 | `/app/`                 | Signed in  | Home: greeting (`GET /user`), the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
@@ -664,7 +709,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their start date, format and rules (`GET /leagues/{id}/tournaments`). Each tournament opens its teams and fixtures. The league's responsible user can edit the league, and create and edit its tournaments, from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
 | `/app/leagues/{id}/edit` | The league's responsible user | Change a league (`PUT /leagues/{id}`) or delete it, after confirming (`DELETE /leagues/{id}`), with or without signal. Anyone else is told that only the responsible user can |
 | `/app/leagues/{id}/tournaments/new` | The league's responsible user | Create a tournament in the league: its name, sport, a description, its start date and format, and an `https://` link to its rules (`POST /leagues/{id}/tournaments`), with or without signal |
-| `/app/leagues/{id}/tournaments/{tournamentId}` | Signed in | A tournament: its description, start date, format, rules and teams by name (`GET /tournaments/{id}/teams`). The league's responsible user can add a team found by its captain's email (`POST /teams/lookup`, which needs a connection, then `POST /tournaments/{id}/teams`) and remove one, after confirming (`DELETE /tournaments/{id}/teams/{teamId}`). Adding and removing work with or without signal: a team waiting to be added shows as "Por enviar". Once the tournament has fixtures it opens them, the standings and the scorers, and its teams can't change |
+| `/app/leagues/{id}/tournaments/{tournamentId}` | Signed in | A tournament: its description, start date, format, rules and teams by name (`GET /tournaments/{id}/teams`). The league's responsible user can add a team found by its captain's email (`POST /teams/lookup`, which needs a connection, then `POST /tournaments/{id}/teams`) and remove one, after confirming (`DELETE /tournaments/{id}/teams/{teamId}`). Adding and removing work with or without signal: a team waiting to be added shows as "Por enviar". Once the tournament has fixtures it opens them, the standings and the scorers, and its teams can't change. The responsible user can create its public link and turn it off, after confirming (`PUT` and `DELETE /tournaments/{id}/public-link`), with or without signal: only the API makes the link, so without signal it appears once it returns. While the tournament is shared, anyone looking at it can copy the link or send it with the phone's share sheet |
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures` | Signed in | A tournament's matches, round by round, with their results and the team that rests in each (`GET /tournaments/{id}/fixtures`). It opens the standings and the tournament's scorers. Each match that was played opens its goals and cards: for the league's responsible user always, and for anyone else once something was noted (`has_stats`). The league's responsible user can create them all with one tap (`POST /tournaments/{id}/fixtures`), edit each one, record its result, and delete them all while none has a result, after confirming (`DELETE /tournaments/{id}/fixtures`), with or without signal. Only the API can draw them, so without signal they appear once it returns. Once every match has a result, the responsible user can create the playoffs, choosing how many teams go on, whether each tie is one match or two (with the final as one match or two as well), and whether there is a match for third place (`POST /tournaments/{id}/playoffs`), and delete them while none has a result (`DELETE` on the same address). They are listed first, with the champion once there is one. In a tie of two matches each says whether it is the "Ida" or the "Vuelta", and the second shows the score over both and who won ("Global: 3 – 2. Gana Team Rex.") |
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/edit` | The league's responsible user | Change a match's day, time and field (`PUT /tournaments/{id}/fixtures/{fixtureId}`), with or without signal. Anyone else is told that only the responsible user can |
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/result` | The league's responsible user | Record or correct a match's score, or the team that didn't show up (`PUT /tournaments/{id}/fixtures/{fixtureId}/result`), with the penalties when a playoff tie is level, and take it back, after confirming (`DELETE` on the same address), with or without signal. The second leg of a tie shows how the first one ended, and is level or not by the score over both. Anyone else is told that only the responsible user can |
@@ -675,7 +720,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 
 The screens of a tournament word things as its [sport](#sports) does: goals or points, "liguilla" or "postemporada", and penalties and cards only in soccer. Teams and tournaments show their sport wherever they are listed.
 
-A visitor who opens a signed-in screen from a link, such as `/app/leagues/3`, is asked to sign in and then taken there. Signed-in users who open a visitor screen go home.
+A visitor who opens a signed-in screen from a link, such as `/app/leagues/3`, is asked to sign in and then taken there. Signed-in users who open a visitor screen go home. A tournament's public link opens for both.
 
 ### How it handles a bad connection
 

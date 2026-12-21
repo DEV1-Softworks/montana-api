@@ -113,6 +113,22 @@ describe('router', () => {
     expect((await visit(path, '1|abc')).name).toBe(name)
   })
 
+  it('opens a tournament’s public link for visitors and signed-in users alike', async () => {
+    const path = `/t/${'a1'.repeat(16)}`
+
+    expect((await visit(path)).name).toBe('public-tournament')
+    expect((await visit(path, '1|abc')).name).toBe('public-tournament')
+    expect((await visit(path)).params.token).toBe('a1'.repeat(16))
+  })
+
+  it.each(['/t/abc', `/t/${'a'.repeat(31)}-`, `/t/${'a'.repeat(33)}`, '/t'])(
+    'takes %s, which is no public link, for an unknown address',
+    async (path) => {
+      expect((await visit(path)).name).toBe('welcome')
+      expect((await visit(path, '1|abc')).name).toBe('home')
+    },
+  )
+
   it.each([
     '/no-existe',
     '/leagues/abc',

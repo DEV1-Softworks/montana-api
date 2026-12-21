@@ -1,8 +1,9 @@
 import type { VueWrapper } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ana, fakeApi, ligaNorte, ok, rexHalcones, teamRex, torneoApertura } from '@/__tests__/api'
 import { mountApp } from '@/__tests__/app'
-import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
+import { failingFetch, jsonResponse, setDeviceOnline, settle } from '@/__tests__/helpers'
+import type { Tournament } from '@/api/leagues'
 import { readCache, writeCache } from '@/lib/cache'
 import { flush, pendingCount } from '@/lib/outbox'
 
@@ -415,5 +416,203 @@ describe('TournamentView, sports', () => {
 
     await vi.waitFor(() => expect(findButton(wrapper, 'Agregar a Gladiadores')).toBeDefined())
     expect(findButton(wrapper, 'Agregar a Halcones')).toBeUndefined()
+  })
+})
+
+describe('TournamentView, public link', () => {
+  const TOKEN = 'k3x9v2m7q1w8e5r4t6y0u3i9o2p5a7s1'
+  const LINK = `${window.location.origin}/t/${TOKEN}`
+  const shared: Tournament = { ...torneoApertura, public_token: TOKEN }
+  const card = (wrapper: VueWrapper) => wrapper.find('[aria-labelledby="public-link-title"]')
+  const sharedWith = { '/leagues/3/tournaments': () => ok([shared]) }
+  /** The API as it answers a share and a link turned off. */
+  const linkApi = {
+    '/tournaments/11/public-link': (init: RequestInit) =>
+      init.method === 'PUT'
+        ? jsonResponse(200, { success: true, data: shared })
+        : jsonResponse(200, { success: true }),
+  }
+
+  /** What the phone's clipboard and share sheet were given. */
+  function phone({ share, copies = true }: { share?: () => Promise<void>; copies?: boolean } = {}) {
+    const writeText = vi.fn(() => (copies ? Promise.resolve() : Promise.reject(new Error('no'))))
+    const shareSheet = share ? vi.fn(share) : undefined
+
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    Object.defineProperty(navigator, 'share', { configurable: true, value: shareSheet })
+
+    return { writeText, shareSheet }
+  }
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'clipboard')
+    Reflect.deleteProperty(navigator, 'share')
+  })
+
+  it('is not there for others while the tournament is not shared', async () => {
+    apertura()
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(teamNames(wrapper)).toEqual(['Team Rex']))
+    await settle()
+    expect(card(wrapper).exists()).toBe(false)
+  })
+
+  it('lets anyone pass on the link of a shared tournament, and only that', async () => {
+    const { writeText } = phone()
+    apertura(sharedWith)
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(card(wrapper).exists()).toBe(true))
+    expect(card(wrapper).get('a').text()).toBe(LINK)
+    expect(card(wrapper).get('a').attributes('href')).toBe(`/t/${TOKEN}`)
+    expect(card(wrapper).text()).toContain('No muestra a los jugadores.')
+    expect(
+      card(wrapper)
+        .findAll('button')
+        .map((button) => button.text()),
+    ).toEqual(['Copiar enlace'])
+
+    await press(wrapper, 'Copiar enlace')
+
+    await vi.waitFor(() => expect(card(wrapper).text()).toContain('Enlace copiado.'))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(LINK)
+  })
+
+  it('says how to copy the link by hand when the browser will not', async () => {
+    phone({ copies: false })
+    apertura(sharedWith)
+    const wrapper = await open()
+
+    await press(wrapper, 'Copiar enlace')
+
+    await vi.waitFor(() =>
+      expect(card(wrapper).get('.alert--warning').text()).toBe(
+        'No se pudo copiar. Mantén presionado el enlace para copiarlo.',
+      ),
+    )
+  })
+
+  it('offers the phone’s own way to share, where there is one', async () => {
+    const { shareSheet, writeText } = phone({ share: () => Promise.resolve() })
+    apertura(sharedWith)
+    const wrapper = await open()
+
+    await press(wrapper, 'Compartir')
+
+    expect(shareSheet).toHaveBeenCalledExactlyOnceWith({ title: 'Apertura 2027', url: LINK })
+    expect(findButton(wrapper, 'Copiar enlace')).toBeDefined()
+    await settle()
+    expect(writeText).not.toHaveBeenCalled()
+    expect(card(wrapper).find('.alert').exists()).toBe(false)
+  })
+
+  it('says nothing when the share sheet is closed without sending', async () => {
+    const { writeText } = phone({
+      share: () => Promise.reject(new DOMException('Cancelled', 'AbortError')),
+    })
+    apertura(sharedWith)
+    const wrapper = await open()
+
+    await press(wrapper, 'Compartir')
+    await settle()
+
+    expect(writeText).not.toHaveBeenCalled()
+    expect(card(wrapper).find('.alert').exists()).toBe(false)
+  })
+
+  it('copies the link when the share sheet fails', async () => {
+    const { writeText } = phone({ share: () => Promise.reject(new Error('not allowed')) })
+    apertura(sharedWith)
+    const wrapper = await open()
+
+    await press(wrapper, 'Compartir')
+
+    await vi.waitFor(() => expect(card(wrapper).text()).toContain('Enlace copiado.'))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(LINK)
+  })
+
+  it('lets the responsible user create the link', async () => {
+    const fetchMock = anaManages(linkApi)
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(card(wrapper).exists()).toBe(true))
+    expect(card(wrapper).text()).toContain('Crea un enlace para que cualquiera vea')
+    expect(card(wrapper).find('a').exists()).toBe(false)
+
+    await press(wrapper, 'Crear enlace público')
+
+    await vi.waitFor(() => expect(card(wrapper).find('a').exists()).toBe(true))
+    expect(card(wrapper).get('a').text()).toBe(LINK)
+    expect(calls(fetchMock, 'PUT', '/tournaments/11/public-link')).toHaveLength(1)
+    expect(findButton(wrapper, 'Crear enlace público')).toBeUndefined()
+    expect(findButton(wrapper, 'Desactivar enlace')).toBeDefined()
+    await vi.waitFor(() => expect(card(wrapper).text()).not.toContain('Por enviar'))
+    // Saved too, so it is still there without signal.
+    await vi.waitFor(async () =>
+      expect((await readCache<Tournament[]>('league-tournaments:3'))?.data[0]?.public_token).toBe(
+        TOKEN,
+      ),
+    )
+  })
+
+  it('creates the link asked for without signal once it returns', async () => {
+    anaManages()
+    const wrapper = await open()
+    await vi.waitFor(() => expect(findButton(wrapper, 'Crear enlace público')).toBeDefined())
+    setDeviceOnline(false)
+    failingFetch()
+
+    await press(wrapper, 'Crear enlace público')
+
+    await vi.waitFor(() => expect(card(wrapper).text()).toContain('Por enviar'))
+    await vi.waitFor(() =>
+      expect(card(wrapper).get('.alert--info').text()).toBe(
+        'Sin señal: el enlace se creará en cuanto vuelva la conexión.',
+      ),
+    )
+    expect(findButton(wrapper, 'Crear enlace público')).toBeUndefined()
+    expect(pendingCount.value).toBe(1)
+
+    setDeviceOnline(true)
+    anaManages(linkApi)
+    await flush()
+
+    await vi.waitFor(() => expect(card(wrapper).find('a').exists()).toBe(true))
+    expect(card(wrapper).get('a').text()).toBe(LINK)
+    expect(card(wrapper).text()).not.toContain('Por enviar')
+  })
+
+  it('asks before turning the link off, and can be cancelled', async () => {
+    const fetchMock = anaManages({ ...sharedWith, ...linkApi })
+    const wrapper = await open()
+
+    await press(wrapper, 'Desactivar enlace')
+    expect(card(wrapper).text()).toContain('Dejará de funcionar para todos los que lo tienen.')
+    await press(wrapper, 'Cancelar')
+
+    expect(card(wrapper).text()).not.toContain('Dejará de funcionar')
+    expect(card(wrapper).get('a').text()).toBe(LINK)
+    expect(calls(fetchMock, 'DELETE', '/tournaments/11/public-link')).toHaveLength(0)
+  })
+
+  it('turns the link off once confirmed', async () => {
+    const fetchMock = anaManages({ ...sharedWith, ...linkApi })
+    const wrapper = await open()
+
+    await press(wrapper, 'Desactivar enlace')
+    await press(wrapper, 'Sí, desactivar')
+
+    await vi.waitFor(() => expect(findButton(wrapper, 'Crear enlace público')).toBeDefined())
+    expect(card(wrapper).find('a').exists()).toBe(false)
+    await vi.waitFor(() =>
+      expect(calls(fetchMock, 'DELETE', '/tournaments/11/public-link')).toHaveLength(1),
+    )
+    await vi.waitFor(async () =>
+      expect(
+        (await readCache<Tournament[]>('league-tournaments:3'))?.data[0]?.public_token,
+      ).toBeNull(),
+    )
+    await vi.waitFor(() => expect(card(wrapper).text()).not.toContain('Por enviar'))
   })
 })
