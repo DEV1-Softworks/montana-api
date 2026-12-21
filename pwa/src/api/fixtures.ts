@@ -86,6 +86,8 @@ export interface Fixture extends FixtureFields, FixtureResult {
   leg: number
   home_team: FixtureTeam
   away_team: FixtureTeam
+  /** Whether anything was noted of its players (see playerStats). Missing in copies saved before the API sent it. */
+  has_stats?: boolean
 }
 
 /** Fills in what is missing from fixtures saved before the API sent it. */

@@ -286,6 +286,74 @@ describe('FixturesView, deleting the schedule', () => {
   })
 })
 
+describe('FixturesView, scorers and cards', () => {
+  const stats = (wrapper: VueWrapper) =>
+    wrapper
+      .findAll('[aria-label^="Goles y tarjetas de"]')
+      .map((link) => [link.attributes('aria-label'), link.attributes('href')])
+  const played: Fixture = { ...rexHalcones, home_score: 2, away_score: 1 }
+  const missed: Fixture = { ...halconesToros, home_score: 3, away_score: 0, no_show_team_id: 9 }
+
+  it('opens the tournament’s lists', async () => {
+    apertura(drawn)
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(2))
+    const lists = wrapper.findAll('a').find((link) => link.text() === 'Goleadores y tarjetas')
+    expect(lists?.attributes('href')).toBe('/leagues/3/tournaments/11/stats')
+  })
+
+  it('lets the responsible user note them of any match that was played', async () => {
+    apertura([played, halconesToros])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(stats(wrapper)).toHaveLength(1))
+    await settle()
+    expect(stats(wrapper)).toEqual([
+      ['Goles y tarjetas de Team Rex vs. Halcones', `${PATH}/21/stats`],
+    ])
+  })
+
+  it('has none to note of a match a team missed', async () => {
+    apertura([missed])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Toros no se presentó.'))
+    await settle()
+    expect(stats(wrapper)).toEqual([])
+  })
+
+  it('shows anyone else the matches that have something noted', async () => {
+    apertura(
+      [
+        { ...played, has_stats: true },
+        { ...halconesToros, home_score: 0, away_score: 0, has_stats: false },
+      ],
+      { '/leagues': () => ok([ligaNorte]) },
+    )
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(stats(wrapper)).toHaveLength(1))
+    await settle()
+    expect(stats(wrapper)).toEqual([
+      ['Goles y tarjetas de Team Rex vs. Halcones', `${PATH}/21/stats`],
+    ])
+    expect(wrapper.find('[aria-label^="Resultado de"]').exists()).toBe(false)
+  })
+
+  it('words it as American football does', async () => {
+    apertura([played], { '/leagues/3/tournaments': () => ok([{ ...torneoApertura, sport: 2 }]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(
+        wrapper.find('[aria-label="Puntos por jugador de Team Rex vs. Halcones"]').exists(),
+      ).toBe(true),
+    )
+    expect(wrapper.findAll('a').some((link) => link.text() === 'Anotadores')).toBe(true)
+  })
+})
+
 describe('FixturesView, playoffs', () => {
   const API = '/tournaments/11/playoffs'
   const over = drawn.map((fixture) => ({ ...fixture, home_score: 1, away_score: 0 }))

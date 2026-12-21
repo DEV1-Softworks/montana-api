@@ -34,6 +34,16 @@ export interface SportRules {
   hasPenalties: boolean
   /** What its knockout rounds are called, in a sentence. A feminine noun: "la liguilla". */
   playoffsName: string
+  /** One of what a team scores: "gol". */
+  scoreSingular: string
+  /** The players who score, in a sentence: "goleadores". */
+  scorersName: string
+  /** Whether its players are shown yellow and red cards. */
+  hasCards: boolean
+  /** What can be noted of a match's players, as a title: "Goles y tarjetas". */
+  matchStatsName: string
+  /** The tournament's lists of them, as a title: "Goleadores y tarjetas". */
+  tournamentStatsName: string
   /** The standings' column for what a team scored less what it let in. */
   difference: {
     /** Its heading: "DG". */
@@ -51,6 +61,11 @@ const SOCCER_RULES: SportRules = {
   noShowScore: 3,
   hasPenalties: true,
   playoffsName: 'liguilla',
+  scoreSingular: 'gol',
+  scorersName: 'goleadores',
+  hasCards: true,
+  matchStatsName: 'Goles y tarjetas',
+  tournamentStatsName: 'Goleadores y tarjetas',
   difference: { short: 'DG', name: 'diferencia de goles', meaning: 'diferencia de goles' },
 }
 
@@ -60,6 +75,11 @@ const AMERICAN_FOOTBALL_RULES: SportRules = {
   noShowScore: 1,
   hasPenalties: false,
   playoffsName: 'postemporada',
+  scoreSingular: 'punto',
+  scorersName: 'anotadores',
+  hasCards: false,
+  matchStatsName: 'Puntos por jugador',
+  tournamentStatsName: 'Anotadores',
   // American football tables call it the average, though it is a difference.
   difference: {
     short: 'AVG',

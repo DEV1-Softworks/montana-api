@@ -17,7 +17,7 @@ import {
   leagueTournamentsKey,
 } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
-import { SOCCER, sportName } from '@/api/sports'
+import { SOCCER, sportName, sportRules } from '@/api/sports'
 import type { Team } from '@/api/teams'
 import { tournamentsWithPendingChanges } from '@/api/tournaments'
 import {
@@ -299,6 +299,14 @@ async function add(team: Team): Promise<void> {
           block
         >
           Tabla de posiciones
+        </AppButton>
+        <AppButton
+          v-if="teamsAreSettled"
+          :to="{ name: 'tournament-stats', params: { id: leagueId, tournamentId } }"
+          variant="secondary"
+          block
+        >
+          {{ sportRules(tournament?.sport).tournamentStatsName }}
         </AppButton>
       </template>
     </section>

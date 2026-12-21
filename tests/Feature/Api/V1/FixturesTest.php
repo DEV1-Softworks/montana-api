@@ -100,7 +100,7 @@ class FixturesTest extends TestCase
         $this->assertEqualsCanonicalizing(
             [
                 'id', 'tournament_id', 'round', 'stage', 'bracket_position', 'leg', 'match_date', 'match_time', 'field_name', 'home_score',
-                'away_score', 'home_penalties', 'away_penalties', 'no_show_team_id', 'home_team', 'away_team',
+                'away_score', 'home_penalties', 'away_penalties', 'no_show_team_id', 'home_team', 'away_team', 'has_stats',
             ],
             array_keys($fixture),
         );

@@ -352,6 +352,10 @@ describe('TournamentView, fixtures', () => {
       .findAll('[aria-labelledby="fixtures-title"] a')
       .find((each) => each.text() === 'Tabla de posiciones')
     expect(standings?.attributes('href')).toBe('/leagues/3/tournaments/11/standings')
+    const lists = wrapper
+      .findAll('[aria-labelledby="fixtures-title"] a')
+      .find((each) => each.text() === 'Goleadores y tarjetas')
+    expect(lists?.attributes('href')).toBe('/leagues/3/tournaments/11/stats')
   })
 
   it('names the champion once the final has a result', async () => {

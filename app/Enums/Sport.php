@@ -30,6 +30,21 @@ enum Sport: int
         };
     }
 
+    /** The players who score, in a sentence. */
+    public function scorersName(): string
+    {
+        return match ($this) {
+            self::Soccer => 'goleadores',
+            self::AmericanFootball => 'anotadores',
+        };
+    }
+
+    /** Whether its players are shown yellow and red cards. */
+    public function hasCards(): bool
+    {
+        return self::Soccer === $this;
+    }
+
     /**
      * What a win is worth in the standings. In American football a draw
      * counts as half a win, as its tables are ranked.

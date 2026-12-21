@@ -45,6 +45,8 @@ class ResultController extends Controller
 
     private const LEVEL_NEEDS_A_WINNER_MESSAGE = 'El marcador global no puede quedar empatado: escribe el marcador con el tiempo extra.';
 
+    private const FEWER_THAN_NOTED_MESSAGE = 'Los jugadores de %s tienen registrados más %s que ese marcador. Corrige primero quién anotó.';
+
     private const MAX_SCORE = 99;
 
     private const NO_RESULT = [
@@ -63,6 +65,10 @@ class ResultController extends Controller
      * the second, by the score over both, so the first can end in a draw
      * and has to have its result before. It replaces any result the match
      * had.
+     *
+     * What was noted of its players goes by the result: a score can't be
+     * lower than what a team's players scored, and when a team didn't show
+     * up there is nothing left to tell of them.
      */
     public function recordResult(int $id, int $fixtureId, Request $request): JsonResponse
     {
@@ -92,8 +98,18 @@ class ResultController extends Controller
             }
 
             $result = $validator->validated();
+            $outscored = $this->teamWithMoreNotedThan($fixture, $result);
+
+            if (null !== $outscored) {
+                return response()->json([
+                    'success' => false,
+                    'message' => sprintf(self::FEWER_THAN_NOTED_MESSAGE, $outscored, $sport->scoreName()),
+                ], $this->conflictStatus);
+            }
 
             if (isset($result['no_show_team_id'])) {
+                $fixture->players()->delete();
+
                 $homeIsMissing = (int) $result['no_show_team_id'] === $fixture->home_team_id;
                 $result['home_score'] = $homeIsMissing ? 0 : $sport->noShowScore();
                 $result['away_score'] = $homeIsMissing ? $sport->noShowScore() : 0;
@@ -149,12 +165,35 @@ class ResultController extends Controller
     }
 
     /**
+     * The name of the team whose players were noted as scoring more than
+     * a new score gives it, if there is one.
+     *
+     * @param  array<string, mixed>  $result  as validated
+     */
+    private function teamWithMoreNotedThan(Fixture $fixture, array $result): ?string
+    {
+        if (isset($result['no_show_team_id'])) {
+            return null;
+        }
+
+        $noted = $fixture->players()->selectRaw('team_id, sum(scores) as scores')->groupBy('team_id')->toBase()->pluck('scores', 'team_id');
+
+        return match (true) {
+            (int) $noted->get($fixture->home_team_id) > (int) $result['home_score'] => $fixture->homeTeam->team_name,
+            (int) $noted->get($fixture->away_team_id) > (int) $result['away_score'] => $fixture->awayTeam->team_name,
+            default => null,
+        };
+    }
+
+    /**
      * Leaves the match as not played, e.g. when its result was meant for
-     * another one. Succeeds when it had none.
+     * another one, and takes what was noted of its players with it.
+     * Succeeds when it had none.
      */
     public function clearResult(int $id, int $fixtureId): JsonResponse
     {
         return $this->change($id, $fixtureId, function (Fixture $fixture): JsonResponse {
+            $fixture->players()->delete();
             $fixture->update(self::NO_RESULT);
 
             return $this->changed($fixture, 'Resultado quitado correctamente.');
