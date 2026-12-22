@@ -201,8 +201,8 @@ describe('ProfileView', () => {
     await vi.waitFor(() => expect(valueOf(wrapper, 'Nombre')).toBe('Ana María'))
     expect(valueOf(wrapper, 'Teléfono')).toBe('8112345678')
     expect(chosen(wrapper, 'Tipo de sangre')).toBe('O−')
-    // Home's five lists, one attempt to save, then the form's own refresh.
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7))
+    // Home's six lists, one attempt to save, then the form's own refresh.
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(8))
     await settle()
     expect(valueOf(wrapper, 'Nombre')).toBe('Ana María')
   })
@@ -324,8 +324,8 @@ describe('ProfileView', () => {
 
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'))
     expect(pendingCount.value).toBe(1)
-    // The form's own refresh, one attempt to save, then home's five lists.
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7))
+    // The form's own refresh, one attempt to save, then home's six lists.
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(8))
     await settle()
   })
 

@@ -4,6 +4,9 @@ import { nextTick } from 'vue'
 import { ana, fakeApi, ligaNorte, ok, rexHalcones, teamRex } from '@/__tests__/api'
 import { deferred, mountApp } from '@/__tests__/app'
 import { updateFixture } from '@/api/fixtures'
+import { saveMatchStats } from '@/api/playerStats'
+import { SOCCER } from '@/api/sports'
+import type { MySuspension } from '@/api/suspensions'
 import type { TeamFixture } from '@/api/teamFixtures'
 import { createTeam, leaveTeam } from '@/api/teams'
 import { failingFetch, jsonResponse, mockFetch, sentHeaders, settle } from '@/__tests__/helpers'
@@ -55,7 +58,7 @@ describe('HomeView', () => {
     expect(wrapper.text()).not.toContain('Completa tu perfil')
     expect(link(wrapper, 'Editar perfil').attributes('href')).toBe('/profile')
     await vi.waitFor(() => expect(wrapper.text()).toContain('Actualizado:'))
-    expect(fetchMock).toHaveBeenCalledTimes(5)
+    expect(fetchMock).toHaveBeenCalledTimes(6)
     fetchMock.mock.calls.forEach((_call, index) =>
       expect(sentHeaders(fetchMock, index).Authorization).toBe('Bearer 1|abc'),
     )
@@ -175,7 +178,7 @@ describe('HomeView', () => {
     const teams = card(wrapper, 'Equipos que capitaneas')
     await vi.waitFor(() => expect(teams.text()).toContain('Halcones'))
     // Every list tried to load and failed: nothing is saved to show instead.
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6))
     await settle()
     expect(teams.text()).toContain('Por enviar')
     expect(teams.text()).not.toContain('Todavía no capitaneas')
@@ -210,7 +213,7 @@ describe('HomeView', () => {
   it('asks for nothing before it knows who is signed in', async () => {
     const fetchMock = failingFetch()
     const { wrapper } = await mountApp('/', { token: '1|abc' })
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6))
     await settle()
 
     expect(wrapper.text()).not.toContain('Completa tu perfil')
@@ -440,6 +443,201 @@ describe('HomeView, notices', () => {
     expect(fetchMock).toHaveBeenCalled()
 
     tells([moved(21)])
+    await flush()
+
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
+  })
+})
+
+describe('HomeView, the notice of a suspension', () => {
+  /** A match to miss with Team Rex in Apertura 2027, for a red card in match 21. */
+  const suspension = (fields: Partial<MySuspension> = {}): MySuspension => ({
+    tournament: { id: 11, league_id: 3, tournament_name: 'Apertura 2027' },
+    team: { id: 7, team_name: 'Team Rex' },
+    matches: 1,
+    reasons: ['sent_off'],
+    fixture_id: 21,
+    ...fields,
+  })
+  const withHalcones = suspension({
+    team: { id: 8, team_name: 'Halcones' },
+    matches: 2,
+    reasons: ['sent_off', 'yellow_cards'],
+  })
+  // Far from today, so the test doesn't depend on when it runs.
+  const was = { match_date: '2099-01-16', match_time: '18:30', field_name: 'Cancha 2' }
+  const moved: TeamFixture = {
+    ...rexHalcones,
+    ...was,
+    match_date: '2099-01-17',
+    moved_at: '2098-12-21T15:00:00.000000Z',
+    moved_from: was,
+    tournament: { id: 11, league_id: 3, tournament_name: 'Apertura 2027', sport: 1 },
+  }
+  const tells = (suspensions: MySuspension[], fixtures: TeamFixture[] = []) =>
+    fakeApi({
+      '/user/suspensions': () => ok(suspensions),
+      '/user/moved-fixtures': () => ok(fixtures),
+    })
+  const notices = (wrapper: VueWrapper) => wrapper.find('[aria-labelledby="notices-title"]')
+  const lines = (wrapper: VueWrapper) =>
+    notices(wrapper)
+      .findAll('li')
+      .map((notice) => notice.findAll(':scope > *').map((line) => line.text()))
+
+  it('tells a player of the match they have to miss', async () => {
+    tells([suspension()])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(notices(wrapper).exists()).toBe(true))
+    expect(notices(wrapper).get('h2').text()).toBe('Avisos')
+    expect(notices(wrapper).text()).toContain('Tienes una suspensión por tus tarjetas.')
+    expect(lines(wrapper)).toEqual([
+      [
+        'Team Rex',
+        'Suspensión: 1 partido · expulsión',
+        'Te pierdes el próximo partido del equipo en el torneo.',
+        'Apertura 2027',
+        'Entendido',
+      ],
+    ])
+    expect(notices(wrapper).get('a').attributes('href')).toBe('/leagues/3/tournaments/11/stats')
+    expect(notices(wrapper).get('button').attributes('aria-label')).toBe(
+      'Entendido: suspensión con Team Rex en Apertura 2027',
+    )
+    // The first thing on the screen after the greeting.
+    expect(wrapper.findAll('section.card')[0]?.get('h2').text()).toBe('Avisos')
+    // Nothing about matches that changed: there are none.
+    expect(notices(wrapper).text()).not.toContain('cambi')
+  })
+
+  it('tells of each team’s, and of more than one match', async () => {
+    tells([withHalcones, suspension()])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(2))
+    expect(notices(wrapper).text()).toContain('Tienes suspensiones por tus tarjetas.')
+    expect(lines(wrapper)[0]).toEqual([
+      'Halcones',
+      'Suspensión: 2 partidos · expulsión y acumulación de amarillas',
+      'Te pierdes los próximos 2 partidos del equipo en el torneo.',
+      'Apertura 2027',
+      'Entendido',
+    ])
+  })
+
+  it('comes before the matches that changed, in the same card', async () => {
+    tells([suspension()], [moved])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(2))
+    expect(wrapper.findAll('[aria-labelledby="notices-title"]')).toHaveLength(1)
+    expect(notices(wrapper).findAll('h2')).toHaveLength(1)
+    expect(lines(wrapper).map((notice) => notice[1])).toEqual([
+      'Suspensión: 1 partido · expulsión',
+      'Cambió de día',
+    ])
+    expect(notices(wrapper).text()).toContain('Tienes una suspensión por tus tarjetas.')
+    expect(notices(wrapper).text()).toContain('Un partido de tus equipos cambió.')
+
+    // Each is seen on its own.
+    await notices(wrapper)
+      .get('[aria-label="Entendido: suspensión con Team Rex en Apertura 2027"]')
+      .trigger('click')
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
+    expect(lines(wrapper)[0]).toContain('Cambió de día')
+    expect(notices(wrapper).text()).not.toContain('suspensión')
+  })
+
+  it('stops once the player says they saw it, on this device', async () => {
+    tells([suspension(), withHalcones])
+    const first = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(first.wrapper)).toHaveLength(2))
+
+    await notices(first.wrapper)
+      .get('[aria-label="Entendido: suspensión con Team Rex en Apertura 2027"]')
+      .trigger('click')
+
+    await vi.waitFor(() => expect(lines(first.wrapper)).toHaveLength(1))
+    expect(lines(first.wrapper)[0]?.[0]).toBe('Halcones')
+    await expect(readCache('seen-suspensions')).resolves.toMatchObject({ data: ['11:7:21'] })
+    first.wrapper.unmount()
+
+    // Still seen the next time the app is opened.
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
+    await notices(wrapper).get('button').trigger('click')
+    await vi.waitFor(() => expect(notices(wrapper).exists()).toBe(false))
+  })
+
+  it('is not told again while its matches go down, and is for another suspension', async () => {
+    tells([suspension({ matches: 2, reasons: ['sent_off', 'yellow_cards'] })])
+    const first = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(first.wrapper)).toHaveLength(1))
+    await notices(first.wrapper).get('button').trigger('click')
+    await vi.waitFor(() => expect(notices(first.wrapper).exists()).toBe(false))
+    first.wrapper.unmount()
+
+    // One of the two was missed.
+    tells([suspension({ reasons: ['yellow_cards'] })])
+    const second = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(second.wrapper.text()).toContain('Actualizado:'))
+    await settle()
+    expect(notices(second.wrapper).exists()).toBe(false)
+    second.wrapper.unmount()
+
+    // Sent off again, in another match.
+    tells([suspension({ fixture_id: 25 })])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
+  })
+
+  it('goes away once the suspension is over', async () => {
+    await writeCache('my-suspensions', [suspension()])
+    tells([])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Actualizado:'))
+    await vi.waitFor(() => expect(notices(wrapper).exists()).toBe(false))
+    await expect(readCache('my-suspensions')).resolves.toMatchObject({ data: [] })
+  })
+
+  it('shows the saved one without signal', async () => {
+    await writeCache('my-suspensions', [suspension()])
+    failingFetch()
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
+    expect(lines(wrapper)[0]).toContain('Suspensión: 1 partido · expulsión')
+  })
+
+  it('has no card for a player with none, as in the sports without cards', async () => {
+    const fetchMock = tells([])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Actualizado:'))
+    await settle()
+    expect(notices(wrapper).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('uspensi')
+    expect(
+      fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/user/suspensions')),
+    ).toHaveLength(1)
+  })
+
+  it('asks again once the cards the user noted are sent', async () => {
+    const fetchMock = failingFetch()
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+    await enqueue(
+      saveMatchStats(
+        { ...rexHalcones, home_score: 3, away_score: 1 },
+        [{ team_id: 7, user_id: ana.id, scores: 0, yellow_cards: 0, red_card: true }],
+        SOCCER,
+      ),
+    )
+    await vi.waitFor(() => expect(pendingCount.value).toBe(1))
+    expect(fetchMock).toHaveBeenCalled()
+
+    tells([suspension()])
     await flush()
 
     await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))

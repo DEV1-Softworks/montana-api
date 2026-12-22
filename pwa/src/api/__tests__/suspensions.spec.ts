@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rexHalcones } from '@/__tests__/api'
 import { jsonResponse, mockFetch, sentHeaders } from '@/__tests__/helpers'
+import { readCache, writeCache } from '@/lib/cache'
 import type { OutboxEntry } from '@/lib/db'
 import type { NewChange } from '@/lib/outbox'
 import { postponeFixture, recordResult } from '../fixtures'
@@ -8,13 +9,22 @@ import { saveMatchStats } from '../playerStats'
 import { AMERICAN_FOOTBALL, SOCCER } from '../sports'
 import {
   DEFAULT_YELLOW_CARD_LIMIT,
+  fetchMySuspensions,
   fetchTeamSuspensions,
+  markSuspensionSeen,
+  matchesToMissInWords,
+  MY_SUSPENSIONS_KEY,
   NO_YELLOW_CARD_LIMIT,
   pendingSuspensionChanges,
+  readSeenSuspensions,
+  SEEN_SUSPENSIONS_KEY,
   suspensionInWords,
+  suspensionKey,
+  suspensionNotices,
   suspensionRule,
   teamSuspensionsKey,
   YELLOW_CARD_LIMITS,
+  type MySuspension,
   type TeamSuspension,
 } from '../suspensions'
 
@@ -148,5 +158,114 @@ describe('the changes that can suspend a player, waiting to be sent', () => {
     expect(pendingSuspensionChanges(entries, 12)).toBe(1)
     // Tournament 1 isn't tournament 11.
     expect(pendingSuspensionChanges(entries, 1)).toBe(0)
+  })
+})
+
+describe('the changes that can suspend a player in any tournament', () => {
+  const played = { ...rexHalcones, home_score: 3, away_score: 1 }
+  const cards = [{ team_id: 7, user_id: 2, scores: 0, yellow_cards: 0, red_card: true }]
+
+  it('are the cards and results of them all', () => {
+    const entries = [
+      queued(saveMatchStats(played, cards, SOCCER)),
+      queued(saveMatchStats({ ...played, tournament_id: 12 }, cards, SOCCER)),
+      queued(recordResult(rexHalcones, { home_score: 3, away_score: 1 }, SOCCER)),
+      queued(postponeFixture(rexHalcones)),
+      queued({ method: 'DELETE', path: '/tournaments/11/fixtures', label: 'Eliminar' }),
+    ]
+
+    expect(pendingSuspensionChanges(entries)).toBe(3)
+    expect(pendingSuspensionChanges([])).toBe(0)
+  })
+})
+
+describe('the user’s own suspensions', () => {
+  /** A match to miss with Team Rex in Apertura 2027, for a red card in match 21. */
+  const mine = (fields: Partial<MySuspension> = {}): MySuspension => ({
+    tournament: apertura,
+    team: { id: 7, team_name: 'Team Rex' },
+    matches: 1,
+    reasons: ['sent_off'],
+    fixture_id: 21,
+    ...fields,
+  })
+  const withHalcones = mine({ team: { id: 8, team_name: 'Halcones' } })
+
+  it('are asked for with the session, and saved under one key', async () => {
+    const fetchMock = mockFetch(() => jsonResponse(200, { success: true, data: [mine()] }))
+
+    await expect(fetchMySuspensions('1|abc')).resolves.toEqual([mine()])
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/user\/suspensions$/)
+    expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|abc')
+    expect(MY_SUSPENSIONS_KEY).toBe('my-suspensions')
+  })
+
+  it('are told once each, leaving out the ones the user saw', () => {
+    expect(suspensionNotices([mine(), withHalcones], [])).toEqual([mine(), withHalcones])
+    expect(suspensionNotices([mine(), withHalcones], [suspensionKey(mine())])).toEqual([
+      withHalcones,
+    ])
+    expect(suspensionNotices([], [suspensionKey(mine())])).toEqual([])
+  })
+
+  it('are told apart by tournament, team and the match where they were earned', () => {
+    expect(suspensionKey(mine())).toBe('11:7:21')
+    expect(suspensionKey(withHalcones)).toBe('11:8:21')
+    expect(suspensionKey(mine({ tournament: { ...apertura, id: 12 } }))).toBe('12:7:21')
+  })
+
+  it('are news again when the player is suspended for another match’s cards', () => {
+    const seen = [suspensionKey(mine())]
+
+    expect(suspensionNotices([mine({ fixture_id: 25 })], seen)).toHaveLength(1)
+  })
+
+  it('are the same news while the matches to miss go down', () => {
+    const two = mine({ matches: 2, reasons: ['sent_off', 'yellow_cards'] })
+    const oneLeft = mine({ matches: 1, reasons: ['yellow_cards'] })
+
+    expect(suspensionKey(oneLeft)).toBe(suspensionKey(two))
+    expect(suspensionNotices([oneLeft], [suspensionKey(two)])).toEqual([])
+  })
+
+  it('say how many matches are missed', () => {
+    expect(matchesToMissInWords(mine())).toBe(
+      'Te pierdes el próximo partido del equipo en el torneo.',
+    )
+    expect(matchesToMissInWords(mine({ matches: 2 }))).toBe(
+      'Te pierdes los próximos 2 partidos del equipo en el torneo.',
+    )
+  })
+})
+
+describe('the suspensions the user has seen', () => {
+  const mine = (fixtureId: number): MySuspension => ({
+    tournament: apertura,
+    team: { id: 7, team_name: 'Team Rex' },
+    matches: 1,
+    reasons: ['sent_off'],
+    fixture_id: fixtureId,
+  })
+
+  it('are none until one is seen', async () => {
+    await expect(readSeenSuspensions()).resolves.toEqual([])
+  })
+
+  it('are remembered on the device, once each', async () => {
+    const listed = [mine(21), mine(22)]
+
+    await expect(markSuspensionSeen('11:7:21', listed)).resolves.toEqual(['11:7:21'])
+    await markSuspensionSeen('11:7:21', listed)
+    await markSuspensionSeen('11:7:22', listed)
+
+    await expect(readSeenSuspensions()).resolves.toEqual(['11:7:21', '11:7:22'])
+    expect((await readCache<string[]>(SEEN_SUSPENSIONS_KEY))?.data).toHaveLength(2)
+  })
+
+  it('forget the ones that are over', async () => {
+    await writeCache(SEEN_SUSPENSIONS_KEY, ['11:7:9', '11:7:21'])
+
+    await expect(markSuspensionSeen('11:7:22', [mine(22)])).resolves.toEqual(['11:7:22'])
   })
 })
