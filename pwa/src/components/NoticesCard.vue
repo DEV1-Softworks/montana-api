@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router'
 import { fixtureName, matchName, pendingFixtureChanges, whenAndWhere } from '@/api/fixtures'
 import { markMoveSeen, moveNotices, readSeenMoves, type MoveNotice } from '@/api/movedFixtures'
 import {
+  isOwnSuspension,
   markSuspensionSeen,
   matchesToMissInWords,
   pendingSuspensionChanges,
@@ -14,15 +15,17 @@ import {
   type MySuspension,
 } from '@/api/suspensions'
 import type { TeamFixture } from '@/api/teamFixtures'
+import { playerName } from '@/api/teams'
 import type { CachedResource } from '@/lib/cache'
 import { pendingEntries } from '@/lib/outbox'
 import AppButton from './AppButton.vue'
 
 /**
  * What the user has to find out as soon as they open the app: the matches
- * they have to miss because of their cards, and the matches of their teams
- * that were moved or postponed. Each stays until they say they saw it, on
- * this device. With nothing to tell, the card isn't there.
+ * they have to miss because of their cards, the ones the players of the
+ * teams they captain do, and the matches of their teams that were moved or
+ * postponed. Each stays until they say they saw it, on this device. With
+ * nothing to tell, the card isn't there.
  */
 const props = defineProps<{
   fixtures: CachedResource<TeamFixture[]>
@@ -41,10 +44,16 @@ const notices = computed(() =>
   seen.value === null ? [] : moveNotices(props.fixtures.data.value ?? [], seen.value),
 )
 
-const suspended = computed(() =>
+const unseenSuspensions = computed(() =>
   seenSuspensions.value === null
     ? []
     : suspensionNotices(props.suspensions.data.value ?? [], seenSuspensions.value),
+)
+/** The user's own. */
+const suspended = computed(() => unseenSuspensions.value.filter(isOwnSuspension))
+/** Those of the players of the teams they captain: who they can't field. */
+const suspendedPlayers = computed(() =>
+  unseenSuspensions.value.filter((suspension) => !isOwnSuspension(suspension)),
 )
 
 async function dismiss(notice: MoveNotice): Promise<void> {
@@ -86,6 +95,11 @@ function schedule(fixture: TeamFixture) {
   }
 }
 
+/** Who a captain is told of: a copy without the player says "Jugador". */
+function nameOf(suspension: MySuspension): string {
+  return suspension.player ? playerName({ user: suspension.player }) : 'Jugador'
+}
+
 /** The tournament's lists, where its rule and everyone suspended in it are. */
 function lists(suspension: MySuspension) {
   return {
@@ -97,7 +111,7 @@ function lists(suspension: MySuspension) {
 
 <template>
   <section
-    v-if="suspended.length + notices.length > 0"
+    v-if="suspended.length + suspendedPlayers.length + notices.length > 0"
     class="card"
     aria-labelledby="notices-title"
   >
@@ -125,6 +139,36 @@ function lists(suspension: MySuspension) {
           <AppButton
             variant="secondary"
             :aria-label="`Entendido: suspensión con ${suspension.team.team_name} en ${suspension.tournament.tournament_name}`"
+            @click="dismissSuspension(suspension)"
+          >
+            Entendido
+          </AppButton>
+        </li>
+      </ul>
+    </template>
+    <template v-if="suspendedPlayers.length > 0">
+      <p class="muted">
+        {{
+          suspendedPlayers.length === 1
+            ? 'Hay una suspensión en los equipos que capitaneas.'
+            : 'Hay suspensiones en los equipos que capitaneas.'
+        }}
+      </p>
+      <ul class="list">
+        <li
+          v-for="suspension in suspendedPlayers"
+          :key="suspensionKey(suspension)"
+          class="list__item notice"
+        >
+          <strong class="notice__teams">{{ nameOf(suspension) }}</strong>
+          <span class="suspended-note">Suspensión: {{ suspensionInWords(suspension) }}</span>
+          <span>{{ matchesToMissInWords(suspension) }}</span>
+          <RouterLink :to="lists(suspension)">
+            {{ suspension.tournament.tournament_name }}
+          </RouterLink>
+          <AppButton
+            variant="secondary"
+            :aria-label="`Entendido: suspensión de ${nameOf(suspension)} con ${suspension.team.team_name} en ${suspension.tournament.tournament_name}`"
             @click="dismissSuspension(suspension)"
           >
             Entendido

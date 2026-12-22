@@ -625,7 +625,9 @@ class SuspensionsTest extends TestCase
     // What a player is told of their own
 
     /**
-     * What the signed-in user is told, as "Apertura 2027, Team Rex: 1 sent_off".
+     * What the signed-in user is told: their own as "Apertura 2027, Team
+     * Rex: 1 sent_off", and a player's of a team they captain as
+     * "Apertura 2027, Team Rex: Ana 1 sent_off".
      *
      * @return list<string>
      */
@@ -635,7 +637,7 @@ class SuspensionsTest extends TestCase
 
         $rows = $this->getJson('/api/v1/user/suspensions')->assertOk()->json('data');
 
-        return array_map(fn (array $row): string => sprintf('%s, %s: %d %s', $row['tournament']['tournament_name'], $row['team']['team_name'], $row['matches'], implode('+', $row['reasons'])), $rows);
+        return array_map(fn (array $row): string => sprintf('%s, %s: %s%d %s', $row['tournament']['tournament_name'], $row['team']['team_name'], $row['own'] ? '' : $row['player']['name'].' ', $row['matches'], implode('+', $row['reasons'])), $rows);
     }
 
     public function test_a_player_is_told_of_the_matches_they_have_to_miss(): void
@@ -653,16 +655,20 @@ class SuspensionsTest extends TestCase
             [
                 'tournament' => ['id' => $this->tournament->id, 'league_id' => $this->tournament->league_id, 'tournament_name' => 'Apertura 2027'],
                 'team' => ['id' => $this->rex->id, 'team_name' => 'Team Rex'],
+                'player' => ['id' => $this->ana->id, 'name' => 'Ana', 'first_name' => null, 'last_name' => null],
                 'matches' => 1,
                 'reasons' => ['sent_off'],
                 'fixture_id' => $shown->id,
+                'own' => true,
             ],
             [
                 'tournament' => ['id' => $other->id, 'league_id' => $other->league_id, 'tournament_name' => 'Copa 2027'],
                 'team' => ['id' => $this->rex->id, 'team_name' => 'Team Rex'],
+                'player' => ['id' => $this->ana->id, 'name' => 'Ana', 'first_name' => null, 'last_name' => null],
                 'matches' => 1,
                 'reasons' => ['sent_off'],
                 'fixture_id' => $inCup->id,
+                'own' => true,
             ],
         ]]);
 
@@ -672,12 +678,107 @@ class SuspensionsTest extends TestCase
         $this->assertSame([], $this->told($this->responsible));
     }
 
-    public function test_a_captain_who_does_not_play_is_not_told_of_the_teams_players(): void
+    public function test_a_captain_is_told_of_the_players_of_their_team(): void
+    {
+        $first = $this->match([[$this->ana, self::RED], [$this->carla, self::RED]]);
+        $second = $this->match([[$this->beto, self::TWO_YELLOWS]]);
+        $this->match();
+
+        // Ana missed the second match: only Beto is left, and Carla is
+        // the rival's.
+        $captain = $this->rex->captain;
+        $this->assertSame(['Apertura 2027, Team Rex: Beto 1 sent_off'], $this->told($captain));
+
+        $this->getJson('/api/v1/user/suspensions')->assertOk()->assertExactJson(['success' => true, 'data' => [[
+            'tournament' => ['id' => $this->tournament->id, 'league_id' => $this->tournament->league_id, 'tournament_name' => 'Apertura 2027'],
+            'team' => ['id' => $this->rex->id, 'team_name' => 'Team Rex'],
+            'player' => ['id' => $this->beto->id, 'name' => 'Beto', 'first_name' => null, 'last_name' => null],
+            'matches' => 1,
+            'reasons' => ['sent_off'],
+            'fixture_id' => $second->id,
+            'own' => false,
+        ]]]);
+        $this->assertNotSame($first->id, $second->id);
+    }
+
+    public function test_a_captain_is_told_of_each_player_by_team_and_then_by_name(): void
+    {
+        $captain = $this->rex->captain;
+        $this->halcones->update(['captain_user_id' => $captain->id]);
+        $this->match([[$this->beto, self::RED], [$this->ana, self::TWO_YELLOWS], [$this->carla, self::RED]]);
+        $this->match();
+
+        $this->assertSame([
+            'Apertura 2027, Halcones: Carla 1 sent_off',
+            'Apertura 2027, Team Rex: Ana 1 sent_off',
+            'Apertura 2027, Team Rex: Beto 1 sent_off',
+        ], $this->told($captain));
+    }
+
+    public function test_a_captain_who_also_plays_is_told_of_their_own_once(): void
+    {
+        $this->rex->update(['captain_user_id' => $this->ana->id]);
+        $this->match([[$this->ana, self::RED], [$this->beto, self::RED], [$this->carla, self::RED]]);
+        $this->match();
+
+        // Theirs as their own, and their teammate's as the captain.
+        $this->assertSame(['Apertura 2027, Team Rex: 1 sent_off', 'Apertura 2027, Team Rex: Beto 1 sent_off'], $this->told($this->ana));
+        // A player who isn't the captain is told of nobody else.
+        $this->assertSame(['Apertura 2027, Team Rex: 1 sent_off'], $this->told($this->beto));
+    }
+
+    public function test_a_captain_is_told_nothing_once_it_is_over_or_the_team_is_no_longer_theirs(): void
+    {
+        $captain = $this->rex->captain;
+        $over = Tournament::factory()->for($this->tournament->league)->create();
+        // No match left to miss it in.
+        $this->match([[$this->ana, self::RED]], [], null, $over);
+        $this->assertSame([], $this->told($captain));
+
+        $this->match([[$this->ana, self::RED], [$this->beto, self::RED]]);
+        $next = $this->match();
+        $this->assertSame(['Apertura 2027, Team Rex: Ana 1 sent_off', 'Apertura 2027, Team Rex: Beto 1 sent_off'], $this->told($captain));
+
+        // A player dropped from the team is no longer theirs to field.
+        $this->rex->members()->where('user_id', $this->ana->id)->delete();
+        $this->assertSame(['Apertura 2027, Team Rex: Beto 1 sent_off'], $this->told($captain));
+
+        // Somebody else captains the team now.
+        $this->rex->update(['captain_user_id' => User::factory()->create()->id]);
+        $this->assertSame([], $this->told($captain));
+        $this->assertSame(['Apertura 2027, Team Rex: Beto 1 sent_off'], $this->told($this->rex->refresh()->captain));
+
+        // Missed.
+        $next->update(['home_score' => 0, 'away_score' => 0]);
+        $this->assertSame([], $this->told($this->rex->captain));
+    }
+
+    public function test_the_captain_of_a_deleted_team_is_told_nothing(): void
+    {
+        $captain = $this->rex->captain;
+        $this->match([[$this->ana, self::RED]]);
+        $this->match();
+        $this->rex->delete();
+
+        $this->assertSame([], $this->told($captain));
+    }
+
+    public function test_a_captain_of_american_football_is_told_nothing(): void
+    {
+        $football = Tournament::factory()->for($this->tournament->league)->create(['sport' => Sport::AmericanFootball]);
+        // Cards that got there somehow: the API never keeps them for it.
+        $this->match([[$this->ana, self::RED], [$this->beto, self::TWO_YELLOWS]], [], null, $football);
+        $this->match(null, [], null, $football);
+
+        $this->assertSame([], $this->told($this->rex->captain));
+    }
+
+    public function test_a_leagues_responsible_user_is_not_told_of_its_players(): void
     {
         $this->match([[$this->ana, self::RED]]);
         $this->match();
 
-        $this->assertSame([], $this->told($this->rex->captain));
+        $this->assertSame([], $this->told($this->responsible));
     }
 
     public function test_each_suspension_comes_with_the_match_where_it_was_earned(): void
@@ -789,7 +890,9 @@ class SuspensionsTest extends TestCase
 
         $this->match();
         $this->assertSame(['Apertura 2027, Team Rex: 1 yellow_cards'], $this->told($this->ana));
+        $this->assertQueryCountAtMost(10, fn () => $this->getJson('/api/v1/user/suspensions')->assertOk());
 
+        $this->assertCount(2, $this->told($this->rex->captain));
         $this->assertQueryCountAtMost(10, fn () => $this->getJson('/api/v1/user/suspensions')->assertOk());
     }
 

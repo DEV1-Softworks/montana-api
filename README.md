@@ -611,7 +611,7 @@ Soccer only. In a soccer tournament, the cards [noted in its matches](#scorers-a
 |---------------------------------------|--------------------|
 | `GET /api/v1/tournaments/{id}/stats`  | Any signed-in user |
 | `GET /api/v1/teams/{id}/suspensions`  | Any signed-in user |
-| `GET /api/v1/user/suspensions`        | Any signed-in user, for their own |
+| `GET /api/v1/user/suspensions`        | Any signed-in user, for their own and their teams' players' |
 | `GET /api/v1/public/tournaments/{token}` | Anyone with the tournament's [public link](#public-link), by name alone |
 
 The tournament's list is the `suspended` of its [stats](#scorers-and-cards). `GET /api/v1/teams/{id}/suspensions` is the same for one team, in every tournament where it has a match left to play, by tournament and then by name:
@@ -630,24 +630,28 @@ The tournament's list is the `suspended` of its [stats](#scorers-and-cards). `GE
 - A team with nobody suspended gets an empty list, as every American football team does. One that doesn't exist, or was deleted, gets `404` ("No se encontró el equipo.").
 - A tournament that was deleted, or whose league was, isn't listed.
 
-`GET /api/v1/user/suspensions` tells the signed-in user of their own: the matches they have to miss as a player, in every tournament where one of the teams they play on has a match left to play, by tournament and then by team:
+`GET /api/v1/user/suspensions` is what the signed-in user has to be told: the matches they have to miss as a player, and the ones the players of the teams they captain do, in every tournament where one of those teams has a match left to play. By tournament, then by team and by name:
 
 ```json
 [
   {
     "tournament": { "id": 11, "league_id": 3, "tournament_name": "Apertura 2027" },
     "team": { "id": 7, "team_name": "Team Rex" },
+    "player": { "id": 31, "name": "Beto Ruiz", "first_name": "Beto", "last_name": "Ruiz" },
     "matches": 1,
     "reasons": ["sent_off"],
-    "fixture_id": 21
+    "fixture_id": 21,
+    "own": false
   }
 ]
 ```
 
+- `own` is `true` for the user's own suspension, and `false` for a player's of a team they captain. `player` is who is suspended, either way.
 - `fixture_id` is the match where they earned the latest of those matches. It tells one suspension from the next: it stays the same while a suspension of two matches goes down to one, and changes when the player is suspended again for another match's cards. The web app uses it to tell them once of each.
-- Only the user's own, as a player: a captain who doesn't play on the team isn't told of its players here (the team's list is for that), and neither is a league's responsible user.
+- A captain gets a row for each suspended player of their teams. One who also plays, and is suspended, gets their own once, as `own`.
+- A player who isn't the captain is told of nobody else, and neither is a league's responsible user: the team's and the tournament's lists are for that.
 - A player who plays on two teams gets a row for each one they are suspended with.
-- It is empty for anyone who isn't suspended, and always for the players of American football.
+- It is empty for anyone with nothing to be told, and always for the players and captains of American football.
 
 ### Playoffs
 
@@ -857,7 +861,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/t/{token}`        | Anyone with the link | A shared tournament, without signing in: what it is, its table and its matches round by round, playoffs first, with the champion once there is one, and what changed in the ones that were moved or postponed (`GET /public/tournaments/{token}`). A soccer tournament also says what suspends a player ("Suspensiones: un partido por expulsión, y uno cada 5 amarillas acumuladas.") and, while somebody is suspended, lists them under "Suspendidos" between the table and the matches, each with their name, team, and how many matches and why; an American football one shows none of it. Nothing can be changed from it, and it shows nothing else of the players. It is saved on the device like any screen, so it opens without signal. Once the link is turned off it says so, and the saved copy is forgotten |
 | `/app/password/forgot`  | Anyone     | Ask for an email with a link to choose a new password (`POST /password/forgot`)                 |
 | `/app/password/reset`   | Anyone with the link | Choose the new password (`POST /password/reset`). If that account is signed in on the device, it signs in again and keeps its unsent changes; another account stays signed in |
-| `/app/`                 | Signed in  | Home: greeting (`GET /user`), then an "Avisos" card with what they have to find out first. A soccer player who has to miss a match for their cards is told so (`GET /user/suspensions`): the team, how many matches and why ("Suspensión: 1 partido · expulsión"), and the tournament, which opens its lists. After those come the matches of the user's teams that were moved or postponed (`GET /user/moved-fixtures`): what changed ("Cambió de día y hora", or "Pospuesto"), where it is now ("Por reprogramar" while it is postponed) and where it was. Each notice has an "Entendido" button that puts it away on this device: a moved match comes back when it moves again, a suspension when the player is suspended again, and a suspension that is over goes away by itself. With nothing to tell, the card isn't there. An American football player never gets a notice of a suspension: that sport has no cards. Below, the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
+| `/app/`                 | Signed in  | Home: greeting (`GET /user`), then an "Avisos" card with what they have to find out first. A soccer player who has to miss a match for their cards is told so (`GET /user/suspensions`): the team, how many matches and why ("Suspensión: 1 partido · expulsión"), and the tournament, which opens its lists. A captain is told the same way of each player of their teams who misses the next match, by the player's name ("Se pierde el próximo partido de Team Rex en el torneo."). After those come the matches of the user's teams that were moved or postponed (`GET /user/moved-fixtures`): what changed ("Cambió de día y hora", or "Pospuesto"), where it is now ("Por reprogramar" while it is postponed) and where it was. Each notice has an "Entendido" button that puts it away on this device: a moved match comes back when it moves again, a suspension when the player is suspended again, and a suspension that is over goes away by itself. With nothing to tell, the card isn't there. Nobody in American football gets a notice of a suspension, player or captain: that sport has no cards. Below, the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
 | `/app/profile`          | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
 | `/app/teams/new`        | Signed in  | Create a team, which the user captains: its name, sport and foundation date (`POST /teams`), with or without signal |
 | `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. A match of a two-legged tie says which it is ("Semifinales, ida"). One still to be played that was moved says what changed and where it was ("Cambió de día. Antes: sábado, 16 de enero · 18:30"). The postponed ones are listed apart, under "Pospuestos", with the day they had: they are never the next match. Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. A soccer team with players who miss its next match for their cards lists them under "Suspendidos", each with how many matches and why ("1 partido · expulsión") and the tournament it is in, which opens its lists (`GET /teams/{id}/suspensions`); an American football team is never asked for them. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |

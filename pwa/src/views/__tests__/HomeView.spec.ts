@@ -644,6 +644,161 @@ describe('HomeView, the notice of a suspension', () => {
   })
 })
 
+describe('HomeView, the notice of a suspended player to their captain', () => {
+  const beto = { id: 2, name: 'beto99', first_name: 'Beto', last_name: 'Ruiz' }
+  const carla = { id: 3, name: 'carla7', first_name: null, last_name: null }
+  /** Beto, of Team Rex, which the user captains: a red card in match 21 of Apertura 2027. */
+  const ofBeto = (fields: Partial<MySuspension> = {}): MySuspension => ({
+    tournament: { id: 11, league_id: 3, tournament_name: 'Apertura 2027' },
+    team: { id: 7, team_name: 'Team Rex' },
+    player: beto,
+    matches: 1,
+    reasons: ['sent_off'],
+    fixture_id: 21,
+    own: false,
+    ...fields,
+  })
+  const ofCarla = ofBeto({ player: carla, matches: 2, reasons: ['sent_off', 'yellow_cards'] })
+  /** The captain plays too, and was sent off in the same match. */
+  const own = ofBeto({ player: { ...ana, first_name: null, last_name: null }, own: true })
+  const tells = (suspensions: MySuspension[]) =>
+    fakeApi({ '/user/suspensions': () => ok(suspensions) })
+  const notices = (wrapper: VueWrapper) => wrapper.find('[aria-labelledby="notices-title"]')
+  const lines = (wrapper: VueWrapper) =>
+    notices(wrapper)
+      .findAll('li')
+      .map((notice) => notice.findAll(':scope > *').map((line) => line.text()))
+
+  it('tells a captain of a player who misses the team’s next match', async () => {
+    tells([ofBeto()])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(notices(wrapper).exists()).toBe(true))
+    expect(notices(wrapper).get('h2').text()).toBe('Avisos')
+    expect(notices(wrapper).text()).toContain('Hay una suspensión en los equipos que capitaneas.')
+    expect(lines(wrapper)).toEqual([
+      [
+        'Beto Ruiz',
+        'Suspensión: 1 partido · expulsión',
+        'Se pierde el próximo partido de Team Rex en el torneo.',
+        'Apertura 2027',
+        'Entendido',
+      ],
+    ])
+    expect(notices(wrapper).get('a').attributes('href')).toBe('/leagues/3/tournaments/11/stats')
+    expect(notices(wrapper).get('button').attributes('aria-label')).toBe(
+      'Entendido: suspensión de Beto Ruiz con Team Rex en Apertura 2027',
+    )
+    // Nothing that reads as the captain's own.
+    expect(notices(wrapper).text()).not.toContain('Tienes')
+    expect(notices(wrapper).text()).not.toContain('Te pierdes')
+  })
+
+  it('tells of each player, after the captain’s own', async () => {
+    tells([ofBeto(), own, ofCarla])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(3))
+    expect(notices(wrapper).findAll('h2')).toHaveLength(1)
+    expect(
+      notices(wrapper)
+        .findAll('p.muted')
+        .map((line) => line.text()),
+    ).toEqual([
+      'Tienes una suspensión por tus tarjetas.',
+      'Hay suspensiones en los equipos que capitaneas.',
+    ])
+    expect(lines(wrapper).map((notice) => notice.slice(0, 3))).toEqual([
+      [
+        'Team Rex',
+        'Suspensión: 1 partido · expulsión',
+        'Te pierdes el próximo partido del equipo en el torneo.',
+      ],
+      [
+        'Beto Ruiz',
+        'Suspensión: 1 partido · expulsión',
+        'Se pierde el próximo partido de Team Rex en el torneo.',
+      ],
+      [
+        'carla7',
+        'Suspensión: 2 partidos · expulsión y acumulación de amarillas',
+        'Se pierde los próximos 2 partidos de Team Rex en el torneo.',
+      ],
+    ])
+  })
+
+  it('puts each away on its own, on this device', async () => {
+    tells([own, ofBeto(), ofCarla])
+    const first = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(first.wrapper)).toHaveLength(3))
+
+    await notices(first.wrapper)
+      .get('[aria-label="Entendido: suspensión de Beto Ruiz con Team Rex en Apertura 2027"]')
+      .trigger('click')
+
+    await vi.waitFor(() => expect(lines(first.wrapper)).toHaveLength(2))
+    expect(lines(first.wrapper).map((notice) => notice[0])).toEqual(['Team Rex', 'carla7'])
+    expect(notices(first.wrapper).text()).toContain(
+      'Hay una suspensión en los equipos que capitaneas.',
+    )
+    await expect(readCache('seen-suspensions')).resolves.toMatchObject({ data: ['11:7:21:2'] })
+    first.wrapper.unmount()
+
+    // Still seen the next time the app is opened; the captain's own isn't.
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(2))
+    await notices(wrapper)
+      .get('[aria-label="Entendido: suspensión de carla7 con Team Rex en Apertura 2027"]')
+      .trigger('click')
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
+    expect(notices(wrapper).text()).not.toContain('capitaneas')
+    expect(lines(wrapper)[0]?.[0]).toBe('Team Rex')
+  })
+
+  it('tells again when the same player is suspended for another match’s cards', async () => {
+    tells([ofBeto()])
+    const first = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(first.wrapper)).toHaveLength(1))
+    await notices(first.wrapper).get('button').trigger('click')
+    await vi.waitFor(() => expect(notices(first.wrapper).exists()).toBe(false))
+    first.wrapper.unmount()
+
+    tells([ofBeto({ fixture_id: 25 })])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
+  })
+
+  it('shows the saved ones without signal, and drops the ones that are over', async () => {
+    await writeCache('my-suspensions', [ofBeto(), ofCarla])
+    failingFetch()
+    const offline = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(offline.wrapper)).toHaveLength(2))
+    offline.wrapper.unmount()
+
+    // Beto missed his match.
+    tells([ofCarla])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
+    expect(lines(wrapper)[0]?.[0]).toBe('carla7')
+  })
+
+  it('reads a copy saved when only the user’s own were told as their own', async () => {
+    const saved = { ...own }
+    delete saved.player
+    delete saved.own
+    await writeCache('my-suspensions', [saved])
+    failingFetch()
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(lines(wrapper)).toHaveLength(1))
+    expect(lines(wrapper)[0]?.slice(0, 3)).toEqual([
+      'Team Rex',
+      'Suspensión: 1 partido · expulsión',
+      'Te pierdes el próximo partido del equipo en el torneo.',
+    ])
+  })
+})
+
 describe('App', () => {
   it('only leaves screens that need a session when it ends', async () => {
     const { router, auth } = await mountApp('/login')

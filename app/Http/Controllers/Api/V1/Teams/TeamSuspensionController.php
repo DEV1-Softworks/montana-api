@@ -57,16 +57,20 @@ class TeamSuspensionController extends Controller
     }
 
     /**
-     * The matches the signed-in user has to miss as a player, in every
-     * tournament where one of the teams they play on has a match left to
-     * play: by tournament and then by team. Each comes with the match
-     * where they earned it, so the device can tell them once of each.
-     * Always empty in the sports without cards.
+     * What the signed-in user has to be told: the matches they have to
+     * miss as a player, and the ones the players of the teams they captain
+     * do, in every tournament where one of those teams has a match left to
+     * play. By tournament, then by team and by name. Each comes with the
+     * match where it was earned, so the device can tell them once of
+     * each, and with whether it is their own. Always empty in the sports
+     * without cards.
      */
     public function getUserSuspensions(): JsonResponse
     {
         $userId = (int) Auth::id();
-        $teams = TeamMember::query()->where('user_id', $userId)->select('team_id');
+        $captained = Team::query()->where('captain_user_id', $userId)->pluck('id')->all();
+        $played = TeamMember::query()->where('user_id', $userId)->pluck('team_id')->all();
+        $teams = array_values(array_unique([...$captained, ...$played]));
 
         $toPlay = Fixture::query()
             ->whereNull('home_score')
@@ -82,7 +86,7 @@ class TeamSuspensionController extends Controller
             ->flatMap(fn (Tournament $tournament): array => array_map(fn (array $row): array => [
                 'tournament' => $tournament->only(['id', 'league_id', 'tournament_name']),
                 ...$row,
-            ], Suspensions::of($tournament)->pendingOf($userId)));
+            ], Suspensions::of($tournament)->toldTo($userId, $teams, $captained)));
 
         return response()->json(['success' => true, 'data' => $suspensions->values()], $this->successStatus);
     }
