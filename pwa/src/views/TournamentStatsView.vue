@@ -4,6 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { fetchLeagueTournaments, leagueTournamentsKey } from '@/api/leagues'
 import { fetchTournamentStats, pendingStats, tournamentStatsKey } from '@/api/playerStats'
 import { sportRules } from '@/api/sports'
+import { pendingSuspensionChanges, suspensionInWords, suspensionRule } from '@/api/suspensions'
 import { playerName } from '@/api/teams'
 import { tournamentsWithPendingChanges } from '@/api/tournaments'
 import AppAlert from '@/components/AppAlert.vue'
@@ -14,8 +15,8 @@ import { pendingEntries } from '@/lib/outbox'
 
 /**
  * A tournament's scorers and, in the sports that have them, the players
- * shown a card, over all its matches. Only as far as someone noted them:
- * nobody has to.
+ * shown a card, over all its matches, and the ones who miss their team's
+ * next match for it. Only as far as someone noted them: nobody has to.
  */
 const route = useRoute()
 const leagueId = Number(route.params.id)
@@ -52,8 +53,17 @@ const scoreTitle = computed(
 )
 
 // Only the API works the lists out, so changes waiting to be sent aren't
-// in them. Once they are sent, they are asked for again.
-const waiting = computed(() => pendingStats(pendingEntries.value, tournamentId))
+// in them. Once they are sent, they are asked for again. Where cards
+// suspend players, results count too: they say which matches were missed.
+const waiting = computed(() =>
+  rules.value.hasCards
+    ? pendingSuspensionChanges(pendingEntries.value, tournamentId)
+    : pendingStats(pendingEntries.value, tournamentId),
+)
+/** What suspends a player in this tournament; null in a sport without cards. */
+const rule = computed(() => (tournament.value ? suspensionRule(tournament.value) : null))
+/** Yellow cards add up to a suspension here, so how they are counted matters. */
+const countsYellowCards = computed(() => typeof tournament.value?.yellow_card_limit === 'number')
 
 watch(waiting, (now, before) => {
   if (now < before) {
@@ -141,6 +151,34 @@ watch(waiting, (now, before) => {
             </p>
           </template>
         </section>
+
+        <section v-if="rules.hasCards" class="card" aria-labelledby="suspended-title">
+          <h2 id="suspended-title" class="card__title">Suspendidos</h2>
+          <p v-if="(data.suspended ?? []).length === 0" class="muted">
+            Nadie está suspendido para el próximo partido de su equipo.
+          </p>
+          <template v-else>
+            <p class="muted">Se pierden el próximo partido de su equipo.</p>
+            <ul class="list">
+              <li
+                v-for="row in data.suspended"
+                :key="`${row.team.id}:${row.player.id}`"
+                class="list__item suspended"
+              >
+                <strong class="suspended__name">{{ playerName({ user: row.player }) }}</strong>
+                <span class="muted">{{ row.team.team_name }}</span>
+                <span class="suspended-note">{{ suspensionInWords(row) }}</span>
+              </li>
+            </ul>
+          </template>
+          <p v-if="rule" class="muted">
+            {{ rule }}
+            <template v-if="countsYellowCards">
+              Las dos amarillas de una expulsión no cuentan, y la cuenta empieza de nuevo en la
+              {{ rules.playoffsName }}.
+            </template>
+          </p>
+        </section>
       </ResourceBlock>
     </template>
   </section>
@@ -179,5 +217,16 @@ watch(waiting, (now, before) => {
 
 .stats__total {
   font-weight: 700;
+}
+
+.suspended {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.suspended__name {
+  overflow-wrap: anywhere;
 }
 </style>

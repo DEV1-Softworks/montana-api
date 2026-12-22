@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isProxy, reactive } from 'vue'
-import { torneoApertura } from '@/__tests__/api'
+import { aperturaWithoutLimit, torneoApertura } from '@/__tests__/api'
 import { readCache, writeCache } from '@/lib/cache'
 import type { OutboxEntry } from '@/lib/db'
 import type { NewChange } from '@/lib/outbox'
@@ -122,6 +122,7 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
         rules_url: 'https://example.com/reglamento.pdf',
         start_date: '2027-01-16',
         format: 1,
+        yellow_card_limit: 5,
         public_token: null,
         linkChange: null,
         pending: false,
@@ -200,7 +201,15 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
 
     expect(tournamentsWithPendingChanges([torneoApertura], [creation], 3)).toEqual([
       expect.objectContaining({ key: '11', pending: false }),
-      { ...clausura, key: creation.id, public_token: null, linkChange: null, pending: true },
+      {
+        ...clausura,
+        // American football has no cards, so nothing to count.
+        yellow_card_limit: null,
+        key: creation.id,
+        public_token: null,
+        linkChange: null,
+        pending: true,
+      },
     ])
   })
 
@@ -208,7 +217,16 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
     const change = queued(updateTournament(torneoApertura, clausura))
 
     expect(tournamentsWithPendingChanges([torneoApertura], [change], 3)).toEqual([
-      { ...clausura, key: '11', id: 11, public_token: null, linkChange: null, pending: true },
+      {
+        ...clausura,
+        // It had a limit as a soccer tournament: American football has none.
+        yellow_card_limit: null,
+        key: '11',
+        id: 11,
+        public_token: null,
+        linkChange: null,
+        pending: true,
+      },
     ])
   })
 
@@ -296,7 +314,7 @@ describe('keeping the saved tournaments up to date', () => {
     })
 
     await expect(savedTournaments(3)).resolves.toEqual([
-      { ...torneoApertura, ...clausura },
+      { ...torneoApertura, ...clausura, yellow_card_limit: null },
       clausuraCreated,
     ])
   })
@@ -407,5 +425,106 @@ describe('keeping the saved tournaments up to date', () => {
     await updateSavedData(queued(createTournament(3, clausura)), created(clausuraCreated))
 
     await expect(savedTournaments(3)).resolves.toEqual([torneoApertura, clausuraCreated])
+  })
+})
+
+describe('a tournament’s limit of yellow cards', () => {
+  /** Apertura as its form sends it, with the limit its responsible user picked. */
+  const withLimit = (limit: number | null | undefined): TournamentFields => ({
+    tournament_name: torneoApertura.tournament_name,
+    sport: 1,
+    description: torneoApertura.description,
+    rules_url: torneoApertura.rules_url,
+    start_date: '2027-01-16',
+    format: 1,
+    ...(limit !== undefined && { yellow_card_limit: limit }),
+  })
+
+  it('is sent as picked: a number, or null for never', () => {
+    expect(createTournament(3, withLimit(3)).body).toEqual(withLimit(3))
+    expect(updateTournament(torneoApertura, withLimit(null)).body).toEqual(withLimit(null))
+    expect(updateTournament(torneoApertura, withLimit(null)).body).toHaveProperty(
+      'yellow_card_limit',
+      null,
+    )
+  })
+
+  it('is left out when the form did not ask for it', () => {
+    expect(createTournament(3, clausura).body).not.toHaveProperty('yellow_card_limit')
+    expect(updateTournament(torneoApertura, withLimit(undefined)).body).not.toHaveProperty(
+      'yellow_card_limit',
+    )
+  })
+
+  it('shows on a tournament waiting to be created', () => {
+    const creation = queued(createTournament(3, withLimit(3)))
+
+    expect(tournamentsWithPendingChanges([], [creation], 3)).toEqual([
+      expect.objectContaining({ pending: true, sport: 1, yellow_card_limit: 3 }),
+    ])
+  })
+
+  it('shows changed, and stays as it was when a change says nothing of it', () => {
+    const picked = queued(updateTournament(torneoApertura, withLimit(null)))
+    const silent = queued(updateTournament(torneoApertura, withLimit(undefined)))
+
+    expect(tournamentsWithPendingChanges([torneoApertura], [picked], 3)).toEqual([
+      expect.objectContaining({ pending: true, yellow_card_limit: null }),
+    ])
+    expect(tournamentsWithPendingChanges([torneoApertura], [silent], 3)).toEqual([
+      expect.objectContaining({ pending: true, yellow_card_limit: 5 }),
+    ])
+  })
+
+  it('is not known of a tournament saved before the API told it', () => {
+    expect(tournamentsWithPendingChanges([aperturaWithoutLimit], [], 3)[0]).toHaveProperty(
+      'yellow_card_limit',
+      undefined,
+    )
+  })
+
+  it('is none in American football, even if a change gives one', () => {
+    const change = queued(updateTournament(torneoApertura, { ...clausura, yellow_card_limit: 4 }))
+    const creation = queued(createTournament(3, { ...clausura, yellow_card_limit: 4 }))
+
+    expect(
+      tournamentsWithPendingChanges([torneoApertura], [change, creation], 3).map(
+        (listed) => listed.yellow_card_limit,
+      ),
+    ).toEqual([null, null])
+  })
+
+  it('is kept with the saved tournament once the API takes the change', async () => {
+    await writeCache(leagueTournamentsKey(3), [torneoApertura])
+
+    await updateSavedTournaments(queued(updateTournament(torneoApertura, withLimit(3))), {
+      success: true,
+      message: 'Torneo actualizado correctamente.',
+    })
+    await expect(savedTournaments(3)).resolves.toEqual([
+      { ...torneoApertura, yellow_card_limit: 3 },
+    ])
+
+    // A change that says nothing of it leaves the saved one alone.
+    await updateSavedTournaments(
+      queued(
+        updateTournament(torneoApertura, { ...withLimit(undefined), tournament_name: 'Apertura' }),
+      ),
+      { success: true, message: 'Torneo actualizado correctamente.' },
+    )
+    await expect(savedTournaments(3)).resolves.toEqual([
+      { ...torneoApertura, tournament_name: 'Apertura', yellow_card_limit: 3 },
+    ])
+  })
+
+  it('makes a change that gives anything else as a limit not one of a tournament', () => {
+    const odd = queued({
+      ...updateTournament(torneoApertura, withLimit(3)),
+      body: { ...withLimit(3), yellow_card_limit: 'cinco' },
+    })
+
+    expect(tournamentsWithPendingChanges([torneoApertura], [odd], 3)).toEqual([
+      expect.objectContaining({ pending: false, yellow_card_limit: 5 }),
+    ])
   })
 })

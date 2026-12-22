@@ -150,6 +150,7 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | DELETE | `/api/v1/teams/{id}`                  | Yes  |
 | GET    | `/api/v1/teams/{id}/members`          | Yes  |
 | GET    | `/api/v1/teams/{id}/fixtures`         | Yes  |
+| GET    | `/api/v1/teams/{id}/suspensions`      | Yes  |
 | POST   | `/api/v1/teams/lookup`                | Yes  |
 | POST   | `/api/v1/teams/members/add`           | Yes  |
 | POST   | `/api/v1/teams/members/drop`          | Yes  |
@@ -193,12 +194,12 @@ A team plays one sport: `sport` is required on both, with a code from [Sports](#
 
 ### Sports
 
-Montana runs two sports. Every team and every tournament has one, and a team only gets into a tournament of its own. The tournament's sport decides how its results, standings, playoffs and [players' numbers](#scorers-and-cards) work:
+Montana runs two sports. Every team and every tournament has one, and a team only gets into a tournament of its own. The tournament's sport decides how its results, standings, playoffs and [players' numbers](#scorers-and-cards) work, and whether it has [suspensions](#suspensions):
 
-| `sport` | Sport             | Scores are | Win, draw (standings) | A no-show loses | A playoff tie that is level              | Playoffs are called | Players can be noted with |
-|---------|-------------------|------------|-----------------------|-----------------|------------------------------------------|---------------------|---------------------------|
-| `1`     | Soccer            | goals      | 3, 1 points           | 3-0             | Needs the penalties                      | "liguilla"          | Goals and cards           |
-| `2`     | American football | points     | 2, 1 points           | 1-0             | Refused: the score includes the overtime | "postemporada"      | Points                    |
+| `sport` | Sport             | Scores are | Win, draw (standings) | A no-show loses | A playoff tie that is level              | Playoffs are called | Players can be noted with | Cards suspend players |
+|---------|-------------------|------------|-----------------------|-----------------|------------------------------------------|---------------------|---------------------------|-----------------------|
+| `1`     | Soccer            | goals      | 3, 1 points           | 3-0             | Needs the penalties                      | "liguilla"          | Goals and cards           | Yes                   |
+| `2`     | American football | points     | 2, 1 points           | 1-0             | Refused: the score includes the overtime | "postemporada"      | Points                    | No: it has no cards   |
 
 - In American football a draw counts as half a win, which is how its tables are ranked.
 - Everything else is the same for both: the formats, the tie-breakers of the standings, and how the playoffs are laid out.
@@ -312,7 +313,7 @@ Creating and updating take `league_name` and `address` (up to 255 characters eac
 
 A tournament belongs to one league, and only that league's responsible user may create, change or delete its tournaments.
 
-- Creating and updating take these fields, all required:
+- Creating and updating take these fields, all required but the last:
 
   | Field             | Value                                                                                   |
   |-------------------|-----------------------------------------------------------------------------------------|
@@ -322,8 +323,11 @@ A tournament belongs to one league, and only that league's responsible user may 
   | `rules_url`       | An `https://` link to the rules, up to 255 characters                                   |
   | `start_date`      | The day it starts, `2027-01-16`. It may be in the past, for a tournament under way      |
   | `format`          | `1` every team plays every other once, `2` every team plays every other home and away   |
+  | `yellow_card_limit` | Soccer only, optional: how many yellow cards [suspend](#suspensions) a player, `2` to `10`, or `null` for never |
 
 - Tournaments created before `start_date` and `format` existed answer `null` in both until someone edits them.
+- A soccer tournament created without `yellow_card_limit` gets `5`, and so did the ones that existed before there was one. Updating without it keeps the limit the tournament has. It can change at any time, with matches played too: the suspensions are worked out again with the new one.
+- An American football tournament has no cards, so its `yellow_card_limit` is always `null`: one sent for it isn't kept. A tournament that changes to American football loses its limit, and one that changes to soccer without sending one gets `5`.
 - The format codes are defined in `App\Enums\TournamentFormat`, and the web app keeps the same list in `pwa/src/api/tournamentFormats.ts`: change both together, and never renumber a code, because saved tournaments keep theirs.
 - `POST` answers with the new tournament under `data`, as the list returns it, so clients learn its id.
 - Every tournament also has `public_token`: `null`, or what its [public link](#public-link) ends in while it is shared. It is never taken from the request.
@@ -522,7 +526,7 @@ Noting who scored, and who was shown a card, is optional. A result never needs i
       "players": [
         {
           "id": 12, "name": "Ana López", "first_name": "Ana", "last_name": "López",
-          "scores": 2, "yellow_cards": 1, "red_card": false
+          "scores": 2, "yellow_cards": 1, "red_card": false, "suspended": false
         }
       ]
     },
@@ -533,6 +537,7 @@ Noting who scored, and who was shown a card, is optional. A result never needs i
 
 - The league's responsible user gets every player in both rosters, the ones with nothing noted too, to pick from. Anyone else gets only the players with something noted.
 - Players go by the names in their profile, never by their email.
+- `suspended` says whether the player had to miss this match (see [Suspensions](#suspensions)). They can be noted all the same: the API doesn't know who was on the field, and it shows whoever notes the match that someone played who shouldn't have. It is always `false` in American football.
 
 `GET /api/v1/tournaments/{id}/stats` adds up the whole tournament, playoffs included:
 
@@ -553,6 +558,14 @@ Noting who scored, and who was shown a card, is optional. A result never needs i
       "yellow_cards": 3,
       "red_cards": 1
     }
+  ],
+  "suspended": [
+    {
+      "player": { "id": 31, "name": "Beto Ruiz", "first_name": "Beto", "last_name": "Ruiz" },
+      "team": { "id": 8, "team_name": "Halcones" },
+      "matches": 1,
+      "reasons": ["sent_off"]
+    }
   ]
 }
 ```
@@ -561,8 +574,48 @@ Noting who scored, and who was shown a card, is optional. A result never needs i
 - `cards` go by red cards, then by yellow ones, then by name. `red_cards` counts the direct ones. It is always empty in American football.
 - Only the matches where somebody noted the players count, so the lists can hold less than the standings' totals.
 - A player who was noted with two teams of the tournament is listed once for each.
-- The cards are only counted: the API doesn't suspend anyone.
-- Both are worked out each time, by `App\Support\PlayerStats`.
+- `suspended` are the players who miss their team's next match, by team and then by name (see [Suspensions](#suspensions)). It is always empty in American football.
+- All of it is worked out each time, by `App\Support\PlayerStats`.
+
+### Suspensions
+
+Soccer only. In a soccer tournament, the cards [noted in its matches](#scorers-and-cards) say who has to miss their team's next match. American football has no cards, so nobody is ever suspended in it: its lists are always empty and its tournaments have no limit.
+
+| Why                                          | `reasons`      | Matches missed |
+|----------------------------------------------|----------------|----------------|
+| Sent off: a direct red card, or two yellow cards in a match | `sent_off`     | 1              |
+| Reached the tournament's `yellow_card_limit` over several matches | `yellow_cards` | 1, and 1 more each time the limit is reached again |
+
+- The limit is the tournament's own `yellow_card_limit` ([Tournaments](#tournaments)): `5` unless its responsible user picks another, and with `null` yellow cards never add up to a suspension.
+- Only a single yellow card in a match counts towards the limit. The two of a player sent off for them don't; the one shown before a direct red card does.
+- A player with two reasons at once (the yellow card that reaches the limit, then a direct red) misses two matches: `matches` is `2`, and `reasons` has both.
+- The count of yellow cards starts again when a team gets to the [playoffs](#playoffs). A match still to be missed is missed there.
+- A suspension is for the tournament it was earned in, and for the team the player was noted with.
+- A match is missed once the team's next match, in the order they are played, has a result: a match the rival didn't show up to counts, a [postponed](#postponed-matches) one doesn't until it is played. The API doesn't know who was on the field, so it never refuses a result or a player's goals because of a suspension: it tells who should sit out, and marks them in the match (`suspended`).
+- Only the cards somebody noted count. Noting them is optional, so a tournament where nobody does has no suspensions.
+- A player dropped from their team isn't listed, nor is a team with no match left to play in the tournament.
+- Nothing is stored: `App\Support\Suspensions` works them out each time, so correcting a match's cards or results, or the limit, corrects them too.
+
+| Endpoint                              | Who may call it    |
+|---------------------------------------|--------------------|
+| `GET /api/v1/tournaments/{id}/stats`  | Any signed-in user |
+| `GET /api/v1/teams/{id}/suspensions`  | Any signed-in user |
+
+The tournament's list is the `suspended` of its [stats](#scorers-and-cards). `GET /api/v1/teams/{id}/suspensions` is the same for one team, in every tournament where it has a match left to play, by tournament and then by name:
+
+```json
+[
+  {
+    "tournament": { "id": 11, "league_id": 3, "tournament_name": "Apertura 2027" },
+    "player": { "id": 31, "name": "Beto Ruiz", "first_name": "Beto", "last_name": "Ruiz" },
+    "matches": 1,
+    "reasons": ["sent_off"]
+  }
+]
+```
+
+- A team with nobody suspended gets an empty list, as every American football team does. One that doesn't exist, or was deleted, gets `404` ("No se encontró el equipo.").
+- A tournament that was deleted, or whose league was, isn't listed.
 
 ### Playoffs
 
@@ -775,20 +828,20 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/`                 | Signed in  | Home: greeting (`GET /user`), then an "Avisos" card when a match of the user's teams was moved or postponed (`GET /user/moved-fixtures`): what changed ("Cambió de día y hora", or "Pospuesto"), where it is now ("Por reprogramar" while it is postponed) and where it was, each with an "Entendido" button that puts it away on this device until the match moves again. Below, the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
 | `/app/profile`          | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
 | `/app/teams/new`        | Signed in  | Create a team, which the user captains: its name, sport and foundation date (`POST /teams`), with or without signal |
-| `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. A match of a two-legged tie says which it is ("Semifinales, ida"). One still to be played that was moved says what changed and where it was ("Cambió de día. Antes: sábado, 16 de enero · 18:30"). The postponed ones are listed apart, under "Pospuestos", with the day they had: they are never the next match. Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
+| `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. A match of a two-legged tie says which it is ("Semifinales, ida"). One still to be played that was moved says what changed and where it was ("Cambió de día. Antes: sábado, 16 de enero · 18:30"). The postponed ones are listed apart, under "Pospuestos", with the day they had: they are never the next match. Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. A soccer team with players who miss its next match for their cards lists them under "Suspendidos", each with how many matches and why ("1 partido · expulsión") and the tournament it is in, which opens its lists (`GET /teams/{id}/suspensions`); an American football team is never asked for them. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
 | `/app/teams/{id}/edit`  | The team's captain | Change a team's name, sport and foundation date (`PUT /teams/{id}`) or delete it, after confirming (`DELETE /teams/{id}`), with or without signal. Anyone else is told that only the captain can |
 | `/app/leagues/new`      | Signed in  | Create a league, which the user becomes responsible for: its name, address and coordinates, pasted as maps apps copy them, with a link to check them on the map (`POST /leagues`), with or without signal |
 | `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their start date, format and rules (`GET /leagues/{id}/tournaments`). Each tournament opens its teams and fixtures. The league's responsible user can edit the league, and create and edit its tournaments, from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
 | `/app/leagues/{id}/edit` | The league's responsible user | Change a league (`PUT /leagues/{id}`) or delete it, after confirming (`DELETE /leagues/{id}`), with or without signal. Anyone else is told that only the responsible user can |
-| `/app/leagues/{id}/tournaments/new` | The league's responsible user | Create a tournament in the league: its name, sport, a description, its start date and format, and an `https://` link to its rules (`POST /leagues/{id}/tournaments`), with or without signal |
-| `/app/leagues/{id}/tournaments/{tournamentId}` | Signed in | A tournament: its description, start date, format, rules and teams by name (`GET /tournaments/{id}/teams`). The league's responsible user can add a team found by its captain's email (`POST /teams/lookup`, which needs a connection, then `POST /tournaments/{id}/teams`) and remove one, after confirming (`DELETE /tournaments/{id}/teams/{teamId}`). Adding and removing work with or without signal: a team waiting to be added shows as "Por enviar". Once the tournament has fixtures it opens them, the standings and the scorers, and its teams can't change. The responsible user can create its public link and turn it off, after confirming (`PUT` and `DELETE /tournaments/{id}/public-link`), with or without signal: only the API makes the link, so without signal it appears once it returns. While the tournament is shared, anyone looking at it can copy the link or send it with the phone's share sheet |
+| `/app/leagues/{id}/tournaments/new` | The league's responsible user | Create a tournament in the league: its name, sport, a description, its start date and format, and an `https://` link to its rules (`POST /leagues/{id}/tournaments`), with or without signal. A soccer tournament is also asked how many yellow cards suspend a player ("Amarillas para suspender": 2 to 10, five unless changed, or "Nunca"); an American football one isn't, and nothing is sent for it |
+| `/app/leagues/{id}/tournaments/{tournamentId}` | Signed in | A tournament: its description, start date, format, rules and teams by name (`GET /tournaments/{id}/teams`). A soccer one says what suspends a player ("Suspensiones: un partido por expulsión, y uno cada 5 amarillas acumuladas."). The league's responsible user can add a team found by its captain's email (`POST /teams/lookup`, which needs a connection, then `POST /tournaments/{id}/teams`) and remove one, after confirming (`DELETE /tournaments/{id}/teams/{teamId}`). Adding and removing work with or without signal: a team waiting to be added shows as "Por enviar". Once the tournament has fixtures it opens them, the standings and the scorers, and its teams can't change. The responsible user can create its public link and turn it off, after confirming (`PUT` and `DELETE /tournaments/{id}/public-link`), with or without signal: only the API makes the link, so without signal it appears once it returns. While the tournament is shared, anyone looking at it can copy the link or send it with the phone's share sheet |
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures` | Signed in | A tournament's matches, round by round, with their results and the team that rests in each (`GET /tournaments/{id}/fixtures`). A match still to be played that was moved says what changed and where it was. A postponed one says "Por reprogramar" in place of its day, and when it was going to be played; the responsible user gets "Reprogramar" for it, and can't record its result until it has a day. It opens the standings and the tournament's scorers. Each match that was played opens its goals and cards: for the league's responsible user always, and for anyone else once something was noted (`has_stats`). The league's responsible user can create them all with one tap (`POST /tournaments/{id}/fixtures`), edit each one, record its result, and delete them all while none has a result, after confirming (`DELETE /tournaments/{id}/fixtures`), with or without signal. Only the API can draw them, so without signal they appear once it returns. Once every match has a result, the responsible user can create the playoffs, choosing how many teams go on, whether each tie is one match or two (with the final as one match or two as well), and whether there is a match for third place (`POST /tournaments/{id}/playoffs`), and delete them while none has a result (`DELETE` on the same address). They are listed first, with the champion once there is one. In a tie of two matches each says whether it is the "Ida" or the "Vuelta", and the second shows the score over both and who won ("Global: 3 – 2. Gana Team Rex.") |
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/edit` | The league's responsible user | Change a match's day, time and field (`PUT /tournaments/{id}/fixtures/{fixtureId}`), with or without signal. It says that the teams are told when a match is moved. A match without a result can be postponed from here with one tap (`PUT /tournaments/{id}/fixtures/{fixtureId}/postponement`), with or without signal. For a postponed match the screen is "Reprogramar partido": saving its new day puts it back in the calendar, and saving the day it had leaves it as it was going to be played. Anyone else is told that only the responsible user can |
 | `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/result` | The league's responsible user | Record or correct a match's score, or the team that didn't show up (`PUT /tournaments/{id}/fixtures/{fixtureId}/result`), with the penalties when a playoff tie is level, and take it back, after confirming (`DELETE` on the same address), with or without signal. The second leg of a tie shows how the first one ended, and is level or not by the score over both. A postponed match has no form: it says to reschedule it first. Anyone else is told that only the responsible user can |
-| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/stats` | Signed in | A match's goals and cards, team by team (`GET /tournaments/{id}/fixtures/{fixtureId}/stats`). The league's responsible user gets both rosters and notes each player's goals and card, as many or as few as they want, with or without signal (`PUT` on the same address); a team's players can't add up to more than it scored. Anyone else reads what was noted ("2 goles · amarilla"). In American football it is "Puntos por jugador", without cards |
-| `/app/leagues/{id}/tournaments/{tournamentId}/stats` | Signed in | The tournament's scorers, and in soccer its cards, each player with their team (`GET /tournaments/{id}/stats`). Only the API adds them up, so it says when changes are still waiting to be sent, and refreshes once they are |
+| `/app/leagues/{id}/tournaments/{tournamentId}/fixtures/{fixtureId}/stats` | Signed in | A match's goals and cards, team by team (`GET /tournaments/{id}/fixtures/{fixtureId}/stats`). The league's responsible user gets both rosters and notes each player's goals and card, as many or as few as they want, with or without signal (`PUT` on the same address); a team's players can't add up to more than it scored. Anyone else reads what was noted ("2 goles · amarilla"). In soccer, a player who had to miss the match for their cards is marked "Suspendido para este partido", and can be noted all the same. In American football it is "Puntos por jugador", without cards or suspended players |
+| `/app/leagues/{id}/tournaments/{tournamentId}/stats` | Signed in | The tournament's scorers, and in soccer its cards, each player with their team (`GET /tournaments/{id}/stats`). In soccer it also lists under "Suspendidos" who misses their team's next match, with how many matches and why, and says what suspends a player in the tournament; American football has neither. Only the API works them out, so it says when changes are still waiting to be sent (in soccer, results too: they say which matches were missed), and refreshes once they are |
 | `/app/leagues/{id}/tournaments/{tournamentId}/standings` | Signed in | The tournament's table (`GET /tournaments/{id}/standings`). Only the API works it out, so it says when results are still waiting to be sent, and refreshes once they are. The column for what a team scored less what it let in (`score_difference`) is headed "DG" in soccer and "AVG", the average, in American football |
-| `/app/leagues/{id}/tournaments/{tournamentId}/edit` | The league's responsible user | Change a tournament (`PUT /tournaments/{id}`) or delete it, after confirming (`DELETE /tournaments/{id}`), with or without signal. Its sport can't change while it has teams, nor its start date and format while it has fixtures. Anyone else is told that only the responsible user can |
+| `/app/leagues/{id}/tournaments/{tournamentId}/edit` | The league's responsible user | Change a tournament (`PUT /tournaments/{id}`) or delete it, after confirming (`DELETE /tournaments/{id}`), with or without signal. Its sport can't change while it has teams, nor its start date and format while it has fixtures; a soccer tournament's "Amarillas para suspender" can change at any time. Anyone else is told that only the responsible user can |
 
 The screens of a tournament word things as its [sport](#sports) does: goals or points, "liguilla" or "postemporada", and penalties and cards only in soccer. Teams and tournaments show their sport wherever they are listed.
 

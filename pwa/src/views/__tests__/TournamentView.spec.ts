@@ -1,6 +1,15 @@
 import type { VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ana, fakeApi, ligaNorte, ok, rexHalcones, teamRex, torneoApertura } from '@/__tests__/api'
+import {
+  ana,
+  aperturaWithoutLimit,
+  fakeApi,
+  ligaNorte,
+  ok,
+  rexHalcones,
+  teamRex,
+  torneoApertura,
+} from '@/__tests__/api'
 import { mountApp } from '@/__tests__/app'
 import { failingFetch, jsonResponse, setDeviceOnline, settle } from '@/__tests__/helpers'
 import type { Tournament } from '@/api/leagues'
@@ -387,6 +396,51 @@ describe('TournamentView, sports', () => {
     const wrapper = await open()
 
     await vi.waitFor(() => expect(wrapper.get('.intro').text()).toContain('Fútbol americano'))
+  })
+
+  it('says what suspends a player in a soccer tournament', async () => {
+    apertura()
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(wrapper.get('.intro').text()).toContain(
+        'Suspensiones: un partido por expulsión, y uno cada 5 amarillas acumuladas.',
+      ),
+    )
+  })
+
+  it('says so when its yellow cards never add up to a suspension', async () => {
+    apertura({
+      '/leagues/3/tournaments': () => ok([{ ...torneoApertura, yellow_card_limit: null }]),
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(wrapper.get('.intro').text()).toContain(
+        'Suspensiones: un partido por expulsión. Las amarillas no se acumulan.',
+      ),
+    )
+  })
+
+  it('says nothing of suspensions in American football', async () => {
+    apertura({
+      '/leagues/3/tournaments': () =>
+        ok([{ ...torneoApertura, sport: 2, yellow_card_limit: null }]),
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.get('.intro').text()).toContain('Fútbol americano'))
+    await settle()
+    expect(wrapper.text()).not.toContain('Suspensiones')
+    expect(wrapper.text()).not.toContain('amarillas')
+  })
+
+  it('says nothing of them for a tournament saved before the API told its limit', async () => {
+    apertura({ '/leagues/3/tournaments': () => ok([aperturaWithoutLimit]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.get('.intro').text()).toContain('Fútbol soccer'))
+    expect(wrapper.text()).not.toContain('Suspensiones')
   })
 
   it('only offers to add the teams that play it', async () => {

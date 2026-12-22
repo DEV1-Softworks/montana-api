@@ -23,6 +23,9 @@ class Tournament extends Model
     /** How long a public link's token is. Too long to guess: 36 to the 32nd. */
     public const PUBLIC_TOKEN_LENGTH = 32;
 
+    /** The yellow cards that suspend a player, unless the tournament says otherwise. */
+    public const DEFAULT_YELLOW_CARD_LIMIT = 5;
+
     protected $fillable = [
         'league_id',
         'tournament_name',
@@ -31,6 +34,7 @@ class Tournament extends Model
         'rules_url',
         'start_date',
         'format',
+        'yellow_card_limit',
     ];
 
     // How its playoffs are played is set when they are made, never by a
@@ -47,10 +51,29 @@ class Tournament extends Model
             'start_date' => 'date:Y-m-d',
             'format' => TournamentFormat::class,
             'sport' => Sport::class,
+            'yellow_card_limit' => 'integer',
             'playoff_legs' => 'integer',
             'playoff_final_legs' => 'integer',
             'playoff_third_place' => 'boolean',
         ];
+    }
+
+    /**
+     * How many yellow cards suspend a player (yellow_card_limit) only
+     * means something in a sport with cards: in any other it is null,
+     * however the tournament is saved. A new tournament of a sport with
+     * cards that doesn't say starts with the usual limit; null there
+     * means that yellow cards never add up to a suspension.
+     */
+    protected static function booted(): void
+    {
+        static::saving(function (self $tournament): void {
+            if (! $tournament->sport?->hasCards()) {
+                $tournament->yellow_card_limit = null;
+            } elseif (! $tournament->exists && ! array_key_exists('yellow_card_limit', $tournament->getAttributes())) {
+                $tournament->yellow_card_limit = self::DEFAULT_YELLOW_CARD_LIMIT;
+            }
+        });
     }
 
     /**

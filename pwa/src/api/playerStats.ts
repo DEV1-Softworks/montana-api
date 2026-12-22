@@ -6,6 +6,7 @@ import { isRecord } from '@/lib/records'
 import { fixtureName, fixturesKey, type Fixture, type FixtureTeam } from './fixtures'
 import type { PublicUser } from './profile'
 import { sportRules, type SportRules } from './sports'
+import type { SuspendedPlayer } from './suspensions'
 
 /**
  * Who scored in a match and who was shown a card. Noting it is optional:
@@ -23,7 +24,13 @@ export interface PlayerNotes {
   red_card: boolean
 }
 
-export interface StatsPlayer extends PublicUser, PlayerNotes {}
+export interface StatsPlayer extends PublicUser, PlayerNotes {
+  /**
+   * Whether they had to miss this match for their cards (see suspensions).
+   * Missing from copies saved before the API told.
+   */
+  suspended?: boolean
+}
 
 export interface StatsTeam extends FixtureTeam {
   /** In alphabetical order. */
@@ -65,6 +72,12 @@ export interface CardedPlayer {
 export interface TournamentStats {
   scorers: Scorer[]
   cards: CardedPlayer[]
+  /**
+   * The ones who miss their team's next match for their cards. Always
+   * empty in a sport without cards. Missing from copies saved before the
+   * API told.
+   */
+  suspended?: SuspendedPlayer[]
 }
 
 /** Where what was noted of a match's players is saved on the device. */

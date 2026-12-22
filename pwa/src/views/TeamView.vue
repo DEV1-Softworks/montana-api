@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { CURRENT_USER_KEY, fetchCurrentUser, lookUpUser, type PublicUser } from '@/api/profile'
-import { sportName } from '@/api/sports'
+import { sportName, sportRules } from '@/api/sports'
+import { fetchTeamSuspensions, teamSuspensionsKey } from '@/api/suspensions'
 import { fetchTeamFixtures, teamFixturesKey } from '@/api/teamFixtures'
 import {
   addPlayer,
@@ -26,6 +27,7 @@ import AppTextField from '@/components/AppTextField.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import TeamFixturesCard from '@/components/TeamFixturesCard.vue'
+import TeamSuspensionsCard from '@/components/TeamSuspensionsCard.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { isOnline } from '@/lib/connectivity'
 import { errorMessage, firstFieldErrors } from '@/lib/errors'
@@ -69,6 +71,25 @@ const shownTeam = computed(() => {
 
   return saved ? (teamsWithPendingChanges([saved], pendingEntries.value)[0] ?? null) : saved
 })
+
+// Its players who miss its next match for their cards. Only asked for in
+// a sport that has cards: in any other nobody is ever suspended.
+const suspensions = useAccountResource(teamSuspensionsKey(teamId), (token) =>
+  fetchTeamSuspensions(token, teamId),
+)
+const hasCards = computed(
+  () => Boolean(shownTeam.value) && sportRules(shownTeam.value?.sport).hasCards,
+)
+
+watch(
+  hasCards,
+  (has) => {
+    if (has) {
+      void suspensions.load()
+    }
+  },
+  { immediate: true },
+)
 
 const collator = new Intl.Collator('es-MX', { sensitivity: 'base' })
 
@@ -236,9 +257,12 @@ async function leave(): Promise<void> {
       <p v-else class="muted">No encontramos este equipo.</p>
     </ResourceBlock>
 
-    <DataFreshness :resources="[team, members, fixtures, myTeams, me]" />
+    <DataFreshness
+      :resources="[team, members, fixtures, myTeams, me, ...(hasCards ? [suspensions] : [])]"
+    />
 
     <TeamFixturesCard v-if="shownTeam !== null" :team-id="teamId" :fixtures="fixtures" />
+    <TeamSuspensionsCard v-if="hasCards" :suspensions="suspensions" />
 
     <section v-if="shownTeam !== null" class="card" aria-labelledby="players-title">
       <h2 id="players-title" class="card__title">Jugadores</h2>
