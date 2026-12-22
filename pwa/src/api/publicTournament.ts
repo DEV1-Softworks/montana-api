@@ -2,15 +2,18 @@ import { request } from '@/lib/http'
 import type { Fixture } from './fixtures'
 import type { Tournament } from './leagues'
 import type { Standing } from './standings'
+import type { ListedSuspension } from './suspensions'
 
 /**
  * A tournament as anyone with its public link sees it, account or not: what
- * it is, its matches and its table. Nothing of its players.
+ * it is, its matches, its table and, in the sports with cards, who misses
+ * their team's next match. Nothing else of its players, and of those only
+ * what they are called.
  */
 export interface PublicTournament {
   tournament: Pick<
     Tournament,
-    'tournament_name' | 'description' | 'rules_url' | 'start_date' | 'format'
+    'tournament_name' | 'description' | 'rules_url' | 'start_date' | 'format' | 'yellow_card_limit'
   > & {
     /** A code from sports. */
     sport: number
@@ -19,6 +22,11 @@ export interface PublicTournament {
   fixtures: Fixture[]
   /** Empty until the tournament has fixtures. */
   standings: Standing[]
+  /**
+   * By team and then by name; always empty in the sports without cards.
+   * Missing in a copy saved before the API told them.
+   */
+  suspended?: ListedSuspension[]
 }
 
 /** Where a shared tournament is saved on the device, to show it without signal. */

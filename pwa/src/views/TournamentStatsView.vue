@@ -4,12 +4,13 @@ import { RouterLink, useRoute } from 'vue-router'
 import { fetchLeagueTournaments, leagueTournamentsKey } from '@/api/leagues'
 import { fetchTournamentStats, pendingStats, tournamentStatsKey } from '@/api/playerStats'
 import { sportRules } from '@/api/sports'
-import { pendingSuspensionChanges, suspensionInWords, suspensionRule } from '@/api/suspensions'
+import { pendingSuspensionChanges, suspensionRule } from '@/api/suspensions'
 import { playerName } from '@/api/teams'
 import { tournamentsWithPendingChanges } from '@/api/tournaments'
 import AppAlert from '@/components/AppAlert.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
+import SuspendedPlayersList from '@/components/SuspendedPlayersList.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { pendingEntries } from '@/lib/outbox'
 
@@ -159,17 +160,7 @@ watch(waiting, (now, before) => {
           </p>
           <template v-else>
             <p class="muted">Se pierden el próximo partido de su equipo.</p>
-            <ul class="list">
-              <li
-                v-for="row in data.suspended"
-                :key="`${row.team.id}:${row.player.id}`"
-                class="list__item suspended"
-              >
-                <strong class="suspended__name">{{ playerName({ user: row.player }) }}</strong>
-                <span class="muted">{{ row.team.team_name }}</span>
-                <span class="suspended-note">{{ suspensionInWords(row) }}</span>
-              </li>
-            </ul>
+            <SuspendedPlayersList :suspended="data.suspended ?? []" />
           </template>
           <p v-if="rule" class="muted">
             {{ rule }}
@@ -217,16 +208,5 @@ watch(waiting, (now, before) => {
 
 .stats__total {
   font-weight: 700;
-}
-
-.suspended {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-}
-
-.suspended__name {
-  overflow-wrap: anywhere;
 }
 </style>

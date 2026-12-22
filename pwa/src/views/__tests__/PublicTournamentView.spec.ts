@@ -5,6 +5,7 @@ import { failingFetch, jsonResponse, sentHeaders, settle } from '@/__tests__/hel
 import type { Fixture } from '@/api/fixtures'
 import type { PublicTournament } from '@/api/publicTournament'
 import type { Standing } from '@/api/standings'
+import type { ListedSuspension } from '@/api/suspensions'
 import { readCache, writeCache } from '@/lib/cache'
 
 const TOKEN = 'k3x9v2m7q1w8e5r4t6y0u3i9o2p5a7s1'
@@ -320,5 +321,134 @@ describe('PublicTournamentView', () => {
 
     await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Clausura 2027'))
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('PublicTournamentView, suspended players', () => {
+  /** As the public link sends them: one name each, and nothing else. */
+  const suspended: ListedSuspension[] = [
+    {
+      player: { name: 'beto99' },
+      team: { id: 7, team_name: 'Team Rex' },
+      matches: 1,
+      reasons: ['sent_off'],
+    },
+    {
+      player: { name: 'Carla Ruiz' },
+      team: { id: 8, team_name: 'Halcones' },
+      matches: 2,
+      reasons: ['sent_off', 'yellow_cards'],
+    },
+  ]
+  const soccer = (limit: number | null, listed = suspended): PublicTournament => ({
+    ...apertura,
+    tournament: { ...apertura.tournament, yellow_card_limit: limit },
+    suspended: listed,
+  })
+  const section = (wrapper: Wrapper) => wrapper.find('[aria-labelledby="suspended-title"]')
+  const listed = (wrapper: Wrapper) =>
+    section(wrapper)
+      .findAll('li')
+      .map((row) => row.findAll(':scope > *').map((line) => line.text()))
+
+  it('lists who misses their team’s next match, to someone without an account', async () => {
+    const fetchMock = shares(soccer(5))
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(section(wrapper).exists()).toBe(true))
+    expect(section(wrapper).get('h2').text()).toBe('Suspendidos')
+    expect(section(wrapper).text()).toContain(
+      'Se pierden el próximo partido de su equipo, por sus tarjetas.',
+    )
+    expect(listed(wrapper)).toEqual([
+      ['beto99', 'Team Rex', '1 partido · expulsión'],
+      ['Carla Ruiz', 'Halcones', '2 partidos · expulsión y acumulación de amarillas'],
+    ])
+    // Names, and nothing to open: nobody here has a page of their own.
+    expect(section(wrapper).findAll('a')).toHaveLength(0)
+    // Between the table and the matches.
+    expect(wrapper.findAll('section.card h2').map((title) => title.text())).toEqual([
+      'Tabla de posiciones',
+      'Suspendidos',
+      'Jornada 1',
+      'Jornada 2',
+      '¿Organizas una liga o tienes un equipo?',
+    ])
+    // Still one request, without a session.
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(sentHeaders(fetchMock).Authorization).toBeUndefined()
+  })
+
+  it('says what suspends a player in the tournament', async () => {
+    shares(soccer(3))
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.find('h1').exists()).toBe(true))
+    expect(wrapper.get('header').text()).toContain(
+      'Suspensiones: un partido por expulsión, y uno cada 3 amarillas acumuladas.',
+    )
+  })
+
+  it('says so when yellow cards never add up', async () => {
+    shares(soccer(null))
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.find('h1').exists()).toBe(true))
+    expect(wrapper.get('header').text()).toContain(
+      'Suspensiones: un partido por expulsión. Las amarillas no se acumulan.',
+    )
+  })
+
+  it('has no card while nobody is suspended, and still says the rule', async () => {
+    shares(soccer(5, []))
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(roundsOf(wrapper)).toHaveLength(2))
+    expect(section(wrapper).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Suspendidos')
+    expect(wrapper.get('header').text()).toContain('uno cada 5 amarillas acumuladas')
+  })
+
+  it('shows nothing of it in American football, whatever the API sends', async () => {
+    shares({
+      ...apertura,
+      tournament: { ...apertura.tournament, sport: 2, yellow_card_limit: 5 },
+      suspended,
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(roundsOf(wrapper)).toHaveLength(2))
+    expect(wrapper.text()).toContain('Fútbol americano')
+    expect(section(wrapper).exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/uspen|amarilla|expulsi|beto99|Carla/)
+  })
+
+  it('opens a copy saved before the link told who is suspended', async () => {
+    // The tournament of the first tests has neither the limit nor the list.
+    await writeCache(KEY, apertura)
+    failingFetch()
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(roundsOf(wrapper)).toHaveLength(2))
+    expect(section(wrapper).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Suspensiones')
+  })
+
+  it('shows the saved list without signal, and the new one once there is some', async () => {
+    await writeCache(KEY, soccer(5))
+    failingFetch()
+    const offline = await open()
+
+    await vi.waitFor(() => expect(listed(offline)).toHaveLength(2))
+    expect(offline.text()).toContain('Mostrando la información guardada')
+    offline.unmount()
+
+    // Beto missed his match: only Carla is left.
+    shares(soccer(5, [suspended[1]!]))
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(listed(wrapper)).toHaveLength(1))
+    expect(listed(wrapper)[0]?.[0]).toBe('Carla Ruiz')
+    await expect(readCache(KEY)).resolves.toMatchObject({ data: { suspended: [suspended[1]] } })
   })
 })

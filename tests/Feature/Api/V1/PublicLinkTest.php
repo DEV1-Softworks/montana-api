@@ -2,13 +2,16 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\Sport;
 use App\Enums\TournamentFormat;
 use App\Models\Fixture;
 use App\Models\League;
+use App\Models\Profile;
 use App\Models\Team;
 use App\Models\Tournament;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -294,6 +297,7 @@ class PublicLinkTest extends TestCase
                         'rules_url' => 'https://example.com/reglamento.pdf',
                         'start_date' => '2027-01-16',
                         'format' => 1,
+                        'yellow_card_limit' => 5,
                         'league_name' => 'Liga Norte',
                     ],
                     'fixtures' => [[
@@ -333,6 +337,7 @@ class PublicLinkTest extends TestCase
                             'points' => 0,
                         ],
                     ],
+                    'suspended' => [],
                 ],
             ]);
     }
@@ -345,10 +350,11 @@ class PublicLinkTest extends TestCase
         $this->getJson($this->publicUrl($token))
             ->assertOk()
             ->assertJsonPath('data.fixtures', [])
-            ->assertJsonPath('data.standings', []);
+            ->assertJsonPath('data.standings', [])
+            ->assertJsonPath('data.suspended', []);
     }
 
-    public function test_the_link_shows_nothing_of_the_players(): void
+    public function test_the_link_shows_nothing_of_the_players_who_are_not_suspended(): void
     {
         $scorer = User::factory()->create(['name' => 'Goleadora Secreta']);
         $this->rex->members()->create(['user_id' => $scorer->id]);
@@ -362,6 +368,142 @@ class PublicLinkTest extends TestCase
         $this->assertStringNotContainsString('has_stats', $body);
         $this->assertStringNotContainsString($this->responsible->email, $body);
         $this->assertStringNotContainsString('public_token', $body);
+    }
+
+    /**
+     * Team Rex's next match, still to be played: without one, nobody has
+     * a match to miss.
+     */
+    private function matchToPlay(): Fixture
+    {
+        return $this->tournament->fixtures()->create([
+            'round' => 2,
+            'home_team_id' => $this->halcones->id,
+            'away_team_id' => $this->rex->id,
+            'match_date' => '2027-01-23',
+        ]);
+    }
+
+    public function test_the_link_shows_who_is_suspended_by_name_alone(): void
+    {
+        $beto = User::factory()->create(['name' => 'beto99', 'email' => 'beto@secreto.test']);
+        $carla = User::factory()->create(['name' => 'carla7', 'email' => 'carla@secreto.test']);
+        Profile::factory()->for($carla)->create(['first_name' => 'Carla', 'last_name' => 'Ruiz', 'phone' => '8112345678']);
+        $this->rex->members()->createMany([['user_id' => $beto->id], ['user_id' => $carla->id]]);
+        $played = $this->playedMatch();
+        $played->players()->create(['team_id' => $this->rex->id, 'user_id' => $beto->id, 'scores' => 2, 'red_card' => true]);
+        $played->players()->create(['team_id' => $this->rex->id, 'user_id' => $carla->id, 'yellow_cards' => 2]);
+        $this->matchToPlay();
+        $token = $this->share();
+        $this->signOut();
+
+        $response = $this->getJson($this->publicUrl($token))->assertOk();
+
+        $response->assertJsonPath('data.suspended', [
+            [
+                'player' => ['name' => 'beto99'],
+                'team' => ['id' => $this->rex->id, 'team_name' => 'Team Rex'],
+                'matches' => 1,
+                'reasons' => ['sent_off'],
+            ],
+            [
+                'player' => ['name' => 'Carla Ruiz'],
+                'team' => ['id' => $this->rex->id, 'team_name' => 'Team Rex'],
+                'matches' => 1,
+                'reasons' => ['sent_off'],
+            ],
+        ]);
+
+        // Nothing else of them: who they are in the app, how to reach
+        // them, or what they did in the match.
+        $body = $response->getContent();
+        $this->assertStringNotContainsString('secreto.test', $body);
+        // A player with a profile goes by it: their account's name stays in.
+        $this->assertStringNotContainsString('carla7', $body);
+        $this->assertStringNotContainsString('8112345678', $body);
+        $this->assertStringNotContainsString('user_id', $body);
+        $this->assertStringNotContainsString('scores', $body);
+        $this->assertStringNotContainsString('yellow_cards', $body);
+        $this->assertStringNotContainsString('red_card', $body);
+        $this->assertStringNotContainsString('has_stats', $body);
+    }
+
+    public function test_the_link_lists_only_the_players_who_miss_a_match_still_to_be_played(): void
+    {
+        $beto = User::factory()->create(['name' => 'Beto']);
+        $carla = User::factory()->create(['name' => 'Carla']);
+        $this->rex->members()->createMany([['user_id' => $beto->id], ['user_id' => $carla->id]]);
+        $played = $this->playedMatch();
+        $played->players()->create(['team_id' => $this->rex->id, 'user_id' => $beto->id, 'red_card' => true]);
+        // A single yellow card suspends nobody.
+        $played->players()->create(['team_id' => $this->rex->id, 'user_id' => $carla->id, 'yellow_cards' => 1]);
+        $token = $this->share();
+        $this->signOut();
+
+        // No match left to miss it in.
+        $this->getJson($this->publicUrl($token))->assertOk()->assertJsonPath('data.suspended', []);
+
+        $next = $this->matchToPlay();
+        $this->getJson($this->publicUrl($token))
+            ->assertOk()
+            ->assertJsonCount(1, 'data.suspended')
+            ->assertJsonPath('data.suspended.0.player.name', 'Beto');
+
+        // Missed: the suspension is over.
+        $next->update(['home_score' => 0, 'away_score' => 0]);
+        $this->getJson($this->publicUrl($token))->assertOk()->assertJsonPath('data.suspended', []);
+    }
+
+    public function test_the_link_of_an_american_football_tournament_never_lists_suspended_players(): void
+    {
+        $this->tournament->update(['sport' => Sport::AmericanFootball]);
+        $beto = User::factory()->create(['name' => 'Beto']);
+        $this->rex->members()->create(['user_id' => $beto->id]);
+        // Cards that got there somehow: the API never keeps them for it.
+        $this->playedMatch()->players()->create(['team_id' => $this->rex->id, 'user_id' => $beto->id, 'yellow_cards' => 2, 'red_card' => true]);
+        $this->matchToPlay();
+        $token = $this->share();
+        $this->signOut();
+
+        $body = $this->getJson($this->publicUrl($token))
+            ->assertOk()
+            ->assertJsonPath('data.tournament.sport', Sport::AmericanFootball->value)
+            ->assertJsonPath('data.tournament.yellow_card_limit', null)
+            ->assertJsonPath('data.suspended', [])
+            ->getContent();
+
+        $this->assertStringNotContainsString('Beto', $body);
+    }
+
+    public function test_the_link_tells_the_tournaments_limit_of_yellow_cards(): void
+    {
+        $token = $this->share();
+        $this->tournament->update(['yellow_card_limit' => null]);
+        $this->signOut();
+        $this->getJson($this->publicUrl($token))->assertOk()->assertJsonPath('data.tournament.yellow_card_limit', null);
+
+        $this->tournament->update(['yellow_card_limit' => 3]);
+        $this->getJson($this->publicUrl($token))->assertOk()->assertJsonPath('data.tournament.yellow_card_limit', 3);
+    }
+
+    public function test_opening_the_link_takes_few_queries_with_players_suspended(): void
+    {
+        $players = User::factory()->count(6)->create();
+        $this->rex->members()->createMany($players->map(fn (User $player): array => ['user_id' => $player->id])->all());
+        $played = $this->playedMatch();
+        $players->each(fn (User $player) => $played->players()->create(['team_id' => $this->rex->id, 'user_id' => $player->id, 'red_card' => true]));
+        $this->matchToPlay();
+        $token = $this->share();
+        $this->signOut();
+
+        $queries = 0;
+        DB::listen(function () use (&$queries): void {
+            $queries++;
+        });
+
+        $this->getJson($this->publicUrl($token))->assertOk()->assertJsonCount(6, 'data.suspended');
+
+        $this->assertLessThanOrEqual(16, $queries);
     }
 
     public function test_the_link_opens_nothing_else(): void
