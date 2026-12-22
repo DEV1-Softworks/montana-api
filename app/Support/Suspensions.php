@@ -153,22 +153,51 @@ class Suspensions
      * in the tournament, and only the players they still have.
      *
      * @param  int|null  $teamId  to tell of one team alone
-     * @param  int|null  $userId  to tell of one player alone
      * @return list<array{player: array<string, mixed>, team: array<string, mixed>, matches: int, reasons: list<string>}>
      */
-    public function pending(?int $teamId = null, ?int $userId = null): array
+    public function pending(?int $teamId = null): array
     {
-        $pending = array_intersect_key($this->pending, $this->stillPlaying);
+        return $this->rows(null === $teamId ? null : [$teamId]);
+    }
 
-        if (null !== $teamId) {
-            $pending = array_intersect_key($pending, [$teamId => true]);
+    /**
+     * What a user has to be told: the matches they have to miss as a
+     * player, and the ones the players of the teams they captain do, by
+     * team and then by name. Each row says whether it is their own, and in
+     * which match the latest was earned, so being suspended again later is
+     * told apart from this time.
+     *
+     * @param  list<int>  $teamIds  the teams they play on or captain
+     * @param  list<int>  $captained  the ones they captain
+     * @return list<array{player: array<string, mixed>, team: array<string, mixed>, matches: int, reasons: list<string>, fixture_id: int, own: bool}>
+     */
+    public function toldTo(int $userId, array $teamIds, array $captained): array
+    {
+        $told = [];
+
+        foreach ($this->rows($teamIds) as $row) {
+            $own = $userId === $row['player']['id'];
+
+            // A teammate's is for the team's captain alone.
+            if ($own || in_array($row['team']['id'], $captained, true)) {
+                $told[] = [...$row, 'fixture_id' => $this->earnedIn[$row['team']['id']][$row['player']['id']], 'own' => $own];
+            }
         }
 
-        if (null !== $userId) {
-            $pending = array_map(fn (array $players): array => array_intersect_key($players, [$userId => true]), $pending);
-        }
+        return $told;
+    }
 
-        $pending = array_filter($pending);
+    /**
+     * @param  list<int>|null  $teamIds  to tell of some teams alone
+     * @return list<array{player: array<string, mixed>, team: array<string, mixed>, matches: int, reasons: list<string>}>
+     */
+    private function rows(?array $teamIds): array
+    {
+        $pending = array_filter(array_intersect_key($this->pending, $this->stillPlaying));
+
+        if (null !== $teamIds) {
+            $pending = array_intersect_key($pending, array_fill_keys($teamIds, true));
+        }
 
         if ([] === $pending) {
             return [];
@@ -177,7 +206,6 @@ class Suspensions
         $teams = Team::findMany(array_keys($pending), ['id', 'team_name'])->keyBy('id');
         $rows = TeamMember::query()
             ->whereIn('team_id', $teams->keys())
-            ->when(null !== $userId, fn (Builder $members) => $members->where('user_id', $userId))
             ->whereHas('user')
             ->with('user.profile')
             ->get()
@@ -188,24 +216,6 @@ class Suspensions
             ->sortBy(fn (array $row): string => PlayerStats::byName(['name' => $row['team']['team_name'], 'first_name' => null, 'last_name' => null])."\0".PlayerStats::byName($row['player']))
             ->values()
             ->all();
-    }
-
-    /**
-     * The matches one player still has to miss, for telling them: a row
-     * for each of their teams with a match left to play in the tournament,
-     * by team. Each says in which match they earned the latest, so being
-     * suspended again later is told apart from this time.
-     *
-     * @return list<array{team: array<string, mixed>, matches: int, reasons: list<string>, fixture_id: int}>
-     */
-    public function pendingOf(int $userId): array
-    {
-        return array_map(fn (array $row): array => [
-            'team' => $row['team'],
-            'matches' => $row['matches'],
-            'reasons' => $row['reasons'],
-            'fixture_id' => $this->earnedIn[$row['team']['id']][$userId],
-        ], $this->pending(null, $userId));
     }
 
     /**

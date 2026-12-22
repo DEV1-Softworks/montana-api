@@ -125,13 +125,17 @@ export function pendingSuspensionChanges(entries: OutboxEntry[], tournamentId?: 
 }
 
 /**
- * The matches the signed-in user has to miss with one of the teams they
- * play on, in one of its tournaments: what they are told when they open
- * the app.
+ * A suspension the signed-in user is told of when they open the app: the
+ * matches they have to miss with one of the teams they play on, or the
+ * ones a player of a team they captain does, in one of its tournaments.
  */
 export interface MySuspension {
   tournament: { id: number; league_id: number; tournament_name: string }
   team: FixtureTeam
+  /** Who is suspended. Missing in a copy saved when it was always the user. */
+  player?: PublicUser
+  /** False for a player of a team the user captains. Missing as `player` is. */
+  own?: boolean
   /** How many matches they still have to miss. */
   matches: number
   /** Why, as the API names it: `sent_off`, `yellow_cards` or both. */
@@ -144,8 +148,9 @@ export interface MySuspension {
 export const MY_SUSPENSIONS_KEY = 'my-suspensions'
 
 /**
- * The matches the signed-in user has to miss as a player, by tournament
- * and then by team. Always none in the sports without cards.
+ * The matches the signed-in user has to miss as a player, and the ones the
+ * players of the teams they captain do: by tournament, then by team and by
+ * name. Always none in the sports without cards.
  */
 export async function fetchMySuspensions(token: string): Promise<MySuspension[]> {
   const response = await request<{ data: MySuspension[] }>('/user/suspensions', { token })
@@ -159,14 +164,22 @@ export async function fetchMySuspensions(token: string): Promise<MySuspension[]>
  */
 export const SEEN_SUSPENSIONS_KEY = 'seen-suspensions'
 
+/** Whether it is the user's own, and not one of a player they captain. */
+export function isOwnSuspension(suspension: Pick<MySuspension, 'own'>): boolean {
+  return suspension.own !== false
+}
+
 /**
  * One suspension: being suspended again later, for the cards of another
- * match, is news again. Missing the first match of two is not.
+ * match, is news again. Missing the first match of two is not. A captain
+ * is told of each of their players apart.
  */
 export function suspensionKey(
-  suspension: Pick<MySuspension, 'tournament' | 'team' | 'fixture_id'>,
+  suspension: Pick<MySuspension, 'tournament' | 'team' | 'fixture_id' | 'player' | 'own'>,
 ): string {
-  return `${suspension.tournament.id}:${suspension.team.id}:${suspension.fixture_id}`
+  const key = `${suspension.tournament.id}:${suspension.team.id}:${suspension.fixture_id}`
+
+  return isOwnSuspension(suspension) ? key : `${key}:${suspension.player?.id}`
 }
 
 /** What the user has to be told: the suspensions they haven't seen. */
@@ -174,11 +187,20 @@ export function suspensionNotices(suspensions: MySuspension[], seen: string[]): 
   return suspensions.filter((suspension) => !seen.includes(suspensionKey(suspension)))
 }
 
-/** "Te pierdes el próximo partido del equipo en el torneo." */
-export function matchesToMissInWords(suspension: Pick<MySuspension, 'matches'>): string {
+/**
+ * "Te pierdes el próximo partido del equipo en el torneo.", or for a
+ * captain "Se pierde el próximo partido de Team Rex en el torneo.".
+ */
+export function matchesToMissInWords(
+  suspension: Pick<MySuspension, 'matches' | 'own' | 'team'>,
+): string {
+  const [who, team] = isOwnSuspension(suspension)
+    ? ['Te pierdes', 'del equipo']
+    : ['Se pierde', `de ${suspension.team.team_name}`]
+
   return suspension.matches === 1
-    ? 'Te pierdes el próximo partido del equipo en el torneo.'
-    : `Te pierdes los próximos ${suspension.matches} partidos del equipo en el torneo.`
+    ? `${who} el próximo partido ${team} en el torneo.`
+    : `${who} los próximos ${suspension.matches} partidos ${team} en el torneo.`
 }
 
 export async function readSeenSuspensions(): Promise<string[]> {

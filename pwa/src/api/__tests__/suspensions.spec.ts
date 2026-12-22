@@ -11,6 +11,7 @@ import {
   DEFAULT_YELLOW_CARD_LIMIT,
   fetchMySuspensions,
   fetchTeamSuspensions,
+  isOwnSuspension,
   markSuspensionSeen,
   matchesToMissInWords,
   MY_SUSPENSIONS_KEY,
@@ -236,6 +237,68 @@ describe('the user’s own suspensions', () => {
     expect(matchesToMissInWords(mine({ matches: 2 }))).toBe(
       'Te pierdes los próximos 2 partidos del equipo en el torneo.',
     )
+  })
+})
+
+describe('the suspensions of the players of a team the user captains', () => {
+  /** Beto, of Team Rex, which the user captains: a red card in match 21. */
+  const ofBeto = (fields: Partial<MySuspension> = {}): MySuspension => ({
+    tournament: apertura,
+    team: { id: 7, team_name: 'Team Rex' },
+    player: beto,
+    matches: 1,
+    reasons: ['sent_off'],
+    fixture_id: 21,
+    own: false,
+    ...fields,
+  })
+  const own = ofBeto({ own: true })
+
+  it('are told apart from the user’s own', () => {
+    expect(isOwnSuspension(ofBeto())).toBe(false)
+    expect(isOwnSuspension(own)).toBe(true)
+    // A copy saved when the API only told of the user's own.
+    expect(isOwnSuspension({})).toBe(true)
+  })
+
+  it('are told once for each player', () => {
+    const ofCarla = ofBeto({ player: { ...beto, id: 3, name: 'carla7' } })
+
+    expect(suspensionKey(ofBeto())).toBe('11:7:21:2')
+    expect(suspensionKey(ofCarla)).toBe('11:7:21:3')
+    // The captain's own, earned in the same match, is another notice.
+    expect(suspensionKey(own)).toBe('11:7:21')
+    expect(suspensionNotices([own, ofBeto(), ofCarla], ['11:7:21', '11:7:21:2'])).toEqual([ofCarla])
+  })
+
+  it('are news again when the player is suspended for another match’s cards', () => {
+    expect(suspensionNotices([ofBeto({ fixture_id: 25 })], [suspensionKey(ofBeto())])).toHaveLength(
+      1,
+    )
+  })
+
+  it('say which team’s matches the player misses', () => {
+    expect(matchesToMissInWords(ofBeto())).toBe(
+      'Se pierde el próximo partido de Team Rex en el torneo.',
+    )
+    expect(matchesToMissInWords(ofBeto({ matches: 2 }))).toBe(
+      'Se pierde los próximos 2 partidos de Team Rex en el torneo.',
+    )
+    expect(matchesToMissInWords(own)).toBe('Te pierdes el próximo partido del equipo en el torneo.')
+  })
+
+  it('are remembered and forgotten like the user’s own', async () => {
+    const ofCarla = ofBeto({ player: { ...beto, id: 3, name: 'carla7' } })
+
+    await markSuspensionSeen(suspensionKey(ofBeto()), [own, ofBeto(), ofCarla])
+    await expect(markSuspensionSeen(suspensionKey(own), [own, ofBeto(), ofCarla])).resolves.toEqual(
+      ['11:7:21:2', '11:7:21'],
+    )
+    // Beto missed his match.
+    await expect(markSuspensionSeen(suspensionKey(ofCarla), [own, ofCarla])).resolves.toEqual([
+      '11:7:21',
+      '11:7:21:3',
+    ])
   })
 })
 
