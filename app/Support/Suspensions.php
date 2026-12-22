@@ -45,6 +45,14 @@ class Suspensions
     private array $pending = [];
 
     /**
+     * The match where each player earned the latest of those, by team and
+     * then by player: what tells one suspension from the next.
+     *
+     * @var array<int, array<int, int>>
+     */
+    private array $earnedIn = [];
+
+    /**
      * The players who missed each match, by match and then by team.
      *
      * @var array<int, array<int, list<int>>>
@@ -106,6 +114,7 @@ class Suspensions
 
                 if ($noted->red_card || $shown >= 2) {
                     $this->pending[$teamId][$userId][] = self::SENT_OFF;
+                    $this->earnedIn[$teamId][$userId] = (int) $fixture->id;
                 }
 
                 if (1 === $shown) {
@@ -113,6 +122,7 @@ class Suspensions
 
                     if (null !== $limit && 0 === $count % $limit) {
                         $this->pending[$teamId][$userId][] = self::YELLOW_CARDS;
+                        $this->earnedIn[$teamId][$userId] = (int) $fixture->id;
                     }
                 }
             }
@@ -143,15 +153,22 @@ class Suspensions
      * in the tournament, and only the players they still have.
      *
      * @param  int|null  $teamId  to tell of one team alone
+     * @param  int|null  $userId  to tell of one player alone
      * @return list<array{player: array<string, mixed>, team: array<string, mixed>, matches: int, reasons: list<string>}>
      */
-    public function pending(?int $teamId = null): array
+    public function pending(?int $teamId = null, ?int $userId = null): array
     {
-        $pending = array_filter(array_intersect_key($this->pending, $this->stillPlaying));
+        $pending = array_intersect_key($this->pending, $this->stillPlaying);
 
         if (null !== $teamId) {
             $pending = array_intersect_key($pending, [$teamId => true]);
         }
+
+        if (null !== $userId) {
+            $pending = array_map(fn (array $players): array => array_intersect_key($players, [$userId => true]), $pending);
+        }
+
+        $pending = array_filter($pending);
 
         if ([] === $pending) {
             return [];
@@ -160,6 +177,7 @@ class Suspensions
         $teams = Team::findMany(array_keys($pending), ['id', 'team_name'])->keyBy('id');
         $rows = TeamMember::query()
             ->whereIn('team_id', $teams->keys())
+            ->when(null !== $userId, fn (Builder $members) => $members->where('user_id', $userId))
             ->whereHas('user')
             ->with('user.profile')
             ->get()
@@ -170,6 +188,24 @@ class Suspensions
             ->sortBy(fn (array $row): string => PlayerStats::byName(['name' => $row['team']['team_name'], 'first_name' => null, 'last_name' => null])."\0".PlayerStats::byName($row['player']))
             ->values()
             ->all();
+    }
+
+    /**
+     * The matches one player still has to miss, for telling them: a row
+     * for each of their teams with a match left to play in the tournament,
+     * by team. Each says in which match they earned the latest, so being
+     * suspended again later is told apart from this time.
+     *
+     * @return list<array{team: array<string, mixed>, matches: int, reasons: list<string>, fixture_id: int}>
+     */
+    public function pendingOf(int $userId): array
+    {
+        return array_map(fn (array $row): array => [
+            'team' => $row['team'],
+            'matches' => $row['matches'],
+            'reasons' => $row['reasons'],
+            'fixture_id' => $this->earnedIn[$row['team']['id']][$userId],
+        ], $this->pending(null, $userId));
     }
 
     /**

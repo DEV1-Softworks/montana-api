@@ -163,6 +163,7 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
       path === '/teams' ||
       path === '/user/teams' ||
       path === '/user/moved-fixtures' ||
+      path === '/user/suspensions' ||
       path === '/leagues' ||
       /^\/leagues\/\d+\/tournaments$/.test(path)
     ) {

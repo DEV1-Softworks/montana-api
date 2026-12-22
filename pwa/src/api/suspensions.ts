@@ -1,3 +1,4 @@
+import { readCache, writeCache } from '@/lib/cache'
 import type { OutboxEntry } from '@/lib/db'
 import { request } from '@/lib/http'
 import type { FixtureTeam } from './fixtures'
@@ -101,13 +102,89 @@ export async function fetchTeamSuspensions(
 }
 
 /**
- * How many changes that can suspend a player of a tournament, or end a
- * suspension, are waiting to be sent: the cards noted in a match, and the
- * results, which say which matches were missed. Only the API works the
- * suspensions out, so they don't count them until then.
+ * How many changes that can suspend a player, or end a suspension, are
+ * waiting to be sent: the cards noted in a match, and the results, which
+ * say which matches were missed. Only the API works the suspensions out,
+ * so they don't count them until then. Of one tournament, or of them all.
  */
-export function pendingSuspensionChanges(entries: OutboxEntry[], tournamentId: number): number {
-  const path = new RegExp(`^/tournaments/${tournamentId}/fixtures/\\d+/(stats|result)$`)
+export function pendingSuspensionChanges(entries: OutboxEntry[], tournamentId?: number): number {
+  const path = new RegExp(`^/tournaments/${tournamentId ?? '\\d+'}/fixtures/\\d+/(stats|result)$`)
 
   return entries.filter((entry) => path.test(entry.path)).length
+}
+
+/**
+ * The matches the signed-in user has to miss with one of the teams they
+ * play on, in one of its tournaments: what they are told when they open
+ * the app.
+ */
+export interface MySuspension {
+  tournament: { id: number; league_id: number; tournament_name: string }
+  team: FixtureTeam
+  /** How many matches they still have to miss. */
+  matches: number
+  /** Why, as the API names it: `sent_off`, `yellow_cards` or both. */
+  reasons: string[]
+  /** The match where they earned the latest of them. */
+  fixture_id: number
+}
+
+/** Where the user's own suspensions are saved on the device. */
+export const MY_SUSPENSIONS_KEY = 'my-suspensions'
+
+/**
+ * The matches the signed-in user has to miss as a player, by tournament
+ * and then by team. Always none in the sports without cards.
+ */
+export async function fetchMySuspensions(token: string): Promise<MySuspension[]> {
+  const response = await request<{ data: MySuspension[] }>('/user/suspensions', { token })
+
+  return response.data
+}
+
+/**
+ * Where the suspensions the user has seen are kept. On the device only: it
+ * goes with the rest of the account's data when someone else signs in.
+ */
+export const SEEN_SUSPENSIONS_KEY = 'seen-suspensions'
+
+/**
+ * One suspension: being suspended again later, for the cards of another
+ * match, is news again. Missing the first match of two is not.
+ */
+export function suspensionKey(
+  suspension: Pick<MySuspension, 'tournament' | 'team' | 'fixture_id'>,
+): string {
+  return `${suspension.tournament.id}:${suspension.team.id}:${suspension.fixture_id}`
+}
+
+/** What the user has to be told: the suspensions they haven't seen. */
+export function suspensionNotices(suspensions: MySuspension[], seen: string[]): MySuspension[] {
+  return suspensions.filter((suspension) => !seen.includes(suspensionKey(suspension)))
+}
+
+/** "Te pierdes el próximo partido del equipo en el torneo." */
+export function matchesToMissInWords(suspension: Pick<MySuspension, 'matches'>): string {
+  return suspension.matches === 1
+    ? 'Te pierdes el próximo partido del equipo en el torneo.'
+    : `Te pierdes los próximos ${suspension.matches} partidos del equipo en el torneo.`
+}
+
+export async function readSeenSuspensions(): Promise<string[]> {
+  return (await readCache<string[]>(SEEN_SUSPENSIONS_KEY))?.data ?? []
+}
+
+/**
+ * Remembers that the user saw a suspension, and returns all they have
+ * seen. The ones no longer listed are forgotten: they are over.
+ */
+export async function markSuspensionSeen(key: string, listed: MySuspension[]): Promise<string[]> {
+  const current = new Set(listed.map(suspensionKey))
+  const seen = [...new Set([...(await readSeenSuspensions()), key])].filter((each) =>
+    current.has(each),
+  )
+
+  await writeCache(SEEN_SUSPENSIONS_KEY, seen)
+
+  return seen
 }

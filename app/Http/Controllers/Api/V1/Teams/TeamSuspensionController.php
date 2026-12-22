@@ -5,14 +5,17 @@ namespace App\Http\Controllers\Api\V1\Teams;
 use App\Http\Controllers\Controller;
 use App\Models\Fixture;
 use App\Models\Team;
+use App\Models\TeamMember;
 use App\Models\Tournament;
 use App\Support\Suspensions;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Auth;
 
 /**
- * The players of a team who have to miss its next match in a tournament
- * because of their cards: what its captain needs to know before it.
+ * The players who have to miss their team's next match in a tournament
+ * because of their cards: what its captain needs to know before it, and
+ * what each of them has to be told.
  */
 class TeamSuspensionController extends Controller
 {
@@ -51,5 +54,36 @@ class TeamSuspensionController extends Controller
             ], Suspensions::of($tournament)->pending($team->id)));
 
         return response()->json(['success' => true, 'data' => $suspended->values()], $this->successStatus);
+    }
+
+    /**
+     * The matches the signed-in user has to miss as a player, in every
+     * tournament where one of the teams they play on has a match left to
+     * play: by tournament and then by team. Each comes with the match
+     * where they earned it, so the device can tell them once of each.
+     * Always empty in the sports without cards.
+     */
+    public function getUserSuspensions(): JsonResponse
+    {
+        $userId = (int) Auth::id();
+        $teams = TeamMember::query()->where('user_id', $userId)->select('team_id');
+
+        $toPlay = Fixture::query()
+            ->whereNull('home_score')
+            ->where(fn (Builder $query) => $query->whereIn('home_team_id', $teams)->orWhereIn('away_team_id', $teams))
+            ->select('tournament_id');
+
+        $suspensions = Tournament::query()
+            ->whereHas('league')
+            ->whereIn('id', $toPlay)
+            ->orderBy('tournament_name')
+            ->orderBy('id')
+            ->get()
+            ->flatMap(fn (Tournament $tournament): array => array_map(fn (array $row): array => [
+                'tournament' => $tournament->only(['id', 'league_id', 'tournament_name']),
+                ...$row,
+            ], Suspensions::of($tournament)->pendingOf($userId)));
+
+        return response()->json(['success' => true, 'data' => $suspensions->values()], $this->successStatus);
     }
 }

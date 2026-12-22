@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router'
 import { fetchLeagues, LEAGUES_KEY, leaguesWithPendingChanges } from '@/api/leagues'
 import { fetchMovedFixtures, MOVED_FIXTURES_KEY } from '@/api/movedFixtures'
 import { CURRENT_USER_KEY, fetchCurrentUser, profileBeingSaved } from '@/api/profile'
+import { fetchMySuspensions, MY_SUSPENSIONS_KEY } from '@/api/suspensions'
 import {
   droppedPlayers,
   fetchMyTeams,
@@ -16,7 +17,7 @@ import {
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
-import MoveNoticesCard from '@/components/MoveNoticesCard.vue'
+import NoticesCard from '@/components/NoticesCard.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import TeamLinks from '@/components/TeamLinks.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
@@ -30,10 +31,13 @@ const account = useAccountResource(CURRENT_USER_KEY, fetchCurrentUser)
 const teams = useAccountResource(MY_TEAMS_KEY, fetchMyTeams)
 const playerTeams = useAccountResource(PLAYER_TEAMS_KEY, fetchPlayerTeams)
 const leagues = useAccountResource(LEAGUES_KEY, fetchLeagues)
-// The matches of the user's teams that were moved: what they are told first.
+// What the user is told first: the matches they have to miss because of
+// their cards, and the matches of their teams that were moved.
+const suspensions = useAccountResource(MY_SUSPENSIONS_KEY, fetchMySuspensions)
 const moved = useAccountResource(MOVED_FIXTURES_KEY, fetchMovedFixtures)
 
 onMounted(() => {
+  void suspensions.load()
   void moved.load()
   void account.load()
   void teams.load()
@@ -112,9 +116,9 @@ async function logout(): Promise<void> {
       <AppButton :to="{ name: 'profile' }" block>Completar perfil</AppButton>
     </section>
 
-    <MoveNoticesCard :fixtures="moved" />
+    <NoticesCard :fixtures="moved" :suspensions="suspensions" />
 
-    <DataFreshness :resources="[account, teams, playerTeams, leagues, moved]" />
+    <DataFreshness :resources="[account, teams, playerTeams, leagues, moved, suspensions]" />
 
     <section class="card" aria-labelledby="teams-title">
       <h2 id="teams-title" class="card__title">Equipos que capitaneas</h2>

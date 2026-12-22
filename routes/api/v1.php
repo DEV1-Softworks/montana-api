@@ -59,6 +59,7 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::get('teams', [TeamsController::class, 'getTeamsByUser'])->name('teams.index');
     Route::get('user/teams', [TeamsController::class, 'getTeamsPlayedByUser'])->name('user.teams.index');
     Route::get('user/moved-fixtures', [TeamFixtureController::class, 'getMovedFixtures'])->name('user.moved-fixtures.index');
+    Route::get('user/suspensions', [TeamSuspensionController::class, 'getUserSuspensions'])->name('user.suspensions.index');
     Route::get('teams/{id}', [TeamsController::class, 'getTeamById'])->whereNumber('id')->name('teams.show');
     Route::put('teams/{id}', [TeamsController::class, 'updateTeam'])->whereNumber('id')->name('teams.update');
     Route::delete('teams/{id}', [TeamsController::class, 'deleteTeam'])->whereNumber('id')->name('teams.destroy');

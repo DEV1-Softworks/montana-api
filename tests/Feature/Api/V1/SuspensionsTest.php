@@ -622,6 +622,177 @@ class SuspensionsTest extends TestCase
         $this->getJson('/api/v1/teams/abc/suspensions')->assertNotFound();
     }
 
+    // What a player is told of their own
+
+    /**
+     * What the signed-in user is told, as "Apertura 2027, Team Rex: 1 sent_off".
+     *
+     * @return list<string>
+     */
+    private function told(User $user): array
+    {
+        Sanctum::actingAs($user);
+
+        $rows = $this->getJson('/api/v1/user/suspensions')->assertOk()->json('data');
+
+        return array_map(fn (array $row): string => sprintf('%s, %s: %d %s', $row['tournament']['tournament_name'], $row['team']['team_name'], $row['matches'], implode('+', $row['reasons'])), $rows);
+    }
+
+    public function test_a_player_is_told_of_the_matches_they_have_to_miss(): void
+    {
+        $other = Tournament::factory()->for($this->tournament->league)->create(['tournament_name' => 'Copa 2027']);
+        $shown = $this->match([[$this->ana, self::RED], [$this->carla, self::RED]]);
+        $this->match();
+        $this->match([[$this->beto, self::YELLOW]], [], null, $other);
+        $inCup = $this->match([[$this->ana, self::TWO_YELLOWS]], [], null, $other);
+        $this->match(null, [], null, $other);
+
+        Sanctum::actingAs($this->ana);
+
+        $this->getJson('/api/v1/user/suspensions')->assertOk()->assertExactJson(['success' => true, 'data' => [
+            [
+                'tournament' => ['id' => $this->tournament->id, 'league_id' => $this->tournament->league_id, 'tournament_name' => 'Apertura 2027'],
+                'team' => ['id' => $this->rex->id, 'team_name' => 'Team Rex'],
+                'matches' => 1,
+                'reasons' => ['sent_off'],
+                'fixture_id' => $shown->id,
+            ],
+            [
+                'tournament' => ['id' => $other->id, 'league_id' => $other->league_id, 'tournament_name' => 'Copa 2027'],
+                'team' => ['id' => $this->rex->id, 'team_name' => 'Team Rex'],
+                'matches' => 1,
+                'reasons' => ['sent_off'],
+                'fixture_id' => $inCup->id,
+            ],
+        ]]);
+
+        $this->assertSame(['Apertura 2027, Halcones: 1 sent_off'], $this->told($this->carla));
+        // Only of their own: not of their teammates, nor of a league's players.
+        $this->assertSame([], $this->told($this->beto));
+        $this->assertSame([], $this->told($this->responsible));
+    }
+
+    public function test_a_captain_who_does_not_play_is_not_told_of_the_teams_players(): void
+    {
+        $this->match([[$this->ana, self::RED]]);
+        $this->match();
+
+        $this->assertSame([], $this->told($this->rex->captain));
+    }
+
+    public function test_each_suspension_comes_with_the_match_where_it_was_earned(): void
+    {
+        $first = $this->match([[$this->ana, self::RED]]);
+        $this->match();
+        Sanctum::actingAs($this->ana);
+        $this->getJson('/api/v1/user/suspensions')->assertJsonPath('data.0.fixture_id', $first->id);
+
+        // Missed, and sent off again two matches later: another suspension.
+        Fixture::query()->whereNull('home_score')->update(['home_score' => 1, 'away_score' => 0]);
+        $this->assertSame([], $this->told($this->ana));
+        $again = $this->match([[$this->ana, self::TWO_YELLOWS]]);
+        $this->match();
+
+        $this->getJson('/api/v1/user/suspensions')
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.fixture_id', $again->id)
+            ->assertJsonPath('data.0.matches', 1);
+    }
+
+    public function test_a_longer_suspension_is_the_same_one_until_it_is_over(): void
+    {
+        $this->match([[$this->ana, self::YELLOW]]);
+        $this->match([[$this->ana, self::YELLOW]]);
+        // The third yellow card and a red one: two matches.
+        $shown = $this->match([[$this->ana, self::YELLOW_THEN_RED]]);
+        $this->match();
+        $this->assertSame(['Apertura 2027, Team Rex: 2 sent_off+yellow_cards'], $this->told($this->ana));
+        $this->getJson('/api/v1/user/suspensions')->assertJsonPath('data.0.fixture_id', $shown->id);
+
+        Fixture::query()->whereNull('home_score')->update(['home_score' => 1, 'away_score' => 0]);
+        $this->match();
+
+        $this->assertSame(['Apertura 2027, Team Rex: 1 yellow_cards'], $this->told($this->ana));
+        $this->getJson('/api/v1/user/suspensions')->assertJsonPath('data.0.fixture_id', $shown->id);
+    }
+
+    public function test_a_player_is_told_for_each_team_they_play_on(): void
+    {
+        // Ana also plays for Halcones, and was sent off with both.
+        $this->halcones->members()->create(['user_id' => $this->ana->id]);
+        $shown = $this->match([[$this->ana, self::RED]]);
+        $shown->players()->create(['team_id' => $this->halcones->id, 'user_id' => $this->ana->id, 'yellow_cards' => 2]);
+        $this->match();
+
+        $this->assertSame(['Apertura 2027, Halcones: 1 sent_off', 'Apertura 2027, Team Rex: 1 sent_off'], $this->told($this->ana));
+    }
+
+    public function test_a_player_is_told_nothing_once_it_is_over_or_no_longer_theirs(): void
+    {
+        $gone = Tournament::factory()->create();
+        $orphan = Tournament::factory()->create();
+        $over = Tournament::factory()->for($this->tournament->league)->create();
+
+        foreach ([$gone, $orphan] as $tournament) {
+            $this->match([[$this->ana, self::RED]], [], null, $tournament);
+            $this->match(null, [], null, $tournament);
+        }
+
+        // No match left to miss it in.
+        $this->match([[$this->ana, self::RED]], [], null, $over);
+        $gone->delete();
+        $orphan->league->delete();
+        $this->assertSame([], $this->told($this->ana));
+
+        $this->match([[$this->ana, self::RED], [$this->beto, self::RED], [$this->carla, self::RED]]);
+        $this->match();
+        $this->assertSame(['Apertura 2027, Team Rex: 1 sent_off'], $this->told($this->ana));
+
+        // Dropped from the team, or the team deleted.
+        $this->rex->members()->where('user_id', $this->ana->id)->delete();
+        $this->assertSame([], $this->told($this->ana));
+        $this->halcones->delete();
+        $this->assertSame([], $this->told($this->carla));
+        $this->assertSame(['Apertura 2027, Team Rex: 1 sent_off'], $this->told($this->beto));
+    }
+
+    public function test_a_player_of_american_football_is_told_nothing(): void
+    {
+        $football = Tournament::factory()->for($this->tournament->league)->create(['sport' => Sport::AmericanFootball]);
+        // Cards that got there somehow: the API never keeps them for it.
+        $this->match([[$this->ana, self::RED], [$this->beto, self::TWO_YELLOWS]], [], null, $football);
+        $this->match(null, [], null, $football);
+
+        $this->assertSame([], $this->told($this->ana));
+        $this->assertSame([], $this->told($this->beto));
+
+        // And nothing more once a tournament becomes it.
+        $this->match([[$this->ana, self::RED]]);
+        $this->match();
+        $this->assertSame(['Apertura 2027, Team Rex: 1 sent_off'], $this->told($this->ana));
+        $this->tournament->update(['sport' => Sport::AmericanFootball]);
+        $this->assertSame([], $this->told($this->ana));
+    }
+
+    public function test_a_players_own_suspensions_require_authentication(): void
+    {
+        $this->app['auth']->forgetGuards();
+
+        $this->getJson('/api/v1/user/suspensions')->assertUnauthorized();
+    }
+
+    public function test_telling_a_player_takes_few_queries_however_many_matches_there_are(): void
+    {
+        foreach (range(1, 12) as $match) {
+            $this->match([[$this->ana, self::YELLOW], [$this->beto, self::YELLOW]]);
+        }
+
+        $this->match();
+        $this->assertSame(['Apertura 2027, Team Rex: 1 yellow_cards'], $this->told($this->ana));
+
+        $this->assertQueryCountAtMost(10, fn () => $this->getJson('/api/v1/user/suspensions')->assertOk());
+    }
+
     public function test_it_takes_few_queries_however_many_matches_there_are(): void
     {
         foreach (range(1, 12) as $match) {
