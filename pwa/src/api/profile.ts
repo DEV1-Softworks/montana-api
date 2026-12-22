@@ -142,6 +142,13 @@ export interface PublicUser {
 }
 
 /**
+ * What a user is called. A tournament's public page gets one name alone:
+ * nothing that says who they are in the app.
+ */
+export type PlayerNames = Pick<PublicUser, 'name'> &
+  Partial<Pick<PublicUser, 'first_name' | 'last_name'>>
+
+/**
  * Someone found by their exact email, or null when nobody has it. A POST,
  * so the email stays out of URLs, but only a read: it needs a connection
  * and is never queued.

@@ -12,11 +12,14 @@ import {
   whenAndWhere,
 } from '@/api/fixtures'
 import { fetchPublicTournament, publicTournamentKey } from '@/api/publicTournament'
+import { sportRules } from '@/api/sports'
+import { suspensionRule } from '@/api/suspensions'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import StandingsTable from '@/components/StandingsTable.vue'
+import SuspendedPlayersList from '@/components/SuspendedPlayersList.vue'
 import TournamentFacts from '@/components/TournamentFacts.vue'
 import { removeCache, useCachedResource } from '@/lib/cache'
 import { safeExternalUrl } from '@/lib/format'
@@ -59,6 +62,12 @@ const fixtures = computed(() =>
 )
 const listedRounds = computed(() => rounds(fixtures.value))
 const winner = computed(() => champion(fixtures.value))
+// Who misses their team's next match, by name alone: all the page shows of
+// the players, and only in a sport with cards.
+const suspended = computed(() =>
+  sportRules(tournament.value?.sport).hasCards ? (shared.data.value?.suspended ?? []) : [],
+)
+const rule = computed(() => (tournament.value ? suspensionRule(tournament.value) : null))
 </script>
 
 <template>
@@ -83,6 +92,7 @@ const winner = computed(() => champion(fixtures.value))
             :start-date="tournament.start_date"
             :format="tournament.format"
           />
+          <p v-if="rule" class="muted">{{ rule }}</p>
           <a v-if="rulesUrl" :href="rulesUrl" target="_blank" rel="noopener noreferrer">
             Ver reglamento
           </a>
@@ -102,6 +112,12 @@ const winner = computed(() => champion(fixtures.value))
             :sport="tournament?.sport"
           />
           <p v-else class="muted">La tabla aparecerá cuando el torneo tenga partidos.</p>
+        </section>
+
+        <section v-if="suspended.length > 0" class="card" aria-labelledby="suspended-title">
+          <h2 id="suspended-title" class="card__title">Suspendidos</h2>
+          <p class="muted">Se pierden el próximo partido de su equipo, por sus tarjetas.</p>
+          <SuspendedPlayersList :suspended="suspended" />
         </section>
 
         <p v-if="listedRounds.length === 0" class="muted">Este torneo todavía no tiene partidos.</p>

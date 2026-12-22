@@ -512,6 +512,27 @@ describe('TournamentView, public link', () => {
     expect(card(wrapper).exists()).toBe(false)
   })
 
+  it('says what the link shows of the players, in each sport', async () => {
+    apertura({
+      '/leagues/3/tournaments': () => ok([{ ...shared, sport: 2, yellow_card_limit: null }]),
+    })
+    const football = await open()
+
+    await vi.waitFor(() => expect(card(football).exists()).toBe(true))
+    expect(card(football).text()).toContain('No muestra a los jugadores.')
+    expect(card(football).text()).not.toContain('suspendidos')
+    football.unmount()
+
+    // Before it is shared too, so its responsible user knows what they share.
+    anaManages()
+    const wrapper = await open()
+    await vi.waitFor(() => expect(card(wrapper).exists()).toBe(true))
+    expect(card(wrapper).text()).toContain('Crea un enlace')
+    expect(card(wrapper).text()).toContain(
+      'De los jugadores solo muestra el nombre de quienes están suspendidos.',
+    )
+  })
+
   it('lets anyone pass on the link of a shared tournament, and only that', async () => {
     const { writeText } = phone()
     apertura(sharedWith)
@@ -520,7 +541,11 @@ describe('TournamentView, public link', () => {
     await vi.waitFor(() => expect(card(wrapper).exists()).toBe(true))
     expect(card(wrapper).get('a').text()).toBe(LINK)
     expect(card(wrapper).get('a').attributes('href')).toBe(`/t/${TOKEN}`)
-    expect(card(wrapper).text()).toContain('No muestra a los jugadores.')
+    // Soccer has cards: the link names who is suspended, and says so.
+    expect(card(wrapper).text()).toContain(
+      'De los jugadores solo muestra el nombre de quienes están suspendidos.',
+    )
+    expect(card(wrapper).text()).not.toContain('No muestra a los jugadores.')
     expect(
       card(wrapper)
         .findAll('button')

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import { sportRules } from '@/api/sports'
 import { shareTournament, stopSharingTournament, type ListedTournament } from '@/api/tournaments'
 import { isOnline } from '@/lib/connectivity'
 import { enqueue } from '@/lib/outbox'
@@ -19,6 +20,13 @@ const props = defineProps<{
 }>()
 
 const router = useRouter()
+
+/** What the link shows of the players: in a sport with cards, who is suspended. */
+const aboutPlayers = computed(() =>
+  sportRules(props.tournament.sport).hasCards
+    ? 'De los jugadores solo muestra el nombre de quienes están suspendidos.'
+    : 'No muestra a los jugadores.',
+)
 
 const publicRoute = computed(() =>
   props.tournament.public_token === null
@@ -100,9 +108,10 @@ async function share(): Promise<void> {
     <p class="muted">
       {{
         link !== null
-          ? 'Quien tenga este enlace ve los partidos, los resultados y la tabla sin tener cuenta. No muestra a los jugadores.'
-          : 'Crea un enlace para que cualquiera vea los partidos, los resultados y la tabla sin tener cuenta. No muestra a los jugadores.'
+          ? 'Quien tenga este enlace ve los partidos, los resultados y la tabla sin tener cuenta.'
+          : 'Crea un enlace para que cualquiera vea los partidos, los resultados y la tabla sin tener cuenta.'
       }}
+      {{ aboutPlayers }}
     </p>
     <p v-if="tournament.linkChange" class="muted">Por enviar</p>
 

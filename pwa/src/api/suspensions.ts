@@ -3,7 +3,7 @@ import type { OutboxEntry } from '@/lib/db'
 import { request } from '@/lib/http'
 import type { FixtureTeam } from './fixtures'
 import type { CodeOption } from './profileCodes'
-import type { PublicUser } from './profile'
+import type { PlayerNames, PublicUser } from './profile'
 import { sportRules } from './sports'
 
 /**
@@ -46,6 +46,17 @@ export interface Suspension {
 /** A player who misses their team's next match in a tournament. */
 export interface SuspendedPlayer extends Suspension {
   team: FixtureTeam
+}
+
+/**
+ * What a list of suspended players shows of each: the signed-in lists
+ * know who the player is, a tournament's public page only their name.
+ */
+export interface ListedSuspension {
+  player: PlayerNames
+  team: FixtureTeam
+  matches: number
+  reasons: string[]
 }
 
 /** A player of a team who misses its next match in one of its tournaments. */

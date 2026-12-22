@@ -3,7 +3,7 @@ import type { OutboxEntry } from '@/lib/db'
 import { ApiError, request } from '@/lib/http'
 import type { NewChange } from '@/lib/outbox'
 import { isRecord } from '@/lib/records'
-import { CURRENT_USER_KEY, type CurrentUser, type PublicUser } from './profile'
+import { CURRENT_USER_KEY, type CurrentUser, type PlayerNames, type PublicUser } from './profile'
 
 export const CREATE_TEAM_PATH = '/teams'
 export const ADD_PLAYER_PATH = '/teams/members/add'
@@ -83,7 +83,7 @@ export async function fetchTeamMembers(token: string, teamId: number): Promise<T
 }
 
 /** "Ana López" from the profile, or the account name when there is no profile. */
-export function playerName(member: Pick<TeamMember, 'user'>): string {
+export function playerName(member: { user: PlayerNames }): string {
   const fullName = [member.user.first_name, member.user.last_name]
     .map((part) => part?.trim())
     .filter(Boolean)

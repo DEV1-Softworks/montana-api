@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Tournaments;
 use App\Http\Controllers\Controller;
 use App\Models\Tournament;
 use App\Models\User;
+use App\Support\Suspensions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
@@ -13,7 +14,8 @@ use Illuminate\Support\Facades\Auth;
  * A tournament's public link. The responsible user of its league may share
  * the tournament: from then on, whoever has the link sees its matches,
  * results and table without an account, until the link is turned off.
- * Nothing of its players is shown that way.
+ * Of its players, only who is suspended is shown that way, by name: no
+ * scorers, no cards, and nothing that says who they are in the app.
  */
 class PublicLinkController extends Controller
 {
@@ -22,7 +24,7 @@ class PublicLinkController extends Controller
     private const NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede compartir sus torneos.';
 
     /** What anyone may know of a shared tournament. */
-    private const PUBLIC_FIELDS = ['tournament_name', 'sport', 'description', 'rules_url', 'start_date', 'format'];
+    private const PUBLIC_FIELDS = ['tournament_name', 'sport', 'description', 'rules_url', 'start_date', 'format', 'yellow_card_limit'];
 
     /**
      * Shares the tournament, and returns it with its token. One that is
@@ -82,10 +84,10 @@ class PublicLinkController extends Controller
     }
 
     /**
-     * A shared tournament, for anyone: what it is, its matches and its
-     * table, in one answer, since phones open it on a weak signal. A token
-     * nobody shared, or one that was turned off, is answered like a
-     * tournament that doesn't exist.
+     * A shared tournament, for anyone: what it is, its matches, its table
+     * and who misses their team's next match, in one answer, since phones
+     * open it on a weak signal. A token nobody shared, or one that was
+     * turned off, is answered like a tournament that doesn't exist.
      */
     public function showTournament(string $token): JsonResponse
     {
@@ -105,8 +107,28 @@ class PublicLinkController extends Controller
                 // Without whether its players were noted: that isn't public.
                 'fixtures' => $tournament->schedule()->get()->makeHidden('has_stats'),
                 'standings' => $tournament->standings(),
+                // By name alone, as a league posts them at the field. Always
+                // empty in the sports without cards.
+                'suspended' => array_map(fn (array $row): array => [
+                    ...$row,
+                    'player' => ['name' => self::publicName($row['player'])],
+                ], Suspensions::of($tournament)->pending()),
             ],
         ], $this->successStatus);
+    }
+
+    /**
+     * What anyone may know of a suspended player: the one name the app
+     * shows for them. Their full name once they have a profile, and until
+     * then their account's, which isn't sent along with the other.
+     *
+     * @param  array{name: string, first_name: ?string, last_name: ?string}  $player
+     */
+    private static function publicName(array $player): string
+    {
+        $fullName = implode(' ', array_filter(array_map(fn (?string $part): string => trim((string) $part), [$player['first_name'], $player['last_name']]), fn (string $part): bool => '' !== $part));
+
+        return '' !== $fullName ? $fullName : $player['name'];
     }
 
     private function user(): User
