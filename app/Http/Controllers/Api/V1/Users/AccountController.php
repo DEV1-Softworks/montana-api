@@ -129,8 +129,8 @@ class AccountController extends Controller
     private static function keptMessage(bool $teams, bool $leagues): string
     {
         $first = match (true) {
-            $teams && $leagues => 'elimina los equipos que capitaneas y las ligas de las que eres responsable',
-            $teams => 'elimina los equipos que capitaneas',
+            $teams && $leagues => 'cede o elimina los equipos que capitaneas y elimina las ligas de las que eres responsable',
+            $teams => 'cede o elimina los equipos que capitaneas',
             default => 'elimina las ligas de las que eres responsable',
         };
 

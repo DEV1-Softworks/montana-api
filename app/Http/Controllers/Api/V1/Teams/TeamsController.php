@@ -30,6 +30,8 @@ class TeamsController extends Controller
         'brochure' => 'nullable|string|max:255',
     ];
 
+    private const HAND_OVER_NOT_CAPTAIN_MESSAGE = 'Solo el capitán puede ceder el equipo.';
+
     private const IN_A_TOURNAMENT_MESSAGE = 'El equipo ya está en un torneo. Mientras lo esté no puede cambiar de deporte.';
 
     /**
@@ -164,6 +166,82 @@ class TeamsController extends Controller
         }
 
         return response()->json(['success' => true, 'message' => 'Equipo actualizado correctamente.'], $this->successStatus);
+    }
+
+    /**
+     * Hands the team over: one of its players becomes its captain, and
+     * whoever was stops being it. Only the captain may, and only to
+     * someone who plays on the team, so a team is never pushed onto a
+     * stranger. Nobody's place on the team changes: the new captain goes
+     * on playing, and so does the old one if they did.
+     *
+     * Answers with the team, which now says who captains it.
+     */
+    public function updateCaptain(int $id, Request $request): JsonResponse
+    {
+        $team = Team::find($id);
+
+        if (null === $team) {
+            return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
+        }
+
+        /** @var User $user */
+        $user = Auth::user();
+
+        if (! $team->isCaptainedBy($user)) {
+            return response()->json(['success' => false, 'message' => self::HAND_OVER_NOT_CAPTAIN_MESSAGE], $this->forbiddenStatus);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'user_id' => 'required|integer',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
+        }
+
+        $newCaptainId = $request->integer('user_id');
+
+        if ($newCaptainId === $user->id) {
+            return response()->json(['success' => false, 'error' => ['user_id' => ['Ya eres el capitán de este equipo.']]], $this->badRequestStatus);
+        }
+
+        // Locked: handed over from two phones at once, it goes to one, and
+        // the other finds it is no longer theirs to give.
+        $handedOver = DB::transaction(function () use ($team, $user, $newCaptainId): ?Team {
+            $team = Team::lockForUpdate()->find($team->id);
+
+            if (null === $team || ! $team->isCaptainedBy($user)) {
+                return null;
+            }
+
+            // Players who were dropped, or whose account is gone, don't count.
+            if (! $team->members()->where('user_id', $newCaptainId)->whereHas('user')->exists()) {
+                return $team;
+            }
+
+            $team->captain_user_id = $newCaptainId;
+            $team->save();
+
+            return $team;
+        });
+
+        if (null === $handedOver) {
+            return response()->json(['success' => false, 'message' => self::HAND_OVER_NOT_CAPTAIN_MESSAGE], $this->forbiddenStatus);
+        }
+
+        if ($handedOver->captain_user_id !== $newCaptainId) {
+            return response()->json([
+                'success' => false,
+                'error' => ['user_id' => ['Solo puedes ceder el equipo a alguien que juegue en él.']],
+            ], $this->badRequestStatus);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Equipo cedido correctamente.',
+            'data' => $handedOver,
+        ], $this->successStatus);
     }
 
     public function deleteTeam(int $id): JsonResponse

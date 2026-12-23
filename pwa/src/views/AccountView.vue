@@ -130,12 +130,12 @@ const whatGoesFirst = computed(() => {
   const { teams: captained, leagues: led } = holdings.value
 
   if (captained.length > 0 && led.length > 0) {
-    return 'los equipos que capitaneas y las ligas de las que eres responsable'
+    return 'cede o elimina los equipos que capitaneas y elimina las ligas de las que eres responsable'
   }
 
   return captained.length > 0
-    ? 'los equipos que capitaneas'
-    : 'las ligas de las que eres responsable'
+    ? 'cede o elimina los equipos que capitaneas'
+    : 'elimina las ligas de las que eres responsable'
 })
 const pendingText = computed(() =>
   pendingCount.value === 1 ? '1 cambio' : `${pendingCount.value} cambios`,
@@ -266,7 +266,7 @@ async function deleteAccount(): Promise<void> {
 
       <template v-if="hasHoldings">
         <AppAlert tone="warning">
-          Antes elimina {{ whatGoesFirst }}: también son de quienes participan.
+          Antes {{ whatGoesFirst }}: también son de quienes participan.
         </AppAlert>
         <ul class="list">
           <li v-for="team in holdings.teams" :key="`team-${team.id}`">

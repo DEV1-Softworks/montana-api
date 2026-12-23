@@ -16,6 +16,7 @@ import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppSelectField from '@/components/AppSelectField.vue'
 import AppTextField from '@/components/AppTextField.vue'
+import HandOverTeamCard from '@/components/HandOverTeamCard.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { isOnline } from '@/lib/connectivity'
 import { errorMessage } from '@/lib/errors'
@@ -69,6 +70,11 @@ const submitting = ref(false)
 /** The user changed a field: what they typed is never replaced. */
 const edited = ref(false)
 const confirmingDelete = ref(false)
+/**
+ * Who the team was just handed over to, and what it was called. From then
+ * on it isn't the user's to edit: the screen only says that it went.
+ */
+const handedOver = ref<{ team: string; to: string } | null>(null)
 
 /** The calendar day of a team's foundation, which some databases send with a time. */
 function foundationDay(date: string): string {
@@ -202,7 +208,13 @@ async function remove(): Promise<void> {
       </p>
     </header>
 
-    <AppAlert v-if="loadError" tone="error">{{ errorMessage(loadError) }}</AppAlert>
+    <template v-if="handedOver">
+      <AppAlert tone="success">
+        Cediste {{ handedOver.team }} a {{ handedOver.to }}, que ya es su capitán.
+      </AppAlert>
+      <AppButton :to="homeRoute" block>Ir al inicio</AppButton>
+    </template>
+    <AppAlert v-else-if="loadError" tone="error">{{ errorMessage(loadError) }}</AppAlert>
     <p v-else-if="loading" class="muted">Cargando…</p>
     <p v-else-if="notTheirs" class="muted">
       No encontramos este equipo entre los que capitaneas. Solo su capitán puede modificarlo.
@@ -250,6 +262,12 @@ async function remove(): Promise<void> {
           {{ editing ? 'Guardar cambios' : 'Crear equipo' }}
         </AppButton>
       </form>
+
+      <HandOverTeamCard
+        v-if="team"
+        :team="team"
+        @handed-over="(name, to) => (handedOver = { team: name, to })"
+      />
 
       <section v-if="editing" class="card" aria-labelledby="delete-title">
         <h2 id="delete-title" class="card__title">Eliminar equipo</h2>

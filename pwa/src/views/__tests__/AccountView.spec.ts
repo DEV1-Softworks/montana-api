@@ -12,7 +12,7 @@ import {
 import { createTeam } from '@/api/teams'
 import { readCache, writeCache } from '@/lib/cache'
 import { getDb, kvGet, kvSet } from '@/lib/db'
-import { enqueue, pendingCount } from '@/lib/outbox'
+import { enqueue, flush, pendingCount } from '@/lib/outbox'
 
 const PATH = '/account'
 const OLD = 'secreto-de-antes'
@@ -476,7 +476,7 @@ describe('AccountView, what has to go before the account', () => {
       ['HalconesEquipo', '/teams/8'],
     ])
     expect(deleteCard(wrapper).get('.alert--warning').text()).toBe(
-      'Antes elimina los equipos que capitaneas: también son de quienes participan.',
+      'Antes cede o elimina los equipos que capitaneas: también son de quienes participan.',
     )
     // There is no asking for the password to be turned down after.
     expect(findButton(deleteCard(wrapper), 'Eliminar mi cuenta')).toBeUndefined()
@@ -501,7 +501,7 @@ describe('AccountView, what has to go before the account', () => {
 
     await vi.waitFor(() => expect(listed(wrapper)).toHaveLength(2))
     expect(deleteCard(wrapper).get('.alert--warning').text()).toBe(
-      'Antes elimina los equipos que capitaneas y las ligas de las que eres responsable: también son de quienes participan.',
+      'Antes cede o elimina los equipos que capitaneas y elimina las ligas de las que eres responsable: también son de quienes participan.',
     )
   })
 
@@ -528,7 +528,7 @@ describe('AccountView, what has to go before the account', () => {
     api({}, () =>
       jsonResponse(409, {
         success: false,
-        message: 'Antes de eliminar tu cuenta, elimina los equipos que capitaneas.',
+        message: 'Antes de eliminar tu cuenta, cede o elimina los equipos que capitaneas.',
         data: { teams: [{ id: 8, team_name: 'Halcones' }], leagues: [] },
       }),
     )
@@ -563,5 +563,8 @@ describe('AccountView, what has to go before the account', () => {
     await vi.waitFor(() =>
       expect(deleteCard(wrapper).text()).toContain('Tienes 2 cambios sin enviar.'),
     )
+    // Let the outbox finish trying, so it reports nothing into the next test.
+    await flush()
+    await settle()
   })
 })
