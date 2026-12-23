@@ -25,6 +25,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true },
   },
   {
+    path: '/account',
+    name: 'account',
+    component: () => import('@/views/AccountView.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
     path: '/teams/new',
     name: 'team-new',
     component: () => import('@/views/TeamFormView.vue'),

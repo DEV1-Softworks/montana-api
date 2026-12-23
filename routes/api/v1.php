@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\V1\Tournaments\ResultController;
 use App\Http\Controllers\Api\V1\Tournaments\StandingsController;
 use App\Http\Controllers\Api\V1\Tournaments\TournamentController;
 use App\Http\Controllers\Api\V1\Tournaments\TournamentTeamController;
+use App\Http\Controllers\Api\V1\Users\AccountController;
 use App\Http\Controllers\Api\V1\Users\PasswordController;
 use App\Http\Controllers\Api\V1\Users\UserController;
 use App\Models\Tournament;
@@ -48,6 +49,13 @@ Route::get('public/tournaments/{token}', [PublicLinkController::class, 'showTour
 Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::post('logout', [UserController::class, 'logout'])->name('logout');
     Route::get('user', [UserController::class, 'currentUser'])->name('user.show');
+    // Both ask for the password the user has, and share a limit of tries.
+    Route::put('user/password', [AccountController::class, 'updatePassword'])
+        ->middleware('throttle:password-check')
+        ->name('user.password.update');
+    Route::delete('user', [AccountController::class, 'deleteAccount'])
+        ->middleware('throttle:password-check')
+        ->name('user.destroy');
     Route::get('user/profile', [UserController::class, 'profile'])->name('profile.show');
     Route::post('user/profile', [UserController::class, 'createProfile'])->name('profile.store');
     // A POST, so the email travels in the body and stays out of URLs and logs.

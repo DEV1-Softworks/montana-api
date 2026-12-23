@@ -192,6 +192,7 @@ async function logout(): Promise<void> {
       <AppButton v-if="profile" :to="{ name: 'profile' }" variant="secondary" block>
         Editar perfil
       </AppButton>
+      <AppButton :to="{ name: 'account' }" variant="secondary" block>Tu cuenta</AppButton>
       <AppAlert v-if="confirmingLogout" tone="warning">
         Tienes {{ pendingText }} sin enviar. Si cierras sesión ahora se perderán.
       </AppAlert>

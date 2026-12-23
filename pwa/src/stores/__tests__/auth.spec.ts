@@ -192,6 +192,80 @@ describe('auth store', () => {
     expect(auth.token).toBe('1|old')
   })
 
+  it('changes the password and stays signed in, with everything it had', async () => {
+    const fetchMock = mockFetch(() => jsonResponse(200, { success: true }))
+    const auth = await signedIn()
+    await writeCache('current-user', { name: 'Ana' })
+
+    await auth.changePassword({
+      currentPassword: 'la-de-antes',
+      password: 'la-nueva-123',
+      passwordConfirmation: 'la-nueva-123',
+    })
+
+    expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|old')
+    expect(auth.token).toBe('1|old')
+    expect(auth.sessionExpired).toBe(false)
+    await expect(kvGet('auth.token')).resolves.toBe('1|old')
+    await expect(readCache('current-user')).resolves.toBeDefined()
+  })
+
+  it('deletes the account and leaves nothing of it on the device', async () => {
+    failingFetch()
+    const auth = await signedIn()
+    await writeCache('current-user', { name: 'Ana' })
+    await enqueue(createTeam)
+    await flush()
+    const fetchMock = mockFetch(() => jsonResponse(200, { success: true }))
+
+    await auth.deleteAccount('la-de-antes')
+
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(String(url)).toMatch(/\/user$/)
+    expect(init?.method).toBe('DELETE')
+    expect(auth.isAuthenticated).toBe(false)
+    expect(auth.accountDeleted).toBe(true)
+    expect(auth.sessionExpired).toBe(false)
+    await expect(kvGet('auth.token')).resolves.toBeUndefined()
+    await expect(kvGet('auth.account')).resolves.toBeUndefined()
+    await expect(readCache('current-user')).resolves.toBeUndefined()
+    // Its unsent changes go, and no session is left to end on the API.
+    await expect(outboxEntries()).resolves.toEqual([])
+    expect(pendingCount.value).toBe(0)
+  })
+
+  it('keeps the account, its data and its changes when the API refuses to delete it', async () => {
+    failingFetch()
+    const auth = await signedIn()
+    await writeCache('current-user', { name: 'Ana' })
+    await enqueue(createTeam)
+    await flush()
+    mockFetch(() => jsonResponse(400, { success: false, error: { password: ['No.'] } }))
+
+    await expect(auth.deleteAccount('no-es-esta')).rejects.toBeInstanceOf(ApiError)
+
+    expect(auth.token).toBe('1|old')
+    expect(auth.accountDeleted).toBe(false)
+    await expect(kvGet('auth.account')).resolves.toBe('ana@example.com')
+    await expect(readCache('current-user')).resolves.toBeDefined()
+    await expect(outboxEntries()).resolves.toHaveLength(1)
+  })
+
+  it('forgets that an account was deleted here once someone signs in', async () => {
+    mockFetch((url) =>
+      url.endsWith('/login')
+        ? jsonResponse(200, { success: true, access_token: '2|new' })
+        : jsonResponse(200, { success: true }),
+    )
+    const auth = await signedIn()
+    await auth.deleteAccount('la-de-antes')
+
+    await auth.login('beto@example.com', 'otro-secreto')
+
+    expect(auth.accountDeleted).toBe(false)
+    expect(auth.token).toBe('2|new')
+  })
+
   it('does not say a session ended when nobody was signed in', async () => {
     const auth = useAuthStore()
     await auth.restore()

@@ -188,6 +188,7 @@ return [
         ],
         'password' => [
             'min' => 'La contraseña debe tener al menos :min caracteres.',
+            'different' => 'La contraseña nueva debe ser distinta de la actual.',
         ],
         'c_password' => [
             'same' => 'Las contraseñas no coinciden.',
@@ -233,6 +234,7 @@ return [
         'email' => 'correo electrónico',
         'password' => 'contraseña',
         'c_password' => 'confirmación de contraseña',
+        'current_password' => 'contraseña actual',
         'device_id' => 'dispositivo',
         'token' => 'código del enlace',
 
