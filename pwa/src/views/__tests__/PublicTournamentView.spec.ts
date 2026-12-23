@@ -423,6 +423,81 @@ describe('PublicTournamentView, suspended players', () => {
     expect(wrapper.text()).not.toMatch(/uspen|amarilla|expulsi|beto99|Carla/)
   })
 
+  describe('when the tournament keeps them to itself', () => {
+    const NOTE = 'Esta página no muestra quiénes están suspendidos.'
+    const kept = (listed: ListedSuspension[] = []): PublicTournament => ({
+      ...soccer(5, listed),
+      tournament: { ...soccer(5).tournament, public_suspensions: false },
+    })
+
+    it('says so, with the rule, instead of reading as nobody being suspended', async () => {
+      shares(kept())
+      const wrapper = await open()
+
+      await vi.waitFor(() => expect(roundsOf(wrapper)).toHaveLength(2))
+      expect(section(wrapper).exists()).toBe(false)
+      expect(wrapper.get('header').text()).toContain('uno cada 5 amarillas acumuladas')
+      expect(wrapper.get('header').text()).toContain(NOTE)
+      expect(wrapper.findAll('section.card h2').map((title) => title.text())).toEqual([
+        'Tabla de posiciones',
+        'Jornada 1',
+        'Jornada 2',
+        '¿Organizas una liga o tienes un equipo?',
+      ])
+    })
+
+    it('names nobody, whatever comes with it', async () => {
+      // An answer that names them all the same, as a stale one in between might.
+      shares(kept(suspended))
+      const wrapper = await open()
+
+      await vi.waitFor(() => expect(roundsOf(wrapper)).toHaveLength(2))
+      expect(section(wrapper).exists()).toBe(false)
+      expect(wrapper.text()).not.toMatch(/beto99|Carla/)
+    })
+
+    it('does not say it of a tournament that names them, or of one saved before the choice', async () => {
+      shares({
+        ...soccer(5),
+        tournament: { ...soccer(5).tournament, public_suspensions: true },
+      })
+      const shown = await open()
+
+      await vi.waitFor(() => expect(listed(shown)).toHaveLength(2))
+      expect(shown.text()).not.toContain(NOTE)
+      shown.unmount()
+
+      shares(soccer(5))
+      const before = await open()
+
+      await vi.waitFor(() => expect(listed(before)).toHaveLength(2))
+      expect(before.text()).not.toContain(NOTE)
+    })
+
+    it('says nothing of it in American football', async () => {
+      shares({
+        ...apertura,
+        tournament: { ...apertura.tournament, sport: 2, public_suspensions: false },
+      })
+      const wrapper = await open()
+
+      await vi.waitFor(() => expect(roundsOf(wrapper)).toHaveLength(2))
+      expect(wrapper.text()).not.toMatch(/uspen/)
+    })
+
+    it('takes the names off a saved copy once it learns of it', async () => {
+      await writeCache(KEY, soccer(5))
+      shares(kept())
+      const wrapper = await open()
+
+      await vi.waitFor(() => expect(wrapper.text()).toContain(NOTE))
+      expect(section(wrapper).exists()).toBe(false)
+      await vi.waitFor(async () =>
+        expect((await readCache<PublicTournament>(KEY))?.data.suspended).toEqual([]),
+      )
+    })
+  })
+
   it('opens a copy saved before the link told who is suspended', async () => {
     // The tournament of the first tests has neither the limit nor the list.
     await writeCache(KEY, apertura)

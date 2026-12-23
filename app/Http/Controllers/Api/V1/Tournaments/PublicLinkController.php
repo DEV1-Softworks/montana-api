@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\Auth;
  * the tournament: from then on, whoever has the link sees its matches,
  * results and table without an account, until the link is turned off.
  * Of its players, only who is suspended is shown that way, by name: no
- * scorers, no cards, and nothing that says who they are in the app.
+ * scorers, no cards, and nothing that says who they are in the app. And
+ * not even that when the responsible user would rather not name them.
  */
 class PublicLinkController extends Controller
 {
@@ -23,8 +24,12 @@ class PublicLinkController extends Controller
 
     private const NOT_RESPONSIBLE_MESSAGE = 'Solo el responsable de la liga puede compartir sus torneos.';
 
+    private const NOT_RESPONSIBLE_FOR_SUSPENDED_MESSAGE = 'Solo el responsable de la liga puede cambiar lo que muestra el enlace público.';
+
+    private const NO_CARDS_MESSAGE = 'En este deporte no hay suspensiones por tarjetas.';
+
     /** What anyone may know of a shared tournament. */
-    private const PUBLIC_FIELDS = ['tournament_name', 'sport', 'description', 'rules_url', 'start_date', 'format', 'yellow_card_limit'];
+    private const PUBLIC_FIELDS = ['tournament_name', 'sport', 'description', 'rules_url', 'start_date', 'format', 'yellow_card_limit', 'public_suspensions'];
 
     /**
      * Shares the tournament, and returns it with its token. One that is
@@ -84,6 +89,51 @@ class PublicLinkController extends Controller
     }
 
     /**
+     * Has the public link name the players who are suspended, as it does
+     * unless it was told not to.
+     */
+    public function showSuspended(int $id): JsonResponse
+    {
+        return $this->setPublicSuspensions($id, true, 'El enlace público muestra a los jugadores suspendidos.');
+    }
+
+    /**
+     * Keeps the suspended players' names off the public link, for whoever
+     * opens it from then on. The ones signed in see them as before.
+     */
+    public function hideSuspended(int $id): JsonResponse
+    {
+        return $this->setPublicSuspensions($id, false, 'El enlace público ya no muestra a los jugadores suspendidos.');
+    }
+
+    /**
+     * Up to the league's responsible user, whether the tournament is shared
+     * yet or not, so it can be settled before anyone has the link. Only in
+     * a sport with cards: no other has anyone to name.
+     */
+    private function setPublicSuspensions(int $id, bool $shown, string $message): JsonResponse
+    {
+        $tournament = Tournament::findActive($id);
+
+        if (null === $tournament) {
+            return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
+        }
+
+        if (! $tournament->league->isManagedBy($this->user())) {
+            return response()->json(['success' => false, 'message' => self::NOT_RESPONSIBLE_FOR_SUSPENDED_MESSAGE], $this->forbiddenStatus);
+        }
+
+        if (! $tournament->sport->hasCards()) {
+            return response()->json(['success' => false, 'message' => self::NO_CARDS_MESSAGE], $this->conflictStatus);
+        }
+
+        $tournament->public_suspensions = $shown;
+        $tournament->save();
+
+        return response()->json(['success' => true, 'message' => $message], $this->successStatus);
+    }
+
+    /**
      * A shared tournament, for anyone: what it is, its matches, its table
      * and who misses their team's next match, in one answer, since phones
      * open it on a weak signal. A token nobody shared, or one that was
@@ -108,11 +158,12 @@ class PublicLinkController extends Controller
                 'fixtures' => $tournament->schedule()->get()->makeHidden('has_stats'),
                 'standings' => $tournament->standings(),
                 // By name alone, as a league posts them at the field. Always
-                // empty in the sports without cards.
-                'suspended' => array_map(fn (array $row): array => [
+                // empty in the sports without cards, and when the tournament
+                // keeps them to itself (public_suspensions says which).
+                'suspended' => $tournament->public_suspensions ? array_map(fn (array $row): array => [
                     ...$row,
                     'player' => ['name' => self::publicName($row['player'])],
-                ], Suspensions::of($tournament)->pending()),
+                ], Suspensions::of($tournament)->pending()) : [],
             ],
         ], $this->successStatus);
     }

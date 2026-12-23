@@ -9,7 +9,9 @@ import { updateSavedData } from '../saved'
 import {
   createTournament,
   deleteTournament,
+  hideSuspendedPublicly,
   shareTournament,
+  showSuspendedPublicly,
   stopSharingTournament,
   tournamentsWithPendingChanges,
   updateSavedTournaments,
@@ -125,6 +127,8 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
         yellow_card_limit: 5,
         public_token: null,
         linkChange: null,
+        public_suspensions: true,
+        suspendedChange: false,
         pending: false,
       },
     ])
@@ -208,6 +212,8 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
         key: creation.id,
         public_token: null,
         linkChange: null,
+        public_suspensions: true,
+        suspendedChange: false,
         pending: true,
       },
     ])
@@ -225,6 +231,8 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
         id: 11,
         public_token: null,
         linkChange: null,
+        public_suspensions: true,
+        suspendedChange: false,
         pending: true,
       },
     ])
@@ -525,6 +533,119 @@ describe('a tournament’s limit of yellow cards', () => {
 
     expect(tournamentsWithPendingChanges([torneoApertura], [odd], 3)).toEqual([
       expect.objectContaining({ pending: false, yellow_card_limit: 5 }),
+    ])
+  })
+})
+
+describe('whether a tournament’s public link names the suspended players', () => {
+  const hidden: Tournament = { ...torneoApertura, public_suspensions: false }
+
+  it('is told at an address of its own, keeping its league on the device', () => {
+    expect(showSuspendedPublicly(torneoApertura)).toEqual({
+      method: 'PUT',
+      path: '/tournaments/11/public-suspensions',
+      details: { league_id: 3 },
+      label: 'Mostrar a los suspendidos en el enlace público de Apertura 2027',
+    })
+    expect(hideSuspendedPublicly(torneoApertura)).toEqual({
+      method: 'DELETE',
+      path: '/tournaments/11/public-suspensions',
+      details: { league_id: 3 },
+      label: 'No mostrar a los suspendidos en el enlace público de Apertura 2027',
+    })
+  })
+
+  it('is as the API says, and yes for one saved before the API told', () => {
+    expect(tournamentsWithPendingChanges([hidden], [], 3)).toEqual([
+      expect.objectContaining({ public_suspensions: false, suspendedChange: false }),
+    ])
+    expect(tournamentsWithPendingChanges([torneoApertura], [], 3)).toEqual([
+      expect.objectContaining({ public_suspensions: true, suspendedChange: false }),
+    ])
+  })
+
+  it('changes at once on this device, in the order it was said', () => {
+    const hide = queued(hideSuspendedPublicly(torneoApertura))
+    const show = queued(showSuspendedPublicly(torneoApertura))
+
+    expect(tournamentsWithPendingChanges([torneoApertura], [hide], 3)).toEqual([
+      expect.objectContaining({ public_suspensions: false, suspendedChange: true, pending: false }),
+    ])
+    expect(tournamentsWithPendingChanges([torneoApertura], [hide, show], 3)).toEqual([
+      expect.objectContaining({ public_suspensions: true, suspendedChange: true }),
+    ])
+    expect(tournamentsWithPendingChanges([hidden], [show], 3)).toEqual([
+      expect.objectContaining({ public_suspensions: true, suspendedChange: true }),
+    ])
+  })
+
+  it('stays as it is while the link and the other fields change', () => {
+    const shared = { ...hidden, public_token: TOKEN }
+    const changes = [
+      queued(updateTournament(torneoApertura, { ...clausura, sport: 1 })),
+      queued(stopSharingTournament(torneoApertura)),
+      queued(shareTournament(torneoApertura)),
+    ]
+
+    expect(tournamentsWithPendingChanges([shared], changes, 3)).toEqual([
+      expect.objectContaining({
+        tournament_name: 'Clausura 2027',
+        public_suspensions: false,
+        suspendedChange: false,
+        linkChange: 'on',
+      }),
+    ])
+    // And the link stays while this changes.
+    expect(
+      tournamentsWithPendingChanges([shared], [queued(showSuspendedPublicly(torneoApertura))], 3),
+    ).toEqual([
+      expect.objectContaining({ public_token: TOKEN, linkChange: null, public_suspensions: true }),
+    ])
+  })
+
+  it('is yes in a tournament waiting to be created', () => {
+    const create = queued(createTournament(3, { ...clausura, sport: 1 }))
+
+    expect(tournamentsWithPendingChanges([], [create], 3)).toEqual([
+      expect.objectContaining({ public_suspensions: true, suspendedChange: false }),
+    ])
+  })
+
+  it('ignores the changes it cannot read, and the ones of other tournaments', () => {
+    const noLeague = queued({
+      method: 'DELETE',
+      path: '/tournaments/11/public-suspensions',
+      label: '',
+    })
+    const read = queued({ ...hideSuspendedPublicly(torneoApertura), method: 'POST' })
+    const gone = queued(hideSuspendedPublicly({ ...torneoApertura, id: 99 }))
+    const elsewhere = queued(hideSuspendedPublicly({ ...torneoApertura, league_id: 4 }))
+
+    expect(
+      tournamentsWithPendingChanges([torneoApertura], [noLeague, read, gone, elsewhere], 3),
+    ).toEqual([
+      expect.objectContaining({ id: 11, public_suspensions: true, suspendedChange: false }),
+    ])
+  })
+
+  it('is kept with the saved tournament once the API takes the change', async () => {
+    await writeCache(leagueTournamentsKey(3), [
+      { ...torneoApertura, public_token: TOKEN },
+      clausuraCreated,
+    ])
+
+    await updateSavedTournaments(queued(hideSuspendedPublicly(torneoApertura)), { success: true })
+
+    await expect(savedTournaments(3)).resolves.toEqual([
+      { ...torneoApertura, public_token: TOKEN, public_suspensions: false },
+      clausuraCreated,
+    ])
+
+    await updateSavedData(queued(showSuspendedPublicly(torneoApertura)), { success: true })
+
+    await expect(savedTournaments(3)).resolves.toEqual([
+      { ...torneoApertura, public_token: TOKEN, public_suspensions: true },
+      clausuraCreated,
     ])
   })
 })

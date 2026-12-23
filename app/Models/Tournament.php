@@ -26,6 +26,9 @@ class Tournament extends Model
     /** The yellow cards that suspend a player, unless the tournament says otherwise. */
     public const DEFAULT_YELLOW_CARD_LIMIT = 5;
 
+    // Without its public link or whether that names the suspended players
+    // (public_suspensions): each changes at an address of its own (see
+    // PublicLinkController), never with the tournament's fields.
     protected $fillable = [
         'league_id',
         'tournament_name',
@@ -52,6 +55,7 @@ class Tournament extends Model
             'format' => TournamentFormat::class,
             'sport' => Sport::class,
             'yellow_card_limit' => 'integer',
+            'public_suspensions' => 'boolean',
             'playoff_legs' => 'integer',
             'playoff_final_legs' => 'integer',
             'playoff_third_place' => 'boolean',

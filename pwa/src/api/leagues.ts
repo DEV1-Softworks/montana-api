@@ -46,6 +46,12 @@ export interface Tournament {
    * Missing from copies saved before the API told.
    */
   yellow_card_limit?: number | null
+  /**
+   * Whether its public link names the players who are suspended. It does
+   * unless its league's responsible user says otherwise, so a copy saved
+   * before the API told is one that does.
+   */
+  public_suspensions?: boolean
 }
 
 /** Where the leagues are saved on the device. */

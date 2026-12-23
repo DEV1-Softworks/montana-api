@@ -127,6 +127,35 @@ export function stopSharingTournament(tournament: SharedTournament): NewChange {
   }
 }
 
+/** Where a tournament's public link is told whether to name the suspended players. */
+function publicSuspensionsPath(tournamentId: number): string {
+  return `/tournaments/${tournamentId}/public-suspensions`
+}
+
+/**
+ * The change that has a tournament's public link name the players who are
+ * suspended, for the outbox. It does until it is told not to, and only in
+ * a sport with cards: the API refuses it in any other.
+ */
+export function showSuspendedPublicly(tournament: SharedTournament): NewChange {
+  return {
+    method: 'PUT',
+    path: publicSuspensionsPath(tournament.id),
+    details: { league_id: tournament.league_id },
+    label: `Mostrar a los suspendidos en el enlace público de ${tournament.tournament_name}`,
+  }
+}
+
+/** The change that keeps the suspended players off a tournament's public link, for the outbox. */
+export function hideSuspendedPublicly(tournament: SharedTournament): NewChange {
+  return {
+    method: 'DELETE',
+    path: publicSuspensionsPath(tournament.id),
+    details: { league_id: tournament.league_id },
+    label: `No mostrar a los suspendidos en el enlace público de ${tournament.tournament_name}`,
+  }
+}
+
 function isFields(value: unknown): value is TournamentFields {
   return (
     isRecord(value) &&
@@ -148,6 +177,7 @@ type TournamentChange =
   | { kind: 'update'; leagueId: number; tournamentId: number; fields: TournamentFields }
   | { kind: 'delete'; leagueId: number; tournamentId: number }
   | { kind: 'share' | 'unshare'; leagueId: number; tournamentId: number }
+  | { kind: 'suspended'; leagueId: number; tournamentId: number; shown: boolean }
 
 /** What an outbox change does to a league's tournaments, if it is about one. */
 function tournamentChange(entry: OutboxEntry): TournamentChange | null {
@@ -178,6 +208,19 @@ function tournamentChange(entry: OutboxEntry): TournamentChange | null {
     return entry.method === 'DELETE' ? { kind: 'unshare', leagueId, tournamentId } : null
   }
 
+  const suspended = /^\/tournaments\/(\d+)\/public-suspensions$/.exec(entry.path)
+
+  if (suspended) {
+    return entry.method === 'PUT' || entry.method === 'DELETE'
+      ? {
+          kind: 'suspended',
+          leagueId,
+          tournamentId: Number(suspended[1]),
+          shown: entry.method === 'PUT',
+        }
+      : null
+  }
+
   const changed = /^\/tournaments\/(\d+)$/.exec(entry.path)
 
   if (!changed) {
@@ -197,7 +240,7 @@ function tournamentChange(entry: OutboxEntry): TournamentChange | null {
 
 export interface ListedTournament extends Omit<
   Tournament,
-  'id' | 'league_id' | 'sport' | 'public_token'
+  'id' | 'league_id' | 'sport' | 'public_token' | 'public_suspensions'
 > {
   sport: number
   /** Null while it isn't shared, and from the moment its link is turned off on this device. */
@@ -207,6 +250,10 @@ export interface ListedTournament extends Omit<
    * know yet. Only the API makes the link, so one turned on has none to show.
    */
   linkChange: 'on' | 'off' | null
+  /** Whether its public link names the suspended players, as last said on this device. */
+  public_suspensions: boolean
+  /** That was changed on this device, and the API doesn't know yet. */
+  suspendedChange: boolean
   /** Unique in a list: the tournament's id, or its queued change's while it has none. */
   key: string
   /** Missing until the API creates the tournament. */
@@ -242,6 +289,9 @@ export function tournamentsWithPendingChanges(
         yellow_card_limit: tournament.yellow_card_limit,
         public_token: tournament.public_token ?? null,
         linkChange: null,
+        // Missing from copies saved before there was a choice, when all did.
+        public_suspensions: tournament.public_suspensions ?? true,
+        suspendedChange: false,
         pending: false,
       },
     ]),
@@ -260,6 +310,8 @@ export function tournamentsWithPendingChanges(
         key: entry.id,
         public_token: null,
         linkChange: null,
+        public_suspensions: true,
+        suspendedChange: false,
         pending: true,
       })
     } else if (change.kind === 'delete') {
@@ -278,6 +330,12 @@ export function tournamentsWithPendingChanges(
         listed.set(current.key, {
           ...current,
           linkChange: current.public_token === null ? 'on' : current.linkChange,
+        })
+      } else if (change.kind === 'suspended') {
+        listed.set(current.key, {
+          ...current,
+          public_suspensions: change.shown,
+          suspendedChange: true,
         })
       } else {
         listed.set(current.key, { ...current, public_token: null, linkChange: 'off' })
@@ -302,7 +360,8 @@ function isTournament(value: unknown): value is Tournament {
  * updateSavedData), so it keeps showing after the change leaves the outbox,
  * even without signal: a created tournament joins as the API answered it, a
  * changed one takes its new fields, a shared one the link the API made for
- * it, and a deleted one leaves. Other changes are left alone, and so is a
+ * it, one told whether to name the suspended players remembers it, and a
+ * deleted one leaves. Other changes are left alone, and so is a
  * creation the API answered without the tournament (an older API's): the
  * list catches up on its next refresh.
  */
@@ -333,6 +392,12 @@ export async function updateSavedTournaments(entry: OutboxEntry, response: unkno
     await updateCache<Tournament[]>(key, (tournaments) =>
       tournaments.map((each) =>
         each.id === change.tournamentId ? limitAfter({ ...each, ...change.fields }) : each,
+      ),
+    )
+  } else if (change.kind === 'suspended') {
+    await updateCache<Tournament[]>(key, (tournaments) =>
+      tournaments.map((each) =>
+        each.id === change.tournamentId ? { ...each, public_suspensions: change.shown } : each,
       ),
     )
   } else {

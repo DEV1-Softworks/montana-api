@@ -298,6 +298,7 @@ class PublicLinkTest extends TestCase
                         'start_date' => '2027-01-16',
                         'format' => 1,
                         'yellow_card_limit' => 5,
+                        'public_suspensions' => true,
                         'league_name' => 'Liga Norte',
                     ],
                     'fixtures' => [[
@@ -504,6 +505,265 @@ class PublicLinkTest extends TestCase
         $this->getJson($this->publicUrl($token))->assertOk()->assertJsonCount(6, 'data.suspended');
 
         $this->assertLessThanOrEqual(16, $queries);
+    }
+
+    // Keeping the suspended players' names off the link
+
+    private function suspendedUrl(?Tournament $tournament = null): string
+    {
+        return '/api/v1/tournaments/'.($tournament ?? $this->tournament)->id.'/public-suspensions';
+    }
+
+    /** Beto, of Team Rex, sent off in a match played, with one left to miss. */
+    private function betoIsSuspended(): User
+    {
+        $beto = User::factory()->create(['name' => 'Beto']);
+        $this->rex->members()->create(['user_id' => $beto->id]);
+        $this->playedMatch()->players()->create(['team_id' => $this->rex->id, 'user_id' => $beto->id, 'red_card' => true]);
+        $this->matchToPlay();
+
+        return $beto;
+    }
+
+    public function test_a_tournament_names_the_suspended_players_until_told_not_to(): void
+    {
+        Sanctum::actingAs($this->responsible);
+
+        $this->getJson("/api/v1/leagues/{$this->tournament->league_id}/tournaments")
+            ->assertOk()
+            ->assertJsonPath('data.0.public_suspensions', true);
+
+        $this->postJson("/api/v1/leagues/{$this->tournament->league_id}/tournaments", [
+            'tournament_name' => 'Clausura 2027',
+            'sport' => Sport::Soccer->value,
+            'description' => 'Torneo de liga.',
+            'rules_url' => 'https://example.com/reglamento.pdf',
+            'start_date' => '2027-07-10',
+            'format' => TournamentFormat::SingleRoundRobin->value,
+        ])->assertOk()->assertJsonPath('data.public_suspensions', true);
+    }
+
+    public function test_the_responsible_user_keeps_the_suspended_players_off_the_link(): void
+    {
+        $this->betoIsSuspended();
+        $token = $this->share();
+
+        $this->deleteJson($this->suspendedUrl())
+            ->assertOk()
+            ->assertExactJson(['success' => true, 'message' => 'El enlace público ya no muestra a los jugadores suspendidos.']);
+
+        $this->assertFalse($this->tournament->refresh()->public_suspensions);
+        $this->getJson("/api/v1/leagues/{$this->tournament->league_id}/tournaments")
+            ->assertOk()
+            ->assertJsonPath('data.0.public_suspensions', false);
+
+        $this->signOut();
+        $body = $this->getJson($this->publicUrl($token))
+            ->assertOk()
+            ->assertJsonPath('data.tournament.public_suspensions', false)
+            ->assertJsonPath('data.suspended', [])
+            // The rule is the tournament's, and no player's.
+            ->assertJsonPath('data.tournament.yellow_card_limit', 5)
+            ->assertJsonCount(2, 'data.fixtures')
+            ->assertJsonCount(2, 'data.standings')
+            ->getContent();
+
+        $this->assertStringNotContainsString('Beto', $body);
+    }
+
+    public function test_the_responsible_user_has_the_link_name_them_again(): void
+    {
+        $this->betoIsSuspended();
+        $token = $this->share();
+        $this->deleteJson($this->suspendedUrl())->assertOk();
+
+        $this->putJson($this->suspendedUrl())
+            ->assertOk()
+            ->assertExactJson(['success' => true, 'message' => 'El enlace público muestra a los jugadores suspendidos.']);
+
+        $this->assertTrue($this->tournament->refresh()->public_suspensions);
+        $this->signOut();
+        $this->getJson($this->publicUrl($token))
+            ->assertOk()
+            ->assertJsonPath('data.tournament.public_suspensions', true)
+            ->assertJsonPath('data.suspended.0.player.name', 'Beto');
+    }
+
+    public function test_saying_it_twice_changes_nothing(): void
+    {
+        Sanctum::actingAs($this->responsible);
+
+        $this->putJson($this->suspendedUrl())->assertOk();
+        $this->assertTrue($this->tournament->refresh()->public_suspensions);
+
+        $this->deleteJson($this->suspendedUrl())->assertOk();
+        $this->deleteJson($this->suspendedUrl())->assertOk();
+        $this->assertFalse($this->tournament->refresh()->public_suspensions);
+    }
+
+    public function test_it_is_settled_before_the_tournament_is_shared_and_outlives_its_links(): void
+    {
+        $this->betoIsSuspended();
+        Sanctum::actingAs($this->responsible);
+
+        // Before anyone has a link: it doesn't make one.
+        $this->deleteJson($this->suspendedUrl())->assertOk();
+        $this->assertNull($this->tournament->refresh()->public_token);
+
+        $first = $this->share();
+        $this->deleteJson($this->linkUrl())->assertOk();
+        $second = $this->share();
+
+        $this->assertNotSame($first, $second);
+        $this->signOut();
+        $this->getJson($this->publicUrl($second))
+            ->assertOk()
+            ->assertJsonPath('data.tournament.public_suspensions', false)
+            ->assertJsonPath('data.suspended', []);
+    }
+
+    public function test_the_ones_signed_in_see_who_is_suspended_all_the_same(): void
+    {
+        $beto = $this->betoIsSuspended();
+        Sanctum::actingAs($this->responsible);
+        $this->deleteJson($this->suspendedUrl())->assertOk();
+
+        $this->getJson("/api/v1/tournaments/{$this->tournament->id}/stats")
+            ->assertOk()
+            ->assertJsonPath('data.suspended.0.player.id', $beto->id);
+        $this->getJson("/api/v1/teams/{$this->rex->id}/suspensions")
+            ->assertOk()
+            ->assertJsonPath('data.0.player.id', $beto->id);
+
+        Sanctum::actingAs($beto);
+        $this->getJson('/api/v1/user/suspensions')->assertOk()->assertJsonCount(1, 'data');
+    }
+
+    public function test_changing_the_tournament_leaves_it_as_it_was(): void
+    {
+        Sanctum::actingAs($this->responsible);
+        $this->deleteJson($this->suspendedUrl())->assertOk();
+
+        // Not a field of the tournament: what the form sends doesn't reach it.
+        $this->putJson("/api/v1/tournaments/{$this->tournament->id}", [
+            'tournament_name' => 'Apertura 2027 (varonil)',
+            'sport' => Sport::Soccer->value,
+            'description' => 'Torneo de liga.',
+            'rules_url' => 'https://example.com/reglamento.pdf',
+            'start_date' => '2027-01-16',
+            'format' => TournamentFormat::SingleRoundRobin->value,
+            'public_suspensions' => true,
+        ])->assertOk();
+
+        $this->assertFalse($this->tournament->refresh()->public_suspensions);
+        $this->assertSame('Apertura 2027 (varonil)', $this->tournament->tournament_name);
+    }
+
+    public function test_a_tournament_is_never_created_without_them(): void
+    {
+        Sanctum::actingAs($this->responsible);
+
+        $this->postJson("/api/v1/leagues/{$this->tournament->league_id}/tournaments", [
+            'tournament_name' => 'Clausura 2027',
+            'sport' => Sport::Soccer->value,
+            'description' => 'Torneo de liga.',
+            'rules_url' => 'https://example.com/reglamento.pdf',
+            'start_date' => '2027-07-10',
+            'format' => TournamentFormat::SingleRoundRobin->value,
+            'public_suspensions' => false,
+        ])->assertOk()->assertJsonPath('data.public_suspensions', true);
+    }
+
+    public function test_hiding_them_saves_working_them_out(): void
+    {
+        $this->betoIsSuspended();
+        $token = $this->share();
+        $count = function () use ($token): int {
+            $queries = 0;
+            DB::listen(function () use (&$queries): void {
+                $queries++;
+            });
+            $this->getJson($this->publicUrl($token))->assertOk();
+            DB::getEventDispatcher()->forget('Illuminate\Database\Events\QueryExecuted');
+
+            return $queries;
+        };
+
+        $this->signOut();
+        $shown = $count();
+        Sanctum::actingAs($this->responsible);
+        $this->deleteJson($this->suspendedUrl())->assertOk();
+        $this->signOut();
+
+        $this->assertLessThan($shown, $count());
+    }
+
+    public function test_american_football_has_nobody_to_name_or_to_hide(): void
+    {
+        $this->tournament->update(['sport' => Sport::AmericanFootball]);
+        Sanctum::actingAs($this->responsible);
+
+        foreach (['PUT', 'DELETE'] as $method) {
+            $this->json($method, $this->suspendedUrl())
+                ->assertConflict()
+                ->assertExactJson(['success' => false, 'message' => 'En este deporte no hay suspensiones por tarjetas.']);
+        }
+
+        $this->assertTrue($this->tournament->refresh()->public_suspensions);
+    }
+
+    #[DataProvider('changes')]
+    public function test_changing_whether_they_show_requires_authentication(string $method): void
+    {
+        $this->json($method, $this->suspendedUrl())->assertUnauthorized();
+
+        $this->assertTrue($this->tournament->refresh()->public_suspensions);
+    }
+
+    #[DataProvider('changes')]
+    public function test_nobody_else_changes_whether_they_show(string $method): void
+    {
+        $captain = User::factory()->create();
+        $this->rex->update(['captain_user_id' => $captain->id]);
+        Sanctum::actingAs($captain);
+
+        $this->json($method, $this->suspendedUrl())
+            ->assertForbidden()
+            ->assertExactJson(['success' => false, 'message' => 'Solo el responsable de la liga puede cambiar lo que muestra el enlace público.']);
+
+        $this->assertTrue($this->tournament->refresh()->public_suspensions);
+    }
+
+    #[DataProvider('changes')]
+    public function test_whether_they_show_in_a_tournament_that_is_gone_returns_404(string $method): void
+    {
+        Sanctum::actingAs($this->responsible);
+
+        $this->json($method, '/api/v1/tournaments/999/public-suspensions')
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Torneo no encontrado.']);
+
+        $other = Tournament::factory()->for(League::factory()->for($this->responsible, 'responsible'))->create();
+        $other->league->delete();
+        $this->json($method, $this->suspendedUrl($other))->assertNotFound();
+
+        $this->tournament->delete();
+        $this->json($method, $this->suspendedUrl())->assertNotFound();
+    }
+
+    public function test_a_retried_change_to_whether_they_show_is_made_once(): void
+    {
+        Sanctum::actingAs($this->responsible);
+        $headers = ['Idempotency-Key' => 'hide-1'];
+
+        $this->deleteJson($this->suspendedUrl(), [], $headers)->assertOk();
+        // Shown again since: the retry of the old change doesn't undo it.
+        $this->putJson($this->suspendedUrl())->assertOk();
+        $this->deleteJson($this->suspendedUrl(), [], $headers)
+            ->assertOk()
+            ->assertJsonPath('message', 'El enlace público ya no muestra a los jugadores suspendidos.');
+
+        $this->assertTrue($this->tournament->refresh()->public_suspensions);
     }
 
     public function test_the_link_opens_nothing_else(): void

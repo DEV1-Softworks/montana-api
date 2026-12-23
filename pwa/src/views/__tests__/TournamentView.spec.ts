@@ -473,6 +473,113 @@ describe('TournamentView, sports', () => {
   })
 })
 
+describe('TournamentView, the suspended players on the public link', () => {
+  const TOKEN = 'k3x9v2m7q1w8e5r4t6y0u3i9o2p5a7s1'
+  const SHOWN = 'De los jugadores solo muestra el nombre de quienes están suspendidos.'
+  const HIDDEN = 'No muestra a los jugadores, tampoco a quienes están suspendidos.'
+  const ADDRESS = '/tournaments/11/public-suspensions'
+  const card = (wrapper: VueWrapper) => wrapper.find('[aria-labelledby="public-link-title"]')
+  const box = (wrapper: VueWrapper) =>
+    card(wrapper).find<HTMLInputElement>('input[type="checkbox"]')
+  const taken = { [ADDRESS]: () => jsonResponse(200, { success: true }) }
+  const saved = async () =>
+    (await readCache<Tournament[]>('league-tournaments:3'))?.data[0]?.public_suspensions
+
+  it('lets the responsible user say whether the link names them, before there is one', async () => {
+    const fetchMock = anaManages(taken)
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(box(wrapper).exists()).toBe(true))
+    expect(card(wrapper).get('label').text()).toBe('Mostrar en el enlace quiénes están suspendidos')
+    expect(box(wrapper).element.checked).toBe(true)
+    expect(card(wrapper).text()).toContain(SHOWN)
+
+    await box(wrapper).setValue(false)
+
+    await vi.waitFor(() => expect(card(wrapper).text()).toContain(HIDDEN))
+    expect(card(wrapper).text()).not.toContain(SHOWN)
+    expect(box(wrapper).element.checked).toBe(false)
+    await vi.waitFor(() => expect(calls(fetchMock, 'DELETE', ADDRESS)).toHaveLength(1))
+    // It made no link: that is still up to them.
+    expect(calls(fetchMock, 'PUT', '/tournaments/11/public-link')).toHaveLength(0)
+    expect(findButton(wrapper, 'Crear enlace público')).toBeDefined()
+    await vi.waitFor(async () => expect(await saved()).toBe(false))
+    await vi.waitFor(() => expect(card(wrapper).text()).not.toContain('Por enviar'))
+  })
+
+  it('has the link name them again', async () => {
+    const fetchMock = anaManages({
+      '/leagues/3/tournaments': () =>
+        ok([{ ...torneoApertura, public_token: TOKEN, public_suspensions: false }]),
+      ...taken,
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(box(wrapper).exists()).toBe(true))
+    expect(box(wrapper).element.checked).toBe(false)
+    expect(card(wrapper).text()).toContain(HIDDEN)
+    // The link is there all the same, with what it has always offered.
+    expect(card(wrapper).get('a').attributes('href')).toBe(`/t/${TOKEN}`)
+
+    await box(wrapper).setValue(true)
+
+    await vi.waitFor(() => expect(card(wrapper).text()).toContain(SHOWN))
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT', ADDRESS)).toHaveLength(1))
+    expect(calls(fetchMock, 'DELETE', ADDRESS)).toHaveLength(0)
+    expect(card(wrapper).get('a').attributes('href')).toBe(`/t/${TOKEN}`)
+    await vi.waitFor(async () => expect(await saved()).toBe(true))
+  })
+
+  it('takes the change without signal, and sends it once there is some', async () => {
+    anaManages()
+    const wrapper = await open()
+    await vi.waitFor(() => expect(box(wrapper).exists()).toBe(true))
+    setDeviceOnline(false)
+    failingFetch()
+
+    await box(wrapper).setValue(false)
+
+    await vi.waitFor(() => expect(card(wrapper).text()).toContain('Por enviar'))
+    expect(card(wrapper).text()).toContain(HIDDEN)
+    expect(box(wrapper).element.checked).toBe(false)
+    expect(pendingCount.value).toBe(1)
+
+    setDeviceOnline(true)
+    const fetchMock = anaManages(taken)
+    await flush()
+
+    await vi.waitFor(() => expect(card(wrapper).text()).not.toContain('Por enviar'))
+    expect(calls(fetchMock, 'DELETE', ADDRESS)).toHaveLength(1)
+    expect(card(wrapper).text()).toContain(HIDDEN)
+    expect(box(wrapper).element.checked).toBe(false)
+  })
+
+  it('tells others what the link shows, and leaves the choice to the responsible user', async () => {
+    apertura({
+      '/leagues/3/tournaments': () =>
+        ok([{ ...torneoApertura, public_token: TOKEN, public_suspensions: false }]),
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(card(wrapper).exists()).toBe(true))
+    expect(card(wrapper).text()).toContain(HIDDEN)
+    expect(box(wrapper).exists()).toBe(false)
+  })
+
+  it('is not asked in American football, which has nobody to name', async () => {
+    anaManages({
+      '/leagues/3/tournaments': () =>
+        ok([{ ...torneoApertura, sport: 2, yellow_card_limit: null, public_suspensions: false }]),
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(findButton(wrapper, 'Crear enlace público')).toBeDefined())
+    expect(box(wrapper).exists()).toBe(false)
+    expect(card(wrapper).text()).toContain('No muestra a los jugadores.')
+    expect(card(wrapper).text()).not.toContain('suspendidos')
+  })
+})
+
 describe('TournamentView, public link', () => {
   const TOKEN = 'k3x9v2m7q1w8e5r4t6y0u3i9o2p5a7s1'
   const LINK = `${window.location.origin}/t/${TOKEN}`
