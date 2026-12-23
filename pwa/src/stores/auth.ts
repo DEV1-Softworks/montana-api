@@ -1,13 +1,14 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import * as authApi from '@/api/auth'
-import { clearCache } from '@/lib/cache'
+import { CURRENT_USER_KEY, fetchCurrentUser, type CurrentUser } from '@/api/profile'
+import { clearCache, readCache, updateCache } from '@/lib/cache'
 import { kvDelete, kvGet, kvSet, requestPersistentStorage } from '@/lib/db'
 import { newId } from '@/lib/id'
 import { discardUserChanges, enqueue, flush } from '@/lib/outbox'
 
 const TOKEN_KEY = 'auth.token'
-/** Email of the account whose changes are in the outbox. */
+/** Email of the account whose changes are in the outbox, as it signed in. */
 const ACCOUNT_KEY = 'auth.account'
 const DEVICE_KEY = 'device.id'
 
@@ -48,14 +49,34 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /**
+   * Whether the account that just signed in is the one whose data is saved
+   * here, under an email it no longer has: it changed it on another device.
+   * The API says who the new session is; when it can't be asked, it isn't.
+   */
+  async function isSavedAccount(newToken: string): Promise<boolean> {
+    const saved = (await readCache<CurrentUser>(CURRENT_USER_KEY))?.data.id
+
+    if (saved === undefined) {
+      return false
+    }
+
+    try {
+      return (await fetchCurrentUser(newToken)).id === saved
+    } catch {
+      return false
+    }
+  }
+
+  /**
    * Changes and saved data left from an expired session belong to that
    * account: they are only kept if the same account signs in again. Another
    * account never sends the changes or sees the data.
    */
   async function startSession(newToken: string, email: string): Promise<void> {
     const account = accountKey(email)
+    const saved = await kvGet<string>(ACCOUNT_KEY)
 
-    if ((await kvGet<string>(ACCOUNT_KEY)) !== account) {
+    if (saved !== account && !(saved !== undefined && (await isSavedAccount(newToken)))) {
       await discardUserChanges()
       await clearCache()
     }
@@ -90,6 +111,20 @@ export const useAuthStore = defineStore('auth', () => {
     if (token.value !== null && (await kvGet<string>(ACCOUNT_KEY)) === accountKey(input.email)) {
       await expireSession()
     }
+  }
+
+  /**
+   * Change the name or the email of the account signed in here. Its saved
+   * copy shows them at once, and its unsent changes stay its own under the
+   * new email.
+   */
+  async function updateAccount(input: authApi.AccountDetails): Promise<CurrentUser> {
+    const user = await authApi.updateAccount(token.value ?? '', input)
+
+    await kvSet(ACCOUNT_KEY, accountKey(user.email))
+    await updateCache<CurrentUser>(CURRENT_USER_KEY, () => user)
+
+    return user
   }
 
   /**
@@ -159,6 +194,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     register,
     resetPassword,
+    updateAccount,
     changePassword,
     deleteAccount,
     logout,

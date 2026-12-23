@@ -1,5 +1,6 @@
 import { ApiError, request } from '@/lib/http'
 import { isRecord } from '@/lib/records'
+import type { CurrentUser } from './profile'
 
 interface TokenResponse {
   success: boolean
@@ -70,6 +71,32 @@ export async function resetPassword(input: PasswordReset): Promise<void> {
       c_password: input.passwordConfirmation,
     },
   })
+}
+
+export interface AccountDetails {
+  name: string
+  email: string
+  /** The one the account has. The API asks for it when the email changes. */
+  currentPassword?: string
+}
+
+/**
+ * Changes the signed-in account's name, its email or both, and returns the
+ * account as it is now. The email is the one they sign in with from then
+ * on. It needs a connection, like the rest of what the account screen does.
+ */
+export async function updateAccount(token: string, input: AccountDetails): Promise<CurrentUser> {
+  const response = await request<{ data: CurrentUser }>('/user', {
+    method: 'PUT',
+    token,
+    body: {
+      name: input.name,
+      email: input.email,
+      ...(input.currentPassword ? { current_password: input.currentPassword } : {}),
+    },
+  })
+
+  return response.data
 }
 
 export interface PasswordChange {

@@ -1,7 +1,51 @@
 import { describe, expect, it } from 'vitest'
 import { jsonResponse, mockFetch, sentHeaders } from '@/__tests__/helpers'
 import { ApiError, NetworkError } from '@/lib/http'
-import { accountHoldings, changePassword, deleteAccount } from '../auth'
+import { accountHoldings, changePassword, deleteAccount, updateAccount } from '../auth'
+
+describe('changing the name and the email', () => {
+  const now = { id: 1, name: 'Ana López', email: 'ana@example.com', profile: null }
+
+  it('sends both as the signed-in user, and returns the account as it is now', async () => {
+    const fetchMock = mockFetch(() => jsonResponse(200, { success: true, data: now }))
+
+    await expect(
+      updateAccount('1|abc', { name: 'Ana López', email: 'ana@example.com' }),
+    ).resolves.toEqual(now)
+
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(String(url)).toMatch(/\/user$/)
+    expect(init?.method).toBe('PUT')
+    // No password when there is none to give: a new name doesn't need one.
+    expect(JSON.parse(String(init?.body))).toEqual({ name: 'Ana López', email: 'ana@example.com' })
+    expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|abc')
+    expect(sentHeaders(fetchMock)['Idempotency-Key']).toBeUndefined()
+  })
+
+  it('sends the password the account has for a new email', async () => {
+    const fetchMock = mockFetch(() => jsonResponse(200, { success: true, data: now }))
+
+    await updateAccount('1|abc', {
+      name: 'Ana',
+      email: 'nueva@example.com',
+      currentPassword: 'la-de-ana',
+    })
+
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toEqual({
+      name: 'Ana',
+      email: 'nueva@example.com',
+      current_password: 'la-de-ana',
+    })
+  })
+
+  it('passes on what the API refuses', async () => {
+    mockFetch(() => jsonResponse(400, { success: false, error: { email: ['Ya está en uso.'] } }))
+
+    await expect(
+      updateAccount('1|abc', { name: 'Ana', email: 'beto@example.com', currentPassword: 'x' }),
+    ).rejects.toBeInstanceOf(ApiError)
+  })
+})
 
 describe('changing the password and deleting the account', () => {
   it('sends the password the account has with the new one, as the signed-in user', async () => {

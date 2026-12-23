@@ -49,7 +49,10 @@ Route::get('public/tournaments/{token}', [PublicLinkController::class, 'showTour
 Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::post('logout', [UserController::class, 'logout'])->name('logout');
     Route::get('user', [UserController::class, 'currentUser'])->name('user.show');
-    // Both ask for the password the user has, and share a limit of tries.
+    // They ask for the password the user has, and share a limit of tries.
+    Route::put('user', [AccountController::class, 'updateDetails'])
+        ->middleware('throttle:password-check')
+        ->name('user.update');
     Route::put('user/password', [AccountController::class, 'updatePassword'])
         ->middleware('throttle:password-check')
         ->name('user.password.update');
