@@ -115,7 +115,7 @@ async function handOver(): Promise<void> {
     <AppAlert v-if="rosterError" tone="error">{{ errorMessage(rosterError) }}</AppAlert>
     <p v-else-if="roster.data.value === undefined" class="muted">Cargando a sus jugadores…</p>
     <p v-else-if="candidates.length === 0" class="muted">
-      Para cederlo, primero agrega como jugador a quien será su capitán.
+      Para cederlo, primero invita como jugador a quien será su capitán y espera a que acepte.
     </p>
     <!-- Changes still to be sent are the captain's to make: they go first. -->
     <AppAlert v-else-if="pendingCount > 0" tone="warning">

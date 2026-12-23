@@ -18,6 +18,14 @@ class AppServiceProvider extends ServiceProvider
     public const USER_LOOKUPS_PER_MINUTE = 10;
 
     /**
+     * An invitation shows on the home screen of whoever gets it, with a
+     * team name the captain chose. A captain invites the people they just
+     * looked up, so as many as lookups is plenty, and it keeps scripts
+     * from inviting everyone.
+     */
+    public const TEAM_INVITATIONS_PER_MINUTE = 10;
+
+    /**
      * Sign-in attempts in a minute for one email from one IP address:
      * enough for someone mistyping their password, too few to guess it.
      * Every attempt counts, right password or not.
@@ -66,6 +74,15 @@ class AppServiceProvider extends ServiceProvider
                 ->response(fn (Request $request, array $headers) => response()->json([
                     'success' => false,
                     'message' => 'Hiciste demasiadas búsquedas. Espera un minuto e inténtalo de nuevo.',
+                ], 429, $headers));
+        });
+
+        RateLimiter::for('team-invitations', function (Request $request) {
+            return Limit::perMinute(self::TEAM_INVITATIONS_PER_MINUTE)
+                ->by('team-invitations:'.($request->user()?->id ?: $request->ip()))
+                ->response(fn (Request $request, array $headers) => response()->json([
+                    'success' => false,
+                    'message' => 'Enviaste demasiadas invitaciones. Espera un minuto e inténtalo de nuevo.',
                 ], 429, $headers));
         });
 

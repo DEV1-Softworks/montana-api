@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\Leagues\LeaguesController;
 use App\Http\Controllers\Api\V1\Teams\TeamFixtureController;
+use App\Http\Controllers\Api\V1\Teams\TeamInvitationController;
 use App\Http\Controllers\Api\V1\Teams\TeamMemberController;
 use App\Http\Controllers\Api\V1\Teams\TeamsController;
 use App\Http\Controllers\Api\V1\Teams\TeamSuspensionController;
@@ -83,8 +84,21 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
         ->name('teams.lookup');
 
     Route::get('teams/{id}/members', [TeamMemberController::class, 'getTeamMembers'])->whereNumber('id')->name('teams.members.index');
-    Route::post('teams/members/add', [TeamMemberController::class, 'addUserToTeam'])->name('teams.members.add');
     Route::post('teams/members/drop', [TeamMemberController::class, 'dropUserFromTeam'])->name('teams.members.drop');
+
+    // Players join a team by accepting its captain's invitation. One is
+    // known by its team and its player: there is one at most for the two.
+    Route::get('teams/{id}/invitations', [TeamInvitationController::class, 'getTeamInvitations'])->whereNumber('id')->name('teams.invitations.index');
+    Route::post('teams/{id}/invitations', [TeamInvitationController::class, 'invite'])
+        ->whereNumber('id')
+        ->middleware('throttle:team-invitations')
+        ->name('teams.invitations.store');
+    Route::delete('teams/{id}/invitations/{userId}', [TeamInvitationController::class, 'cancel'])
+        ->whereNumber(['id', 'userId'])
+        ->name('teams.invitations.destroy');
+    Route::get('user/invitations', [TeamInvitationController::class, 'getUserInvitations'])->name('user.invitations.index');
+    Route::put('user/invitations/{teamId}', [TeamInvitationController::class, 'accept'])->whereNumber('teamId')->name('user.invitations.accept');
+    Route::delete('user/invitations/{teamId}', [TeamInvitationController::class, 'decline'])->whereNumber('teamId')->name('user.invitations.decline');
 
     Route::get('teams/{id}/fixtures', [TeamFixtureController::class, 'getFixtures'])->whereNumber('id')->name('teams.fixtures.index');
     Route::get('teams/{id}/suspensions', [TeamSuspensionController::class, 'getSuspensions'])->whereNumber('id')->name('teams.suspensions.index');

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
+import { fetchMyInvitations, MY_INVITATIONS_KEY } from '@/api/invitations'
 import { fetchLeagues, LEAGUES_KEY, leaguesWithPendingChanges } from '@/api/leagues'
 import { fetchMovedFixtures, MOVED_FIXTURES_KEY } from '@/api/movedFixtures'
 import { CURRENT_USER_KEY, fetchCurrentUser, profileBeingSaved } from '@/api/profile'
@@ -17,6 +18,7 @@ import {
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
+import InvitationsCard from '@/components/InvitationsCard.vue'
 import NoticesCard from '@/components/NoticesCard.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import TeamLinks from '@/components/TeamLinks.vue'
@@ -35,8 +37,11 @@ const leagues = useAccountResource(LEAGUES_KEY, fetchLeagues)
 // their cards, and the matches of their teams that were moved.
 const suspensions = useAccountResource(MY_SUSPENSIONS_KEY, fetchMySuspensions)
 const moved = useAccountResource(MOVED_FIXTURES_KEY, fetchMovedFixtures)
+// The teams that invited them to play, for them to answer.
+const invitations = useAccountResource(MY_INVITATIONS_KEY, fetchMyInvitations)
 
 onMounted(() => {
+  void invitations.load()
   void suspensions.load()
   void moved.load()
   void account.load()
@@ -116,9 +121,12 @@ async function logout(): Promise<void> {
       <AppButton :to="{ name: 'profile' }" block>Completar perfil</AppButton>
     </section>
 
+    <InvitationsCard :invitations="invitations" />
     <NoticesCard :fixtures="moved" :suspensions="suspensions" />
 
-    <DataFreshness :resources="[account, teams, playerTeams, leagues, moved, suspensions]" />
+    <DataFreshness
+      :resources="[account, teams, playerTeams, leagues, moved, suspensions, invitations]"
+    />
 
     <section class="card" aria-labelledby="teams-title">
       <h2 id="teams-title" class="card__title">Equipos que capitaneas</h2>

@@ -1,17 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import {
+  cancelInvitation,
+  fetchTeamInvitations,
+  invitationsWithPendingChanges,
+  teamInvitationsKey,
+} from '@/api/invitations'
 import { CURRENT_USER_KEY, fetchCurrentUser, lookUpUser, type PublicUser } from '@/api/profile'
 import { sportName, sportRules } from '@/api/sports'
 import { fetchTeamSuspensions, teamSuspensionsKey } from '@/api/suspensions'
 import { fetchTeamFixtures, teamFixturesKey } from '@/api/teamFixtures'
 import {
-  addPlayer,
   dropPlayer,
   droppedPlayers,
   fetchMyTeams,
   fetchTeam,
   fetchTeamMembers,
+  invitePlayer,
   leaveTeam,
   MY_TEAMS_KEY,
   playerName,
@@ -25,6 +31,7 @@ import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppTextField from '@/components/AppTextField.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
+import PendingInvitations from '@/components/PendingInvitations.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import TeamFixturesCard from '@/components/TeamFixturesCard.vue'
 import TeamSuspensionsCard from '@/components/TeamSuspensionsCard.vue'
@@ -64,6 +71,21 @@ const myId = computed(() => me.data.value?.id)
 
 const isCaptain = computed(() => myTeams.data.value?.some((mine) => mine.id === teamId) ?? false)
 
+// Who the captain invited and hasn't answered. Only the captain is told.
+const invitations = useAccountResource(teamInvitationsKey(teamId), (token) =>
+  fetchTeamInvitations(token, teamId),
+)
+
+watch(
+  isCaptain,
+  (is) => {
+    if (is) {
+      void invitations.load()
+    }
+  },
+  { immediate: true },
+)
+
 // The team with a change still waiting to be sent: null when it doesn't
 // exist or is being deleted, and undefined while nothing is known.
 const shownTeam = computed(() => {
@@ -93,10 +115,11 @@ watch(
 
 const collator = new Intl.Collator('es-MX', { sensitivity: 'base' })
 
-// Players being added or dropped show that way right away, signal or not,
-// while the change waits in the outbox. Once the API accepts it the saved
-// roster changes too (see updateSavedTeams). If it refuses, the player goes
-// back to how they were and the app says why.
+// Players being dropped, and a captain adding themselves, show that way
+// right away, signal or not, while the change waits in the outbox. Once the
+// API accepts it the saved roster changes too (see updateSavedTeams). If it
+// refuses, the player goes back to how they were and the app says why.
+// Anyone else joins by accepting the captain's invitation.
 const players = computed(() =>
   rosterWithPendingChanges(members.data.value ?? [], pendingEntries.value, teamId)
     .map((player) => ({ ...player, name: playerName(player.member) }))
@@ -111,37 +134,81 @@ function isListed(userId: number): boolean {
   return players.value.some(({ member }) => member.user_id === userId)
 }
 
+// Invitations being sent or taken back show that way right away too (see
+// updateSavedInvitations).
+const invited = computed(() =>
+  isCaptain.value
+    ? invitationsWithPendingChanges(invitations.data.value ?? [], pendingEntries.value, teamId)
+        .map(({ invitation, pending }) => ({
+          userId: invitation.user_id,
+          name: playerName(invitation),
+          pending,
+          invitation,
+        }))
+        .sort((a, b) => collator.compare(a.name, b.name))
+    : [],
+)
+
+function isInvited(userId: number): boolean {
+  return invited.value.some((each) => each.userId === userId)
+}
+
 /** The player whose removal is waiting for the captain to confirm. */
 const confirming = ref<number | null>(null)
-const lastChange = ref<{ added: boolean; member: TeamMember } | null>(null)
+type Change = 'dropped' | 'invited' | 'joined' | 'uninvited'
+const lastChange = ref<{ what: Change; member: TeamMember } | null>(null)
 
-// Said only while the list shows the change: if the API refuses it, the
+// Said only while the lists show the change: if the API refuses it, the
 // app explains why instead.
-function noticeFor(added: boolean): string {
+function noticeFor(...kinds: Change[]): string {
   const change = lastChange.value
 
-  if (!change || change.added !== added || isListed(change.member.user_id) !== added) {
+  if (!change || !kinds.includes(change.what)) {
     return ''
   }
 
-  const name = playerName(change.member)
+  const { what, member } = change
+  const name = playerName(member)
 
-  return added ? `Agregaste a ${name} al equipo.` : `Quitaste a ${name} del equipo.`
+  if (what === 'dropped') {
+    return isListed(member.user_id) ? '' : `Quitaste a ${name} del equipo.`
+  }
+
+  if (what === 'joined') {
+    return isListed(member.user_id) ? 'Ya juegas en el equipo.' : ''
+  }
+
+  if (what === 'uninvited') {
+    return isInvited(member.user_id) ? '' : `Cancelaste la invitación de ${name}.`
+  }
+
+  return isInvited(member.user_id) ? `Invitaste a ${name}. Se unirá al equipo cuando acepte.` : ''
 }
 
-const dropNotice = computed(() => noticeFor(false))
+const dropNotice = computed(() => noticeFor('dropped', 'uninvited'))
 // Shown by the search, where the captain is looking.
-const addNotice = computed(() => noticeFor(true))
+const addNotice = computed(() => noticeFor('invited', 'joined'))
 
 async function drop(member: TeamMember): Promise<void> {
   confirming.value = null
-  lastChange.value = { added: false, member }
+  lastChange.value = { what: 'dropped', member }
   await enqueue(dropPlayer(teamId, member, teamName.value))
 }
 
-// Adding a player: the captain finds them by the email they signed up
-// with. Looking them up needs a connection; adding them, once found, goes
-// through the outbox like any change.
+async function uninvite(userId: number): Promise<void> {
+  const invitation = invited.value.find((each) => each.userId === userId)?.invitation
+
+  if (!invitation) {
+    return
+  }
+
+  lastChange.value = { what: 'uninvited', member: invitation }
+  await enqueue(cancelInvitation(teamId, invitation, teamName.value))
+}
+
+// Inviting a player: the captain finds them by the email they signed up
+// with. Looking them up needs a connection; inviting them, once found,
+// goes through the outbox like any change. They join when they accept.
 const email = ref('')
 const emailError = ref('')
 const searchError = ref('')
@@ -149,13 +216,16 @@ const searching = ref(false)
 const found = shallowRef<PublicUser | null>(null)
 const foundName = computed(() => (found.value ? playerName({ user: found.value }) : ''))
 
-/** Clear the last search, and what was said about the last player added. */
+/** The captain found themselves: they join at once, with nobody to ask. */
+const foundSelf = computed(() => found.value !== null && found.value.id === myId.value)
+
+/** Clear the last search, and what was said about the last player invited. */
 function forgetSearch(): void {
   found.value = null
   emailError.value = ''
   searchError.value = ''
 
-  if (lastChange.value?.added) {
+  if (lastChange.value?.what === 'invited' || lastChange.value?.what === 'joined') {
     lastChange.value = null
   }
 }
@@ -197,11 +267,16 @@ async function search(): Promise<void> {
   }
 }
 
-async function add(user: PublicUser): Promise<void> {
+async function invite(user: PublicUser): Promise<void> {
+  const self = user.id === myId.value
+
   found.value = null
   email.value = ''
-  lastChange.value = { added: true, member: { team_id: teamId, user_id: user.id, user } }
-  await enqueue(addPlayer(teamId, user, teamName.value))
+  lastChange.value = {
+    what: self ? 'joined' : 'invited',
+    member: { team_id: teamId, user_id: user.id, user },
+  }
+  await enqueue(invitePlayer(teamId, user, teamName.value, self))
 }
 
 /** The user plays on this team, by the saved roster. */
@@ -258,7 +333,15 @@ async function leave(): Promise<void> {
     </ResourceBlock>
 
     <DataFreshness
-      :resources="[team, members, fixtures, myTeams, me, ...(hasCards ? [suspensions] : [])]"
+      :resources="[
+        team,
+        members,
+        fixtures,
+        myTeams,
+        me,
+        ...(hasCards ? [suspensions] : []),
+        ...(isCaptain ? [invitations] : []),
+      ]"
     />
 
     <TeamFixturesCard v-if="shownTeam !== null" :team-id="teamId" :fixtures="fixtures" />
@@ -313,27 +396,33 @@ async function leave(): Promise<void> {
             </li>
           </ul>
         </template>
-        <div v-if="canLeave" class="leave">
-          <AppButton
-            v-if="!confirmingLeave"
-            variant="secondary"
-            block
-            @click="confirmingLeave = true"
-          >
-            Salir del equipo
-          </AppButton>
-          <div v-else class="confirm">
-            <p>
-              ¿Salir {{ teamName ? `de ${teamName}` : 'del equipo' }}? Ya no verás a sus jugadores,
-              y solo el capitán podrá volver a agregarte.
-            </p>
-            <div class="confirm__actions">
-              <AppButton @click="leave">Sí, salir</AppButton>
-              <AppButton variant="secondary" @click="confirmingLeave = false">Cancelar</AppButton>
-            </div>
+      </ResourceBlock>
+      <!-- Outside the block above: a team without players still has invitations to show. -->
+      <PendingInvitations
+        v-if="!hasLeft && invited.length > 0"
+        :invitations="invited"
+        @cancel="uninvite"
+      />
+      <div v-if="!hasLeft && canLeave" class="leave">
+        <AppButton
+          v-if="!confirmingLeave"
+          variant="secondary"
+          block
+          @click="confirmingLeave = true"
+        >
+          Salir del equipo
+        </AppButton>
+        <div v-else class="confirm">
+          <p>
+            ¿Salir {{ teamName ? `de ${teamName}` : 'del equipo' }}? Ya no verás a sus jugadores, y
+            solo el capitán podrá volver a invitarte.
+          </p>
+          <div class="confirm__actions">
+            <AppButton @click="leave">Sí, salir</AppButton>
+            <AppButton variant="secondary" @click="confirmingLeave = false">Cancelar</AppButton>
           </div>
         </div>
-      </ResourceBlock>
+      </div>
     </section>
 
     <section
@@ -341,7 +430,7 @@ async function leave(): Promise<void> {
       class="card"
       aria-labelledby="add-title"
     >
-      <h2 id="add-title" class="card__title">Agregar jugador</h2>
+      <h2 id="add-title" class="card__title">Invitar jugador</h2>
       <AppAlert v-if="addNotice" tone="success">{{ addNotice }}</AppAlert>
       <AppAlert v-if="!isOnline" tone="info"> Necesitas conexión para buscar jugadores. </AppAlert>
       <form class="stack" novalidate @submit.prevent="search">
@@ -362,12 +451,28 @@ async function leave(): Promise<void> {
       </form>
       <template v-if="found">
         <AppAlert v-if="isListed(found.id)" tone="info">
-          {{ foundName }} ya está en el equipo.
+          {{ foundSelf ? 'Ya juegas en el equipo.' : `${foundName} ya está en el equipo.` }}
         </AppAlert>
-        <div v-else class="confirm">
-          <p>¿Agregar a {{ foundName }} {{ teamName ? `a ${teamName}` : 'al equipo' }}?</p>
+        <AppAlert v-else-if="isInvited(found.id)" tone="info">
+          {{ foundName }} ya tiene una invitación sin responder.
+        </AppAlert>
+        <div v-else-if="foundSelf" class="confirm">
+          <p>
+            Es tu propio correo. ¿Jugar tú también
+            {{ teamName ? `en ${teamName}` : 'en el equipo' }}?
+          </p>
           <div class="confirm__actions">
-            <AppButton @click="add(found)">Sí, agregar</AppButton>
+            <AppButton @click="invite(found)">Sí, jugar</AppButton>
+            <AppButton variant="secondary" @click="found = null">Cancelar</AppButton>
+          </div>
+        </div>
+        <div v-else class="confirm">
+          <p>
+            ¿Invitar a {{ foundName }} {{ teamName ? `a ${teamName}` : 'al equipo' }}? Se unirá
+            cuando acepte.
+          </p>
+          <div class="confirm__actions">
+            <AppButton @click="invite(found)">Sí, invitar</AppButton>
             <AppButton variant="secondary" @click="found = null">Cancelar</AppButton>
           </div>
         </div>

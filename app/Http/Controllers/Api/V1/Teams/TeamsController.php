@@ -256,7 +256,11 @@ class TeamsController extends Controller
             return response()->json(['success' => false, 'message' => self::NOT_CAPTAIN_MESSAGE], $this->forbiddenStatus);
         }
 
-        $team->delete();
+        DB::transaction(function () use ($team): void {
+            // Nobody is left with an invitation to a team that is gone.
+            $team->invitations()->delete();
+            $team->delete();
+        });
 
         return response()->json(['success' => true, 'message' => 'Equipo eliminado correctamente.'], $this->successStatus);
     }

@@ -8,6 +8,7 @@ use App\Models\IdempotencyKey;
 use App\Models\League;
 use App\Models\Profile;
 use App\Models\Team;
+use App\Models\TeamInvitation;
 use App\Models\TeamMember;
 use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -186,6 +187,7 @@ class AccountController extends Controller
             }
 
             FixturePlayer::query()->where('user_id', $user->id)->delete();
+            TeamInvitation::query()->where('user_id', $user->id)->delete();
             // The ones they left or were dropped from too.
             TeamMember::withTrashed()->where('user_id', $user->id)->forceDelete();
             Profile::query()->where('user_id', $user->id)->delete();
