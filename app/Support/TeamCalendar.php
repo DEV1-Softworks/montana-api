@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Fixture;
+use App\Models\League;
 use App\Models\Team;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
@@ -28,8 +29,6 @@ final class TeamCalendar
      */
     public static function of(Team $team): string
     {
-        $timezone = (string) config('app.match_timezone');
-
         $lines = [
             'BEGIN:VCALENDAR',
             'VERSION:2.0',
@@ -39,15 +38,21 @@ final class TeamCalendar
             'NAME:'.self::text($team->team_name),
             'X-WR-CALNAME:'.self::text($team->team_name),
             'X-WR-CALDESC:'.self::text('Partidos de '.$team->team_name.' en Montana.'),
-            // Every time below says its own time zone. This one is for the
-            // calendars that ask which the calendar is in.
-            'X-WR-TIMEZONE:'.self::text($timezone),
             'REFRESH-INTERVAL;VALUE=DURATION:'.self::REFRESH,
             'X-PUBLISHED-TTL:'.self::REFRESH,
         ];
 
-        foreach ($team->schedule()->get() as $fixture) {
-            array_push($lines, ...self::event($fixture, $timezone));
+        $fixtures = $team->schedule()->get();
+
+        // A match's time is the one on the clock at its field, in its
+        // league's time zone. A team may play in leagues of several.
+        $timezones = League::query()
+            ->whereKey($fixtures->pluck('tournament.league_id')->unique())
+            ->get(['id', 'timezone'])
+            ->mapWithKeys(fn (League $league): array => [$league->id => $league->timezone->value]);
+
+        foreach ($fixtures as $fixture) {
+            array_push($lines, ...self::event($fixture, $timezones[$fixture->tournament->league_id]));
         }
 
         $lines[] = 'END:VCALENDAR';
@@ -75,7 +80,7 @@ final class TeamCalendar
             ];
         } else {
             // The time on the clock at the field, told as the instant it
-            // is, which every calendar shows right.
+            // is, which every calendar shows right wherever its owner is.
             $start = CarbonImmutable::parse($date.' '.$fixture->match_time, $timezone);
             $when = [
                 'DTSTART:'.self::utc($start),

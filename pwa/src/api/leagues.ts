@@ -15,6 +15,12 @@ export interface LeagueFields {
   address: string
   latitude: string
   longitude: string
+  /**
+   * The time zone its matches' times are in: a value from timezones.
+   * Missing from leagues saved, and from changes made, before the API had
+   * it: those are in the usual one (see DEFAULT_TIMEZONE).
+   */
+  timezone?: string
 }
 
 export interface League extends LeagueFields {
@@ -86,6 +92,8 @@ function plain(fields: LeagueFields): LeagueFields {
     address: fields.address,
     latitude: fields.latitude,
     longitude: fields.longitude,
+    // Left out when it isn't known, so the API keeps the one the league has.
+    ...(fields.timezone === undefined ? {} : { timezone: fields.timezone }),
   }
 }
 
@@ -128,7 +136,8 @@ function isFields(value: unknown): value is LeagueFields {
     typeof value.league_name === 'string' &&
     typeof value.address === 'string' &&
     typeof value.latitude === 'string' &&
-    typeof value.longitude === 'string'
+    typeof value.longitude === 'string' &&
+    (value.timezone === undefined || typeof value.timezone === 'string')
   )
 }
 

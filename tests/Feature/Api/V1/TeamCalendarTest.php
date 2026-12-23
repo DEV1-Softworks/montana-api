@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\LeagueTimezone;
 use App\Enums\Sport;
 use App\Enums\Stage;
 use App\Models\Fixture;
@@ -35,7 +36,7 @@ class TeamCalendarTest extends TestCase
     {
         parent::setUp();
 
-        config(['app.url' => 'https://montana.example', 'app.match_timezone' => 'America/Mexico_City']);
+        config(['app.url' => 'https://montana.example']);
 
         $this->ana = User::factory()->create(['name' => 'Ana']);
         $this->beto = User::factory()->create(['name' => 'Beto']);
@@ -327,7 +328,6 @@ class TeamCalendarTest extends TestCase
             'NAME:Team Rex',
             'X-WR-CALNAME:Team Rex',
             'X-WR-CALDESC:Partidos de Team Rex en Montana.',
-            'X-WR-TIMEZONE:America/Mexico_City',
             'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
             'X-PUBLISHED-TTL:PT1H',
             'END:VCALENDAR',
@@ -414,17 +414,64 @@ class TeamCalendarTest extends TestCase
         $this->assertArrayNotHasKey('DTSTART', $event);
     }
 
-    public function test_times_are_told_in_the_time_zone_of_the_fields(): void
+    public function test_times_are_told_in_the_time_zone_of_the_league(): void
     {
-        config(['app.match_timezone' => 'America/Tijuana']);
+        $this->tournament->league->update(['timezone' => LeagueTimezone::Northwest]);
         // Tijuana is eight hours behind in winter and seven in summer.
         $this->fixture($this->rex, $this->halcones, '2027-01-16', ['match_time' => '18:30']);
         $this->fixture($this->halcones, $this->rex, '2027-07-17', ['round' => 2, 'match_time' => '18:30']);
 
-        $response = $this->calendar();
+        $this->assertSame(['20270117T023000Z', '20270718T013000Z'], array_column($this->events($this->calendar()), 'DTSTART'));
+    }
 
-        $this->assertSame(['20270117T023000Z', '20270718T013000Z'], array_column($this->events($response), 'DTSTART'));
-        $this->assertContains('X-WR-TIMEZONE:America/Tijuana', $this->lines($response));
+    /**
+     * 18:30 on a winter and on a summer day, as the instant it is.
+     *
+     * @return array<string, array{LeagueTimezone, string, string}>
+     */
+    public static function timezones(): array
+    {
+        return [
+            'the centre, six hours behind all year' => [LeagueTimezone::Central, '20270117T003000Z', '20270718T003000Z'],
+            'the southeast, five all year' => [LeagueTimezone::Southeast, '20270116T233000Z', '20270717T233000Z'],
+            'the Pacific, seven all year' => [LeagueTimezone::Pacific, '20270117T013000Z', '20270718T013000Z'],
+            'the northwest, eight and seven in summer' => [LeagueTimezone::Northwest, '20270117T023000Z', '20270718T013000Z'],
+            'the border with the centre\'s hour, six and five in summer' => [LeagueTimezone::BorderCentral, '20270117T003000Z', '20270717T233000Z'],
+            'the border an hour behind, seven and six in summer' => [LeagueTimezone::BorderMountain, '20270117T013000Z', '20270718T003000Z'],
+        ];
+    }
+
+    #[DataProvider('timezones')]
+    public function test_each_time_zone_tells_its_hour(LeagueTimezone $timezone, string $winter, string $summer): void
+    {
+        $this->tournament->league->update(['timezone' => $timezone]);
+        $this->fixture($this->rex, $this->halcones, '2027-01-16', ['match_time' => '18:30']);
+        $this->fixture($this->halcones, $this->rex, '2027-07-17', ['round' => 2, 'match_time' => '18:30']);
+
+        $this->assertSame([$winter, $summer], array_column($this->events($this->calendar()), 'DTSTART'));
+    }
+
+    public function test_a_team_that_plays_in_two_leagues_gets_each_match_in_its_leagues_time_zone(): void
+    {
+        $inCancun = Tournament::factory()
+            ->for(League::factory()->state(['timezone' => LeagueTimezone::Southeast]))
+            ->create(['tournament_name' => 'Copa Caribe']);
+        $this->fixture($this->rex, $this->halcones, '2027-01-16', ['match_time' => '18:30']);
+        $this->fixture($this->rex, $this->halcones, '2027-01-23', ['tournament_id' => $inCancun->id, 'match_time' => '18:30']);
+
+        $this->assertSame(['20270117T003000Z', '20270123T233000Z'], array_column($this->events($this->calendar()), 'DTSTART'));
+    }
+
+    public function test_the_calendar_says_no_time_zone_of_its_own(): void
+    {
+        // Every time is an instant: a zone for the whole calendar would be
+        // wrong for a team that plays in two, and some calendars misread it.
+        $this->fixture($this->rex, $this->halcones, '2027-01-16', ['match_time' => '18:30']);
+
+        $content = (string) $this->calendar()->getContent();
+
+        $this->assertStringNotContainsString('X-WR-TIMEZONE', $content);
+        $this->assertStringNotContainsString('TZID', $content);
     }
 
     public function test_a_match_with_a_result_says_it(): void

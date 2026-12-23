@@ -2,10 +2,12 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\LeagueTimezone;
 use App\Models\League;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class LeaguesTest extends TestCase
@@ -96,6 +98,108 @@ class LeaguesTest extends TestCase
             ->assertStatus(400)
             ->assertJsonValidationErrors(['league_name', 'address', 'latitude', 'longitude'], 'error')
             ->assertJsonMissingValidationErrors(['responsible_user_id'], 'error');
+    }
+
+    // Its time zone
+
+    public function test_a_league_that_does_not_say_plays_in_the_centres_time_zone(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/v1/leagues', $this->leaguePayload())
+            ->assertOk()
+            ->assertJsonPath('data.timezone', 'America/Mexico_City');
+
+        $this->getJson('/api/v1/leagues')->assertOk()->assertJsonPath('data.0.timezone', 'America/Mexico_City');
+        $this->assertSame(LeagueTimezone::Central, League::sole()->timezone);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function timezones(): array
+    {
+        return array_combine(
+            array_column(LeagueTimezone::cases(), 'name'),
+            array_map(fn (LeagueTimezone $timezone): array => [$timezone->value], LeagueTimezone::cases()),
+        );
+    }
+
+    #[DataProvider('timezones')]
+    public function test_a_league_is_created_in_its_time_zone(string $timezone): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/v1/leagues', $this->leaguePayload(['timezone' => $timezone]))
+            ->assertOk()
+            ->assertJsonPath('data.timezone', $timezone);
+
+        $this->assertSame($timezone, League::sole()->timezone->value);
+    }
+
+    public function test_the_responsible_user_changes_the_leagues_time_zone(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+
+        $this->putJson("/api/v1/leagues/{$league->id}", $this->leaguePayload(['timezone' => 'America/Tijuana']))->assertOk();
+
+        $this->assertSame(LeagueTimezone::Northwest, $league->fresh()->timezone);
+    }
+
+    public function test_a_league_changed_without_saying_keeps_its_time_zone(): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        $league->update(['timezone' => LeagueTimezone::Southeast]);
+        Sanctum::actingAs($responsible);
+
+        // As an app that doesn't know about time zones yet saves it.
+        $this->putJson("/api/v1/leagues/{$league->id}", $this->leaguePayload(['league_name' => 'Liga Caribe']))->assertOk();
+
+        $league->refresh();
+        $this->assertSame(['Liga Caribe', LeagueTimezone::Southeast], [$league->league_name, $league->timezone]);
+    }
+
+    /**
+     * @return array<string, array{mixed}>
+     */
+    public static function timezonesNotOffered(): array
+    {
+        return [
+            'one outside Mexico' => ['America/Bogota'],
+            'a Mexican one that is offered under another name' => ['America/Monterrey'],
+            'an offset' => ['-06:00'],
+            'in other letters' => ['america/mexico_city'],
+            'nothing' => [''],
+            'null' => [null],
+            'a number' => [6],
+            'a list' => [['America/Mexico_City']],
+        ];
+    }
+
+    #[DataProvider('timezonesNotOffered')]
+    public function test_a_time_zone_that_is_not_offered_is_refused(mixed $timezone): void
+    {
+        [$league, $responsible] = $this->managedLeague();
+        Sanctum::actingAs($responsible);
+
+        foreach ([['postJson', '/api/v1/leagues'], ['putJson', "/api/v1/leagues/{$league->id}"]] as [$request, $url]) {
+            $this->{$request}($url, $this->leaguePayload(['timezone' => $timezone]))
+                ->assertStatus(400)
+                ->assertJsonValidationErrors(['timezone'], 'error');
+        }
+
+        $this->assertSame(1, League::count());
+        $this->assertSame(LeagueTimezone::Central, $league->fresh()->timezone);
+    }
+
+    public function test_a_time_zone_that_is_not_offered_is_refused_in_spanish(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->postJson('/api/v1/leagues', $this->leaguePayload(['timezone' => 'America/Bogota']))
+            ->assertStatus(400)
+            ->assertExactJson(['success' => false, 'error' => ['timezone' => ['El valor del campo zona horaria no es válido.']]]);
     }
 
     // Updating

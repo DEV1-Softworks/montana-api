@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Leagues;
 
+use App\Enums\LeagueTimezone;
 use App\Http\Controllers\Controller;
 use App\Models\League;
 use App\Models\User;
@@ -9,6 +10,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class LeaguesController extends Controller
 {
@@ -30,13 +32,25 @@ class LeaguesController extends Controller
     ];
 
     /**
+     * With the time zone its matches' times are in, which is optional: a
+     * new league that doesn't say gets the usual one, and a league changed
+     * without saying keeps the one it has.
+     *
+     * @return array<string, string|list<mixed>>
+     */
+    private function rules(): array
+    {
+        return [...self::RULES, 'timezone' => ['sometimes', 'bail', 'string', Rule::enum(LeagueTimezone::class)]];
+    }
+
+    /**
      * Creates a league the signed-in user is responsible for. A
      * `responsible_user_id` in the request is ignored, so nobody can put a
      * league in someone else's name.
      */
     public function createLeague(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), self::RULES);
+        $validator = Validator::make($request->all(), $this->rules());
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
@@ -48,7 +62,8 @@ class LeaguesController extends Controller
             'success' => true,
             'message' => 'Liga creada correctamente',
             // Read back, so values come out as the database keeps them
-            // (e.g. the coordinates as text).
+            // (e.g. the coordinates as text, and its time zone when it
+            // didn't say one).
             'data' => $league->refresh(),
         ], $this->successStatus);
     }
@@ -78,7 +93,7 @@ class LeaguesController extends Controller
             return response()->json(['success' => false, 'message' => self::UPDATE_NOT_RESPONSIBLE_MESSAGE], $this->forbiddenStatus);
         }
 
-        $validator = Validator::make($request->all(), self::RULES);
+        $validator = Validator::make($request->all(), $this->rules());
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);

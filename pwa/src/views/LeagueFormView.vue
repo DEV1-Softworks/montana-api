@@ -11,8 +11,10 @@ import {
   type LeagueFields,
 } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
+import { DEFAULT_TIMEZONE, deviceTimezone, TIMEZONES } from '@/api/timezones'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
+import AppSelectField from '@/components/AppSelectField.vue'
 import AppTextField from '@/components/AppTextField.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { isOnline } from '@/lib/connectivity'
@@ -63,7 +65,18 @@ const league = computed(() =>
     : undefined,
 )
 
-const form = reactive({ name: '', address: '', coordinates: '' })
+const form = reactive<{
+  name: string
+  address: string
+  coordinates: string
+  timezone: string | null
+}>({
+  name: '',
+  address: '',
+  coordinates: '',
+  // A new league starts in the time zone it is being created from.
+  timezone: editing ? DEFAULT_TIMEZONE : deviceTimezone(),
+})
 const fieldErrors = ref<Record<string, string>>({})
 const submitting = ref(false)
 /** The user changed a field: what they typed is never replaced. */
@@ -80,6 +93,7 @@ watch(
     form.name = current.league_name
     form.address = current.address
     form.coordinates = `${current.latitude}, ${current.longitude}`
+    form.timezone = current.timezone ?? DEFAULT_TIMEZONE
   },
   { immediate: true },
 )
@@ -131,10 +145,14 @@ function validated(): LeagueFields | null {
     errors.coordinates = 'Escribe la latitud y la longitud, por ejemplo: 19.4326, -99.1332.'
   }
 
+  if (form.timezone === null) {
+    errors.timezone = 'Elige la zona horaria de la liga.'
+  }
+
   fieldErrors.value = errors
 
-  return place && Object.keys(errors).length === 0
-    ? { league_name: form.name, address: form.address, ...place }
+  return place && form.timezone !== null && Object.keys(errors).length === 0
+    ? { league_name: form.name, address: form.address, ...place, timezone: form.timezone }
     : null
 }
 
@@ -146,7 +164,8 @@ function isUnchanged(fields: LeagueFields): boolean {
     current.league_name === fields.league_name &&
     current.address === fields.address &&
     current.latitude === fields.latitude &&
-    current.longitude === fields.longitude
+    current.longitude === fields.longitude &&
+    (current.timezone ?? DEFAULT_TIMEZONE) === fields.timezone
   )
 }
 
@@ -258,6 +277,14 @@ async function remove(): Promise<void> {
         <a v-if="map" :href="map" target="_blank" rel="noopener noreferrer">
           Comprobar en el mapa
         </a>
+        <AppSelectField
+          v-model="form.timezone"
+          label="Zona horaria"
+          :options="TIMEZONES"
+          hint="La hora de los partidos es la de esta zona. Así el calendario de cada equipo la muestra bien en cualquier teléfono."
+          required
+          :error="fieldErrors.timezone"
+        />
 
         <AppButton type="submit" block :loading="submitting">
           {{ editing ? 'Guardar cambios' : 'Crear liga' }}

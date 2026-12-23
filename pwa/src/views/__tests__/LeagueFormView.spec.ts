@@ -1,5 +1,5 @@
 import type { VueWrapper } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ana, fakeApi, ligaNorte, ok, torneoApertura } from '@/__tests__/api'
 import { deferred, mountApp } from '@/__tests__/app'
 import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
@@ -25,6 +25,19 @@ const surFields = {
 
 const NEW = '/leagues/new'
 const EDIT = '/leagues/3/edit'
+
+/** Has the device say which time zone it is in: a new league starts there. */
+function deviceIn(timeZone: string) {
+  vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+    timeZone,
+  } as Intl.ResolvedDateTimeFormatOptions)
+}
+
+// Wherever the tests run, the device is in Monterrey, which keeps the centre's hour.
+beforeEach(() => deviceIn('America/Monterrey'))
+afterEach(() => vi.restoreAllMocks())
+
+const timezone = (wrapper: VueWrapper) => wrapper.get('select')
 
 /**
  * The API as Ana sees it: it starts with Liga Norte (id 3), and creating,
@@ -152,7 +165,11 @@ describe('LeagueFormView, creating', () => {
     await on(router, '/')
     await vi.waitFor(() => expect(calls(fetchMock, 'POST', '/leagues')).toHaveLength(1))
     const [, init] = calls(fetchMock, 'POST', '/leagues')[0]!
-    expect(JSON.parse(String(init?.body))).toEqual(surFields)
+    // In the time zone the device is in, which nobody had to pick.
+    expect(JSON.parse(String(init?.body))).toEqual({
+      ...surFields,
+      timezone: 'America/Mexico_City',
+    })
     expect(init?.headers).toMatchObject({ 'Idempotency-Key': expect.any(String) })
     await vi.waitFor(() => expect(names(wrapper)).toEqual(['Liga Norte', 'Liga Sur']))
     await vi.waitFor(() => expect(leaguesCard(wrapper).text()).not.toContain('Por enviar'))
@@ -284,6 +301,136 @@ describe('LeagueFormView, creating', () => {
   })
 })
 
+describe('LeagueFormView, the league’s time zone', () => {
+  const inTijuana = { ...ligaDeAna, timezone: 'America/Tijuana' }
+
+  it('offers Mexico’s time zones, and says what the choice is for', async () => {
+    apiOfLeagues()
+    const { wrapper } = await mountApp(NEW, { token: '1|abc' })
+    await formShown(wrapper)
+
+    expect(wrapper.get('label[for="' + timezone(wrapper).attributes('id') + '"]').text()).toBe(
+      'Zona horaria',
+    )
+    expect(
+      timezone(wrapper)
+        .findAll('option:not([disabled])')
+        .map((option) => [option.attributes('value'), option.text()]),
+    ).toEqual([
+      ['America/Mexico_City', 'Centro: Ciudad de México, Guadalajara, Monterrey'],
+      ['America/Cancun', 'Sureste: Quintana Roo'],
+      ['America/Mazatlan', 'Pacífico: Sonora, Sinaloa, Nayarit, Baja California Sur'],
+      ['America/Tijuana', 'Noroeste: Baja California'],
+      ['America/Matamoros', 'Frontera noreste: Nuevo Laredo, Reynosa, Matamoros'],
+      ['America/Ciudad_Juarez', 'Ciudad Juárez y municipios vecinos'],
+    ])
+    expect(wrapper.text()).toContain(
+      'La hora de los partidos es la de esta zona. Así el calendario de cada equipo la muestra bien en cualquier teléfono.',
+    )
+    expect(timezone(wrapper).element.value).toBe('America/Mexico_City')
+  })
+
+  it('starts a new league in the time zone the device is in', async () => {
+    deviceIn('America/Hermosillo')
+    const fetchMock = apiOfLeagues()
+    const { wrapper, router } = await mountApp(NEW, { token: '1|abc' })
+    await formShown(wrapper)
+
+    // Hermosillo keeps the Pacific's hour.
+    expect(timezone(wrapper).element.value).toBe('America/Mazatlan')
+
+    await fillIn(wrapper)
+
+    await on(router, '/')
+    await vi.waitFor(() => expect(calls(fetchMock, 'POST', '/leagues')).toHaveLength(1))
+    expect(JSON.parse(String(calls(fetchMock, 'POST', '/leagues')[0]![1]?.body))).toEqual({
+      ...surFields,
+      timezone: 'America/Mazatlan',
+    })
+  })
+
+  it('creates the league in the one that was picked', async () => {
+    const fetchMock = apiOfLeagues()
+    const { wrapper, router } = await mountApp(NEW, { token: '1|abc' })
+    await type(wrapper, sur)
+    await timezone(wrapper).setValue('America/Cancun')
+    await wrapper.get('form').trigger('submit')
+
+    await on(router, '/')
+    await vi.waitFor(() => expect(calls(fetchMock, 'POST', '/leagues')).toHaveLength(1))
+    expect(JSON.parse(String(calls(fetchMock, 'POST', '/leagues')[0]![1]?.body)).timezone).toBe(
+      'America/Cancun',
+    )
+  })
+
+  it('shows the one a league has, whatever the device is in', async () => {
+    deviceIn('America/Cancun')
+    apiOfLeagues({}, [inTijuana])
+    const { wrapper } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+
+    expect(timezone(wrapper).element.value).toBe('America/Tijuana')
+  })
+
+  it('shows the centre’s for a league saved before leagues had one', async () => {
+    deviceIn('America/Tijuana')
+    apiOfLeagues()
+    const { wrapper } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+
+    expect(timezone(wrapper).element.value).toBe('America/Mexico_City')
+  })
+
+  it('saves a change of time zone alone, and shows it on the league', async () => {
+    const fetchMock = apiOfLeagues({}, [inTijuana])
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+    await timezone(wrapper).setValue('America/Matamoros')
+    await wrapper.get('form').trigger('submit')
+
+    await on(router, '/leagues/3')
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT', '/leagues/3')).toHaveLength(1))
+    expect(JSON.parse(String(calls(fetchMock, 'PUT', '/leagues/3')[0]![1]?.body))).toMatchObject({
+      league_name: 'Liga Norte',
+      timezone: 'America/Matamoros',
+    })
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Zona horaria: Frontera noreste'))
+    await vi.waitFor(() => expect(wrapper.text()).not.toContain('Por enviar'))
+  })
+
+  it('sends nothing when the league keeps the one it had', async () => {
+    const fetchMock = apiOfLeagues({}, [inTijuana])
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+
+    await fillIn(wrapper, {})
+
+    await on(router, '/leagues/3')
+    expect(pendingCount.value).toBe(0)
+    expect(calls(fetchMock, 'PUT', '/leagues/3')).toHaveLength(0)
+  })
+
+  it('changes it without signal, and starts from that change next time', async () => {
+    apiOfLeagues()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+    failingFetch()
+    await timezone(wrapper).setValue('America/Cancun')
+    await wrapper.get('form').trigger('submit')
+
+    await on(router, '/leagues/3')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Zona horaria: Sureste'))
+    expect(wrapper.text()).toContain('Por enviar')
+
+    await link(wrapper, 'Editar liga')?.trigger('click')
+    await formShown(wrapper)
+    expect(timezone(wrapper).element.value).toBe('America/Cancun')
+
+    apiOfLeagues()
+    await flush()
+    await settle()
+  })
+})
+
 describe('LeagueFormView, editing', () => {
   it('is opened from the league by its responsible user, filled in', async () => {
     apiOfLeagues()
@@ -315,6 +462,8 @@ describe('LeagueFormView, editing', () => {
       address: 'Av. Siempre Viva 742, Monterrey',
       latitude: '25.6866',
       longitude: '-100.3161',
+      // Saved before leagues had one: the centre's, as the API has it.
+      timezone: 'America/Mexico_City',
     })
     await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Liga Norte Varonil'))
     await vi.waitFor(() => expect(wrapper.text()).not.toContain('Por enviar'))

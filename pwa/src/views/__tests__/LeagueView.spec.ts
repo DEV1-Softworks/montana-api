@@ -21,6 +21,8 @@ describe('LeagueView', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('Apertura 2027'))
     expect(wrapper.get('h1').text()).toBe('Liga Norte')
     expect(wrapper.text()).toContain('Av. Siempre Viva 742, Monterrey')
+    // One saved before leagues had a time zone is in the centre's.
+    expect(wrapper.text()).toContain('Zona horaria: Centro')
     expect(wrapper.text()).toContain('Torneo de 8 jornadas.')
     expect(wrapper.text()).toContain('Fútbol soccer')
     expect(wrapper.text()).toContain('Inicio: 16 de enero de 2027')
@@ -40,6 +42,25 @@ describe('LeagueView', () => {
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(
       expect.arrayContaining([expect.stringMatching(/\/leagues\/3\/tournaments$/)]),
     )
+  })
+
+  it('says which time zone its matches are in, and nothing for one it doesn’t know', async () => {
+    fakeApi({
+      '/leagues': () =>
+        ok([
+          { ...ligaNorte, timezone: 'America/Tijuana' },
+          { ...ligaSur, timezone: 'America/Bogota' },
+        ]),
+      '/leagues/3/tournaments': () => ok([]),
+      [`/leagues/${ligaSur.id}/tournaments`]: () => ok([]),
+    })
+    const { wrapper, router } = await mountApp('/leagues/3', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Zona horaria: Noroeste'))
+
+    await router.push(`/leagues/${ligaSur.id}`)
+    await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe(ligaSur.league_name))
+    expect(wrapper.text()).not.toContain('Zona horaria')
   })
 
   it('never links to rules that are not a web address', async () => {
