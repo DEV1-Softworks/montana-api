@@ -63,9 +63,17 @@ const fixtures = computed(() =>
 const listedRounds = computed(() => rounds(fixtures.value))
 const winner = computed(() => champion(fixtures.value))
 // Who misses their team's next match, by name alone: all the page shows of
-// the players, and only in a sport with cards.
+// the players, and only in a sport with cards. Not even that when the
+// tournament keeps it to itself: then the page says so, since a list that
+// isn't there would otherwise read as nobody being suspended.
+const keepsSuspended = computed(
+  () =>
+    sportRules(tournament.value?.sport).hasCards && tournament.value?.public_suspensions === false,
+)
 const suspended = computed(() =>
-  sportRules(tournament.value?.sport).hasCards ? (shared.data.value?.suspended ?? []) : [],
+  sportRules(tournament.value?.sport).hasCards && !keepsSuspended.value
+    ? (shared.data.value?.suspended ?? [])
+    : [],
 )
 const rule = computed(() => (tournament.value ? suspensionRule(tournament.value) : null))
 </script>
@@ -93,6 +101,9 @@ const rule = computed(() => (tournament.value ? suspensionRule(tournament.value)
             :format="tournament.format"
           />
           <p v-if="rule" class="muted">{{ rule }}</p>
+          <p v-if="keepsSuspended" class="muted">
+            Esta página no muestra quiénes están suspendidos.
+          </p>
           <a v-if="rulesUrl" :href="rulesUrl" target="_blank" rel="noopener noreferrer">
             Ver reglamento
           </a>

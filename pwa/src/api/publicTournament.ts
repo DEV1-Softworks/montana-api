@@ -7,13 +7,19 @@ import type { ListedSuspension } from './suspensions'
 /**
  * A tournament as anyone with its public link sees it, account or not: what
  * it is, its matches, its table and, in the sports with cards, who misses
- * their team's next match. Nothing else of its players, and of those only
- * what they are called.
+ * their team's next match, unless its league keeps that to itself. Nothing
+ * else of its players, and of those only what they are called.
  */
 export interface PublicTournament {
   tournament: Pick<
     Tournament,
-    'tournament_name' | 'description' | 'rules_url' | 'start_date' | 'format' | 'yellow_card_limit'
+    | 'tournament_name'
+    | 'description'
+    | 'rules_url'
+    | 'start_date'
+    | 'format'
+    | 'yellow_card_limit'
+    | 'public_suspensions'
   > & {
     /** A code from sports. */
     sport: number
@@ -23,7 +29,8 @@ export interface PublicTournament {
   /** Empty until the tournament has fixtures. */
   standings: Standing[]
   /**
-   * By team and then by name; always empty in the sports without cards.
+   * By team and then by name; always empty in the sports without cards,
+   * and when the tournament doesn't name them (its public_suspensions).
    * Missing in a copy saved before the API told them.
    */
   suspended?: ListedSuspension[]

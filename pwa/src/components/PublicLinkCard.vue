@@ -2,7 +2,13 @@
 import { computed, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { sportRules } from '@/api/sports'
-import { shareTournament, stopSharingTournament, type ListedTournament } from '@/api/tournaments'
+import {
+  hideSuspendedPublicly,
+  shareTournament,
+  showSuspendedPublicly,
+  stopSharingTournament,
+  type ListedTournament,
+} from '@/api/tournaments'
 import { isOnline } from '@/lib/connectivity'
 import { enqueue } from '@/lib/outbox'
 import AppAlert from './AppAlert.vue'
@@ -11,7 +17,9 @@ import AppButton from './AppButton.vue'
 /**
  * A tournament's public link: whoever has it sees the tournament without an
  * account. The league's responsible user turns it on and off; once it is
- * on, anyone looking at the tournament can pass it on.
+ * on, anyone looking at the tournament can pass it on. In a sport with
+ * cards they also say whether it names the players who are suspended,
+ * before the link exists or after.
  */
 const props = defineProps<{
   tournament: ListedTournament & { id: number }
@@ -21,12 +29,21 @@ const props = defineProps<{
 
 const router = useRouter()
 
-/** What the link shows of the players: in a sport with cards, who is suspended. */
-const aboutPlayers = computed(() =>
-  sportRules(props.tournament.sport).hasCards
+const hasCards = computed(() => sportRules(props.tournament.sport).hasCards)
+
+/**
+ * What the link shows of the players: in a sport with cards, who is
+ * suspended, unless the tournament keeps that to itself.
+ */
+const aboutPlayers = computed(() => {
+  if (!hasCards.value) {
+    return 'No muestra a los jugadores.'
+  }
+
+  return props.tournament.public_suspensions
     ? 'De los jugadores solo muestra el nombre de quienes están suspendidos.'
-    : 'No muestra a los jugadores.',
-)
+    : 'No muestra a los jugadores, tampoco a quienes están suspendidos.'
+})
 
 const publicRoute = computed(() =>
   props.tournament.public_token === null
@@ -47,6 +64,15 @@ function named() {
     id: props.tournament.id,
     league_id: props.leagueId,
     tournament_name: props.tournament.tournament_name,
+  }
+}
+
+/** Told by the box as it was left: checked names the suspended players. */
+async function nameSuspended(event: Event): Promise<void> {
+  const shown = (event.target as HTMLInputElement).checked
+
+  if (shown !== props.tournament.public_suspensions) {
+    await enqueue(shown ? showSuspendedPublicly(named()) : hideSuspendedPublicly(named()))
   }
 }
 
@@ -113,7 +139,7 @@ async function share(): Promise<void> {
       }}
       {{ aboutPlayers }}
     </p>
-    <p v-if="tournament.linkChange" class="muted">Por enviar</p>
+    <p v-if="tournament.linkChange || tournament.suspendedChange" class="muted">Por enviar</p>
 
     <template v-if="link !== null && publicRoute !== null">
       <RouterLink :to="publicRoute" class="public-link">{{ link }}</RouterLink>
@@ -146,6 +172,16 @@ async function share(): Promise<void> {
       }}
     </AppAlert>
     <AppButton v-else block @click="create">Crear enlace público</AppButton>
+
+    <label v-if="canManage && hasCards" class="option">
+      <input
+        type="checkbox"
+        class="option__box"
+        :checked="tournament.public_suspensions"
+        @change="nameSuspended"
+      />
+      <span>Mostrar en el enlace quiénes están suspendidos</span>
+    </label>
   </section>
 </template>
 
@@ -164,5 +200,22 @@ async function share(): Promise<void> {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+/* The whole row is the target, tall enough for a thumb. */
+.option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--touch-target);
+  cursor: pointer;
+}
+
+.option__box {
+  flex: none;
+  margin: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: var(--color-primary);
 }
 </style>

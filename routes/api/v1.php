@@ -93,6 +93,8 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
 
     Route::put('tournaments/{id}/public-link', [PublicLinkController::class, 'createLink'])->whereNumber('id')->name('tournaments.public-link.update');
     Route::delete('tournaments/{id}/public-link', [PublicLinkController::class, 'deleteLink'])->whereNumber('id')->name('tournaments.public-link.destroy');
+    Route::put('tournaments/{id}/public-suspensions', [PublicLinkController::class, 'showSuspended'])->whereNumber('id')->name('tournaments.public-suspensions.update');
+    Route::delete('tournaments/{id}/public-suspensions', [PublicLinkController::class, 'hideSuspended'])->whereNumber('id')->name('tournaments.public-suspensions.destroy');
 
     Route::get('tournaments/{id}/teams', [TournamentTeamController::class, 'getTeams'])->whereNumber('id')->name('tournaments.teams.index');
     Route::post('tournaments/{id}/teams', [TournamentTeamController::class, 'addTeam'])->whereNumber('id')->name('tournaments.teams.store');
