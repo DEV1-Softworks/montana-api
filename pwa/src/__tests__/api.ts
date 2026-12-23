@@ -133,11 +133,30 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
       return jsonResponse(200, { success: true })
     }
 
-    if (path === '/teams/members/add') {
+    const invitations = /^\/teams\/(\d+)\/invitations(\/\d+)?$/.exec(path)
+
+    if (invitations && init.method === 'POST') {
+      const userId = (JSON.parse(String(init.body)) as { user_id: number }).user_id
+
       return jsonResponse(200, {
         success: true,
-        message: 'Usuario agregado al equipo correctamente.',
+        message: 'Invitación enviada. Se unirá al equipo cuando la acepte.',
+        data: { id: 1, team_id: Number(invitations[1]), user_id: userId },
       })
+    }
+
+    if (invitations && init.method === 'DELETE') {
+      return jsonResponse(200, { success: true, message: 'Invitación cancelada.' })
+    }
+
+    if (invitations || path === '/user/invitations') {
+      return ok([])
+    }
+
+    if (/^\/user\/invitations\/\d+$/.test(path)) {
+      return init.method === 'PUT'
+        ? jsonResponse(200, { success: true, message: 'Ya juegas en Team Rex.', data: teamRex })
+        : jsonResponse(200, { success: true, message: 'Invitación rechazada.' })
     }
 
     if (path === '/teams/members/drop') {

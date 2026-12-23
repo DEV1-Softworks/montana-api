@@ -233,13 +233,13 @@ describe('TeamFormView, handing the team over', () => {
     await expect(readCache<Team[]>(MY_TEAMS_KEY)).resolves.toMatchObject({ data: [] })
   })
 
-  it('says to add the new captain as a player first when there is nobody to pick', async () => {
+  it('says to invite the new captain as a player first when there is nobody to pick', async () => {
     apiOfRex({}, [anaOnRex])
     const { wrapper } = await open()
 
     await vi.waitFor(() =>
       expect(card(wrapper).text()).toContain(
-        'Para cederlo, primero agrega como jugador a quien será su capitán.',
+        'Para cederlo, primero invita como jugador a quien será su capitán y espera a que acepte.',
       ),
     )
     expect(card(wrapper).find('select').exists()).toBe(false)

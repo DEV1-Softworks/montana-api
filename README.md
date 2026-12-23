@@ -100,7 +100,7 @@ Changing the password:
 
 Deleting the account is for good:
 
-- It takes everything that is the user's alone: their profile, their place in the teams they play on (the ones they left too), the goals, points and cards [noted for them](#scorers-and-cards) in matches, and their sessions. The matches, their results and what was noted of other players stay.
+- It takes everything that is the user's alone: their profile, their place in the teams they play on (the ones they left too), the [invitations](#invitations-to-a-team) they hadn't answered, the goals, points and cards [noted for them](#scorers-and-cards) in matches, and their sessions. The matches, their results and what was noted of other players stay.
 - Their [suspensions](#suspensions) go with their cards, so they leave those lists.
 - A user who captains a team or is responsible for a league can't delete their account yet: those are other people's too, and would be left with nobody to run them. They get `409` with what to hand over or delete first, and nothing is deleted:
 
@@ -212,8 +212,13 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | GET    | `/api/v1/teams/{id}/fixtures`         | Yes  |
 | GET    | `/api/v1/teams/{id}/suspensions`      | Yes  |
 | POST   | `/api/v1/teams/lookup`                | Yes  |
-| POST   | `/api/v1/teams/members/add`           | Yes  |
 | POST   | `/api/v1/teams/members/drop`          | Yes  |
+| GET    | `/api/v1/teams/{id}/invitations`      | Yes  |
+| POST   | `/api/v1/teams/{id}/invitations`      | Yes  |
+| DELETE | `/api/v1/teams/{id}/invitations/{userId}` | Yes |
+| GET    | `/api/v1/user/invitations`            | Yes  |
+| PUT    | `/api/v1/user/invitations/{teamId}`   | Yes  |
+| DELETE | `/api/v1/user/invitations/{teamId}`   | Yes  |
 | GET    | `/api/v1/leagues`                     | Yes  |
 | POST   | `/api/v1/leagues`                     | Yes  |
 | PUT    | `/api/v1/leagues/{id}`                | Yes  |
@@ -304,8 +309,9 @@ The codes are defined in `App\Enums` (`BloodType`, `Gender`, `Country` and `Mexi
 | Endpoint                          | Who may call it                                                   |
 |-----------------------------------|-------------------------------------------------------------------|
 | `GET /api/v1/teams/{id}/members`  | The team's captain and its players                                |
-| `POST /api/v1/teams/members/add`  | The team's captain                                                |
 | `POST /api/v1/teams/members/drop` | The team's captain, or a player removing themselves (leaving the team) |
+
+Nobody is added to a team directly: a player joins by accepting the captain's [invitation](#invitations-to-a-team).
 
 Anyone else gets `403`. An unknown team gets `404`, and so does a deleted one, except when dropping: a player can still leave a deleted team, and its captain can still drop its players. So a team deleted while a player's "leave" waited for signal never causes an error, and if the team is ever restored, the people who left stay off it.
 
@@ -337,11 +343,11 @@ The list returns each player's membership with a `user` holding only their names
 `PUT /api/v1/teams/{id}/captain` makes one of the team's players its captain, in place of the signed-in user. It takes `user_id`, the new captain's id, and answers with the team under `data`, with its new `captain_user_id`, and `"message": "Equipo cedido correctamente."`.
 
 - Only the captain may call it. Anyone else gets `403` ("Solo el capitán puede ceder el equipo."), before their input is checked: the team's players and the responsible user of a league it plays in too.
-- The new captain has to play on the team now. Anyone else gets `400` with "Solo puedes ceder el equipo a alguien que juegue en él." under `error.user_id`: someone who was dropped or left, a player of another team, an id that doesn't exist. So a captain adds them as a [player](#team-members) first.
+- The new captain has to play on the team now. Anyone else gets `400` with "Solo puedes ceder el equipo a alguien que juegue en él." under `error.user_id`: someone who was dropped or left, a player of another team, an id that doesn't exist. So a captain [invites](#invitations-to-a-team) them first, and waits for them to accept.
 - Handing it to yourself gets `400` with "Ya eres el capitán de este equipo." under `error.user_id`.
 - An unknown or deleted team gets `404`.
 
-It happens at once: the new captain is not asked to accept, just as a player is not asked before being added. From then on the team is in their `GET /api/v1/teams`, they are the one who edits it, adds and drops players and is told about its suspended players, and the former captain gets `403` on all of that. Only the new captain can hand it back.
+It happens at once: the new captain is not asked to accept, but they play on the team because they accepted to. From then on the team is in their `GET /api/v1/teams`, they are the one who edits it, invites and drops players and is told about its suspended players, and the former captain gets `403` on all of that. Only the new captain can hand it back.
 
 Nobody's place on the team changes. The new captain keeps playing on it, and the former one stays a player only if they already were one. The team keeps its tournaments, matches and everything recorded in them.
 
@@ -349,9 +355,55 @@ A second hand-over sent by the former captain, from another phone or after the f
 
 Once they captain no team, the former captain can [delete their account](#your-own-account).
 
+### Invitations to a team
+
+Nobody is put on a team without their say: the captain invites them, and they join once they accept. An invitation is known by its team and its player, since there is one at most for the two of them.
+
+| Endpoint                                         | Who may call it      | What it does                                   |
+|--------------------------------------------------|----------------------|------------------------------------------------|
+| `POST /api/v1/teams/{id}/invitations`            | The team's captain   | Invites the player in `user_id`                |
+| `GET /api/v1/teams/{id}/invitations`             | The team's captain   | Lists the ones that haven't been answered      |
+| `DELETE /api/v1/teams/{id}/invitations/{userId}` | The team's captain   | Takes that player's invitation back            |
+| `GET /api/v1/user/invitations`                   | Any signed-in user   | Lists the invitations they have to answer      |
+| `PUT /api/v1/user/invitations/{teamId}`          | The invited player   | Accepts that team's invitation                 |
+| `DELETE /api/v1/user/invitations/{teamId}`       | The invited player   | Turns it down                                  |
+
+The captain's side:
+
+- Inviting answers with the invitation under `data`, with the player's names as the roster shows them, and "Invitación enviada. Se unirá al equipo cuando la acepte.". Until then the player is not on the team: not in its members, not among the teams they play on, and the captain can't [hand the team over](#handing-a-team-over) to them.
+- Inviting someone twice is still one invitation, and answers with it. Someone who already plays on the team gets no invitation: `200` with "Ya juega en el equipo." and `"data": null`.
+- A captain who invites themselves joins at once ("Ya juegas en el equipo.", `"data": null`): asking is their answer.
+- Anyone but the captain gets `403` ("Solo el capitán puede invitar jugadores al equipo."), before the input is checked: the team's players don't invite, and don't see who was invited. An unknown or deleted team gets `404`, and an unknown `user_id` gets `400`.
+- Taking back an invitation that isn't there, because the player answered it or it was taken back before, answers `200` with "No había una invitación pendiente." and changes nothing. It never takes a player off the team: that is what dropping is for.
+- A captain sends up to 10 invitations a minute (`AppServiceProvider::TEAM_INVITATIONS_PER_MINUTE`); the next one gets `429` with `Retry-After`. An invitation shows on the home screen of whoever gets it, so this keeps scripts from inviting everyone.
+
+The player's side:
+
+- `GET /api/v1/user/invitations` lists theirs, the newest first, each with its `team` (`id`, `team_name`, `sport`, `team_logo`, `foundation_date`) and its `captain`'s names:
+
+  ```json
+  {
+    "success": true,
+    "data": [
+      {
+        "id": 3,
+        "team_id": 7,
+        "created_at": "2026-12-23T18:30:00.000000Z",
+        "team": { "id": 7, "team_name": "Team Rex", "sport": 1, "team_logo": null, "foundation_date": "2023-08-19" },
+        "captain": { "id": 1, "name": "Ana", "first_name": "Ana", "last_name": "López" }
+      }
+    ]
+  }
+  ```
+
+- Accepting answers with the team under `data` and "Ya juegas en Team Rex.". Accepting again, from another phone, is not an error. Without an invitation, because the captain took it back, the team was deleted or there never was one, it gets `404` ("La invitación ya no está disponible.").
+- Turning it down answers `200` ("Invitación rechazada."), also when there was nothing to turn down. The captain is not told: the invitation just stops waiting, and they may invite again.
+
+Invitations go with what they belong to: deleting a team takes its invitations, and deleting an account takes the ones it had. A team that is handed over keeps its invitations, for the new captain to see or take back. Players who were on a team before invitations existed stay on it.
+
 ### Finding a player by email
 
-To add a player, a captain needs their user id. `POST /api/v1/users/lookup` with `{"email": "beto@example.com"}` finds them, sharing the same names as the roster and nothing else:
+To invite a player, a captain needs their user id. `POST /api/v1/users/lookup` with `{"email": "beto@example.com"}` finds them, sharing the same names as the roster and nothing else:
 
 ```json
 {
@@ -951,11 +1003,11 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/t/{token}`        | Anyone with the link | A shared tournament, without signing in: what it is, its table and its matches round by round, playoffs first, with the champion once there is one, and what changed in the ones that were moved or postponed (`GET /public/tournaments/{token}`). A soccer tournament also says what suspends a player ("Suspensiones: un partido por expulsión, y uno cada 5 amarillas acumuladas.") and, while somebody is suspended, lists them under "Suspendidos" between the table and the matches, each with their name, team, and how many matches and why. One whose league keeps the names off the link says "Esta página no muestra quiénes están suspendidos." under the rule instead, and lists nobody. An American football one shows none of it. Nothing can be changed from it, and it shows nothing else of the players. It is saved on the device like any screen, so it opens without signal. Once the link is turned off it says so, and the saved copy is forgotten |
 | `/app/password/forgot`  | Anyone     | Ask for an email with a link to choose a new password (`POST /password/forgot`)                 |
 | `/app/password/reset`   | Anyone with the link | Choose the new password (`POST /password/reset`). If that account is signed in on the device, it signs in again and keeps its unsent changes; another account stays signed in |
-| `/app/`                 | Signed in  | Home: greeting (`GET /user`), then an "Avisos" card with what they have to find out first. A soccer player who has to miss a match for their cards is told so (`GET /user/suspensions`): the team, how many matches and why ("Suspensión: 1 partido · expulsión"), and the tournament, which opens its lists. A captain is told the same way of each player of their teams who misses the next match, by the player's name ("Se pierde el próximo partido de Team Rex en el torneo."). After those come the matches of the user's teams that were moved or postponed (`GET /user/moved-fixtures`): what changed ("Cambió de día y hora", or "Pospuesto"), where it is now ("Por reprogramar" while it is postponed) and where it was. Each notice has an "Entendido" button that puts it away on this device: a moved match comes back when it moves again, a suspension when the player is suspended again, and a suspension that is over goes away by itself. With nothing to tell, the card isn't there. Nobody in American football gets a notice of a suspension, player or captain: that sport has no cards. Below, the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
+| `/app/`                 | Signed in  | Home: greeting (`GET /user`). Someone invited to play on a team sees an "Invitaciones" card first (`GET /user/invitations`): each team with its sport and who captains it, a link to look at it, and "Aceptar" and "Rechazar" (`PUT` and `DELETE /user/invitations/{teamId}`). Answering needs a connection and is never left waiting to be sent; once accepted, the team is among the ones they play on. Then an "Avisos" card with what they have to find out first. A soccer player who has to miss a match for their cards is told so (`GET /user/suspensions`): the team, how many matches and why ("Suspensión: 1 partido · expulsión"), and the tournament, which opens its lists. A captain is told the same way of each player of their teams who misses the next match, by the player's name ("Se pierde el próximo partido de Team Rex en el torneo."). After those come the matches of the user's teams that were moved or postponed (`GET /user/moved-fixtures`): what changed ("Cambió de día y hora", or "Pospuesto"), where it is now ("Por reprogramar" while it is postponed) and where it was. Each notice has an "Entendido" button that puts it away on this device: a moved match comes back when it moves again, a suspension when the player is suspended again, and a suspension that is over goes away by itself. With nothing to tell, the card isn't there. Nobody in American football gets a notice of a suspension, player or captain: that sport has no cards. Below, the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
 | `/app/profile`          | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
 | `/app/account`          | Signed in  | The user's account, opened from "Tu cuenta" at home. "Tus datos" has the account's name and email (`PUT /user`): a new name is saved as it is, and a new email asks for the password first; afterwards it says which email signs in from then on, and the device keeps the account's saved data and unsent changes under it. "Cambiar contraseña" asks for the one they have and the new one twice (`PUT /user/password`); the device stays signed in, and the others are signed out. "Eliminar cuenta" says what goes and that it can't be undone, then asks for the password to confirm (`DELETE /user`). Afterwards nothing of the account stays on the device, and the welcome page says "Tu cuenta fue eliminada." Someone who captains teams or is responsible for leagues gets the list of them instead, each with a link, to delete them first; someone with changes still to be sent is asked to wait for them. All of it needs a connection: a password is never left waiting on the device |
 | `/app/teams/new`        | Signed in  | Create a team, which the user captains: its name, sport and foundation date (`POST /teams`), with or without signal |
-| `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. A match of a two-legged tie says which it is ("Semifinales, ida"). One still to be played that was moved says what changed and where it was ("Cambió de día. Antes: sábado, 16 de enero · 18:30"). The postponed ones are listed apart, under "Pospuestos", with the day they had: they are never the next match. Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. A soccer team with players who miss its next match for their cards lists them under "Suspendidos", each with how many matches and why ("1 partido · expulsión") and the tournament it is in, which opens its lists (`GET /teams/{id}/suspensions`); an American football team is never asked for them. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
+| `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. A match of a two-legged tie says which it is ("Semifinales, ida"). One still to be played that was moved says what changed and where it was ("Cambió de día. Antes: sábado, 16 de enero · 18:30"). The postponed ones are listed apart, under "Pospuestos", with the day they had: they are never the next match. Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. A soccer team with players who miss its next match for their cards lists them under "Suspendidos", each with how many matches and why ("1 partido · expulsión") and the tournament it is in, which opens its lists (`GET /teams/{id}/suspensions`); an American football team is never asked for them. The captain can invite a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/{id}/invitations`) and remove a player, and a player can leave the team (`POST /teams/members/drop`). The ones invited who haven't answered are listed apart, under "Invitaciones sin responder" (`GET /teams/{id}/invitations`, for the captain alone), each with a way to take the invitation back (`DELETE /teams/{id}/invitations/{userId}`): they are not players until they accept. A captain who finds their own email joins at once, with nobody to ask. Inviting, taking back and removing work with or without signal: an invitation waiting to be sent shows as "Por enviar". The captain can also edit the team from here |
 | `/app/teams/{id}/edit`  | The team's captain | Change a team's name, sport and foundation date (`PUT /teams/{id}`) or delete it, after confirming (`DELETE /teams/{id}`), with or without signal. Anyone else is told that only the captain can. The captain can also hand the team over (`PUT /teams/{id}/captain`): they pick the new captain among its players, by name, and confirm. That needs a connection and is never left waiting to be sent, and while other changes are waiting it asks to let them go first. Afterwards the screen says who captains the team now, and the team is no longer among the ones the user captains |
 | `/app/leagues/new`      | Signed in  | Create a league, which the user becomes responsible for: its name, address and coordinates, pasted as maps apps copy them, with a link to check them on the map (`POST /leagues`), with or without signal |
 | `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their start date, format and rules (`GET /leagues/{id}/tournaments`). Each tournament opens its teams and fixtures. The league's responsible user can edit the league, and create and edit its tournaments, from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |

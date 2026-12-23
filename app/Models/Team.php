@@ -50,6 +50,16 @@ class Team extends Model
     }
 
     /**
+     * The invitations to play on it that are waiting for an answer.
+     *
+     * @return HasMany<TeamInvitation, $this>
+     */
+    public function invitations(): HasMany
+    {
+        return $this->hasMany(TeamInvitation::class);
+    }
+
+    /**
      * Whether it has a place in a tournament that still exists. Then its
      * sport has to stay: it is the tournament's.
      */

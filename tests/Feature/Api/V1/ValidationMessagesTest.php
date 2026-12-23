@@ -70,10 +70,6 @@ class ValidationMessagesTest extends TestCase
                 'foundation_date' => 'El campo fecha de fundación es obligatorio.',
                 'sport' => 'El campo deporte es obligatorio.',
             ]],
-            'add player' => ['POST', '/api/v1/teams/members/add', [
-                'team_id' => 'El campo equipo es obligatorio.',
-                'user_id' => 'El campo usuario es obligatorio.',
-            ]],
             'drop player' => ['POST', '/api/v1/teams/members/drop', [
                 'team_id' => 'El campo equipo es obligatorio.',
                 'user_id' => 'El campo usuario es obligatorio.',
@@ -109,6 +105,19 @@ class ValidationMessagesTest extends TestCase
             ->assertStatus(400)
             ->assertJsonPath('error.team_name.0', 'El campo nombre del equipo es obligatorio.')
             ->assertJsonPath('error.foundation_date.0', 'El campo fecha de fundación debe ser una fecha válida.');
+    }
+
+    public function test_inviting_a_player_names_its_field_in_spanish(): void
+    {
+        $captain = Sanctum::actingAs(User::factory()->create());
+        $team = Team::factory()->create(['captain_user_id' => $captain->id]);
+
+        $this->postJson("/api/v1/teams/{$team->id}/invitations", [])
+            ->assertStatus(400)
+            ->assertJsonPath('error.user_id.0', 'El campo usuario es obligatorio.');
+        $this->postJson("/api/v1/teams/{$team->id}/invitations", ['user_id' => 999])
+            ->assertStatus(400)
+            ->assertJsonPath('error.user_id.0', 'No se encontró el valor del campo usuario.');
     }
 
     public function test_creating_a_tournament_names_its_fields_in_spanish(): void
@@ -156,7 +165,6 @@ class ValidationMessagesTest extends TestCase
             'TikTok on another site' => ['/api/v1/user/profile', ['tiktok_url' => 'https://example.com/@ana'], 'tiktok_url', 'Escribe el enlace a tu perfil de TikTok, como https://www.tiktok.com/@tu_usuario.'],
             'logo over http' => ['/api/v1/teams', ['team_logo' => 'http://example.com/logo.png'], 'team_logo', 'El logotipo del equipo debe ser un enlace que empiece con https://.'],
             'brochure too long' => ['/api/v1/teams', ['brochure' => str_repeat('a', 256)], 'brochure', 'El campo folleto no debe tener más de 255 caracteres.'],
-            'team that does not exist' => ['/api/v1/teams/members/add', ['team_id' => 999], 'team_id', 'No se encontró el valor del campo equipo.'],
             'latitude off the map' => ['/api/v1/leagues', ['latitude' => 100], 'latitude', 'El campo latitud debe estar entre -90 y 90.'],
         ];
     }

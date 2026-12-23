@@ -58,7 +58,7 @@ describe('HomeView', () => {
     expect(wrapper.text()).not.toContain('Completa tu perfil')
     expect(link(wrapper, 'Editar perfil').attributes('href')).toBe('/profile')
     await vi.waitFor(() => expect(wrapper.text()).toContain('Actualizado:'))
-    expect(fetchMock).toHaveBeenCalledTimes(6)
+    expect(fetchMock).toHaveBeenCalledTimes(7)
     fetchMock.mock.calls.forEach((_call, index) =>
       expect(sentHeaders(fetchMock, index).Authorization).toBe('Bearer 1|abc'),
     )
@@ -178,7 +178,7 @@ describe('HomeView', () => {
     const teams = card(wrapper, 'Equipos que capitaneas')
     await vi.waitFor(() => expect(teams.text()).toContain('Halcones'))
     // Every list tried to load and failed: nothing is saved to show instead.
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7))
     await settle()
     expect(teams.text()).toContain('Por enviar')
     expect(teams.text()).not.toContain('Todavía no capitaneas')
@@ -213,7 +213,7 @@ describe('HomeView', () => {
   it('asks for nothing before it knows who is signed in', async () => {
     const fetchMock = failingFetch()
     const { wrapper } = await mountApp('/', { token: '1|abc' })
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7))
     await settle()
 
     expect(wrapper.text()).not.toContain('Completa tu perfil')

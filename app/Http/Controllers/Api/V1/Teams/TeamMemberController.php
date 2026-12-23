@@ -17,8 +17,6 @@ class TeamMemberController extends Controller
 
     private const NOT_ON_TEAM_MESSAGE = 'Solo el capitán y los jugadores del equipo pueden ver a sus integrantes.';
 
-    private const ADD_NOT_CAPTAIN_MESSAGE = 'Solo el capitán puede agregar jugadores al equipo.';
-
     private const DROP_NOT_CAPTAIN_MESSAGE = 'Solo el capitán puede quitar a otros jugadores del equipo.';
 
     /**
@@ -56,34 +54,8 @@ class TeamMemberController extends Controller
     }
 
     /**
-     * Only the captain adds players.
-     */
-    public function addUserToTeam(Request $request): JsonResponse
-    {
-        $validator = Validator::make($request->all(), [
-            'team_id' => 'required|integer|exists:teams,id,deleted_at,NULL',
-            'user_id' => 'required|integer|exists:users,id',
-        ]);
-
-        if ($validator->fails()) {
-            return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
-        }
-
-        /** @var User $user */
-        $user = Auth::user();
-        $team = Team::findOrFail($request->integer('team_id'));
-
-        if (! $team->isCaptainedBy($user)) {
-            return response()->json(['success' => false, 'message' => self::ADD_NOT_CAPTAIN_MESSAGE], $this->forbiddenStatus);
-        }
-
-        $team->members()->firstOrCreate(['user_id' => $request->integer('user_id')]);
-
-        return response()->json(['success' => true, 'message' => 'Usuario agregado al equipo correctamente.'], $this->successStatus);
-    }
-
-    /**
      * The captain drops any player; a player may also leave the team.
+     * Players join by accepting an invitation (see TeamInvitationController).
      *
      * Dropping someone who isn't on the team succeeds without changing
      * anything: what the caller asked for already holds. So a player

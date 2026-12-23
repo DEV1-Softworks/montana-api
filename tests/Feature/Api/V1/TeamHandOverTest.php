@@ -83,15 +83,16 @@ class TeamHandOverTest extends TestCase
 
         $change = ['team_name' => 'Team Rex B', 'sport' => 1, 'foundation_date' => '2023-08-19'];
         $this->putJson("/api/v1/teams/{$this->rex->id}", $change)->assertForbidden();
-        $this->postJson('/api/v1/teams/members/add', ['team_id' => $this->rex->id, 'user_id' => $carla->id])->assertForbidden();
+        $this->postJson("/api/v1/teams/{$this->rex->id}/invitations", ['user_id' => $carla->id])->assertForbidden();
         $this->deleteJson("/api/v1/teams/{$this->rex->id}")->assertForbidden();
         // No longer on it at all: she didn't play, so she doesn't see its players.
         $this->getJson("/api/v1/teams/{$this->rex->id}/members")->assertForbidden();
 
         Sanctum::actingAs($this->beto);
         $this->putJson("/api/v1/teams/{$this->rex->id}", $change)->assertOk();
-        $this->postJson('/api/v1/teams/members/add', ['team_id' => $this->rex->id, 'user_id' => $carla->id])->assertOk();
-        $this->getJson("/api/v1/teams/{$this->rex->id}/members")->assertOk()->assertJsonCount(2, 'members');
+        $this->postJson("/api/v1/teams/{$this->rex->id}/invitations", ['user_id' => $carla->id])->assertOk();
+        $this->getJson("/api/v1/teams/{$this->rex->id}/invitations")->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson("/api/v1/teams/{$this->rex->id}/members")->assertOk()->assertJsonCount(1, 'members');
     }
 
     public function test_nobodys_place_on_the_team_changes(): void
@@ -143,7 +144,14 @@ class TeamHandOverTest extends TestCase
 
         Sanctum::actingAs($this->beto);
         $this->handOver($this->ana->id)->assertStatus(400);
-        $this->postJson('/api/v1/teams/members/add', ['team_id' => $this->rex->id, 'user_id' => $this->ana->id])->assertOk();
+        // Invited is not enough: she has to accept first.
+        $this->postJson("/api/v1/teams/{$this->rex->id}/invitations", ['user_id' => $this->ana->id])->assertOk();
+        $this->handOver($this->ana->id)->assertStatus(400);
+
+        Sanctum::actingAs($this->ana);
+        $this->putJson("/api/v1/user/invitations/{$this->rex->id}")->assertOk();
+
+        Sanctum::actingAs($this->beto);
         $this->handOver($this->ana->id)->assertOk();
     }
 

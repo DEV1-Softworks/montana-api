@@ -6,7 +6,6 @@ import { isRecord } from '@/lib/records'
 import { CURRENT_USER_KEY, type CurrentUser, type PlayerNames, type PublicUser } from './profile'
 
 export const CREATE_TEAM_PATH = '/teams'
-export const ADD_PLAYER_PATH = '/teams/members/add'
 export const DROP_PLAYER_PATH = '/teams/members/drop'
 
 export interface Team {
@@ -130,23 +129,38 @@ export function rosterCacheKey(teamId: number): string {
   return `team-members:${teamId}`
 }
 
+/** Where a team's captain invites players, and reads who hasn't answered. */
+export function invitationsPath(teamId: number): string {
+  return `/teams/${teamId}/invitations`
+}
+
 /**
- * The change that adds someone found by email (see lookUpUser) to a team,
- * for the outbox. Their names stay with the change on the device, so the
- * team can show them before it is sent. Only the captain may send it.
+ * The change that invites someone found by email (see lookUpUser) to play
+ * on a team, for the outbox: they join once they accept. Their names stay
+ * with the change on the device, so the team can show them before it is
+ * sent. Only the captain may send it.
+ *
+ * A captain who invites themselves (`self`) joins at once: the API takes
+ * their asking as their answer.
  */
-export function addPlayer(teamId: number, user: PublicUser, teamName?: string): NewChange {
+export function invitePlayer(
+  teamId: number,
+  user: PublicUser,
+  teamName?: string,
+  self = false,
+): NewChange {
   const player = playerName({ user })
   // A plain copy of just the names: IndexedDB can't store a reactive proxy,
   // and nothing else about the player needs keeping.
   const { id, name, first_name: firstName, last_name: lastName } = user
-
   return {
     method: 'POST',
-    path: ADD_PLAYER_PATH,
-    body: { team_id: teamId, user_id: id },
-    details: { user: { id, name, first_name: firstName, last_name: lastName } },
-    label: teamName ? `Agregar a ${player} a ${teamName}` : `Agregar a ${player} al equipo`,
+    path: invitationsPath(teamId),
+    body: { user_id: id },
+    details: { user: { id, name, first_name: firstName, last_name: lastName }, self },
+    label: self
+      ? `Jugar en ${teamName ?? 'el equipo'}`
+      : `Invitar a ${player} ${teamName ? `a ${teamName}` : 'al equipo'}`,
   }
 }
 
@@ -342,12 +356,33 @@ function isPublicUser(value: unknown): value is PublicUser {
   )
 }
 
-/** The player an outbox change adds to a team, if it is one. */
-function addedPlayer(entry: OutboxEntry): TeamMember | null {
-  const body = memberBody(entry, ADD_PLAYER_PATH)
-  const user = (entry.details as { user?: unknown } | undefined)?.user
+export interface InvitedPlayer extends TeamMember {
+  /** The captain inviting themselves: they join without an invitation. */
+  self: boolean
+}
 
-  return body && isPublicUser(user) && user.id === body.user_id ? { ...body, user } : null
+/** The player an outbox change invites to a team, if it is one. */
+export function invitedPlayer(entry: OutboxEntry): InvitedPlayer | null {
+  const path = /^\/teams\/(\d+)\/invitations$/.exec(entry.path)
+
+  if (!path || entry.method !== 'POST' || !isRecord(entry.body) || !isRecord(entry.details)) {
+    return null
+  }
+
+  const { user, self } = entry.details
+
+  return isPublicUser(user) && user.id === entry.body.user_id
+    ? { team_id: Number(path[1]), user_id: user.id, user, self: self === true }
+    : null
+}
+
+/** The captain an outbox change puts on their own team, if it is one. */
+function addedPlayer(entry: OutboxEntry): TeamMember | null {
+  const invited = invitedPlayer(entry)
+
+  return invited?.self
+    ? { team_id: invited.team_id, user_id: invited.user_id, user: invited.user }
+    : null
 }
 
 /** The players these outbox changes drop from the team (by user id). */
@@ -373,9 +408,10 @@ export interface RosterPlayer {
 
 /**
  * The team's players as they will be once the changes waiting in the
- * outbox are sent, applied in the order they were made: added players join
- * (marked pending) and dropped ones leave. So a change shows at once,
- * signal or not.
+ * outbox are sent, applied in the order they were made: a captain adding
+ * themselves joins (marked pending) and dropped players leave. So a change
+ * shows at once, signal or not. Anyone else who is invited only joins once
+ * they accept (see invitationsWithPendingChanges).
  */
 export function rosterWithPendingChanges(
   roster: TeamMember[],
@@ -431,15 +467,15 @@ export async function forgetDroppedPlayer(entry: OutboxEntry): Promise<void> {
 const collator = new Intl.Collator('es-MX', { sensitivity: 'base' })
 
 /** Teams in the order GET /user/teams lists them. */
-function byName(teams: Team[]): Team[] {
+export function byName(teams: Team[]): Team[] {
   return [...teams].sort((a, b) => collator.compare(a.team_name, b.team_name))
 }
 
 /**
- * Once the API has added a player, put them on the saved roster too, so the
- * team keeps showing them after the change leaves the outbox, even without
- * signal. When the player is the signed-in user (a captain who also plays),
- * the team joins their saved list of teams. Other changes are left alone.
+ * Once the API has put a captain on their own team, put them on the saved
+ * roster too, so the team keeps showing them after the change leaves the
+ * outbox, even without signal, and the team joins their saved list of the
+ * ones they play on. Other changes are left alone.
  */
 export async function rememberAddedPlayer(entry: OutboxEntry): Promise<void> {
   const player = addedPlayer(entry)
