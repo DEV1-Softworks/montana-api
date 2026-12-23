@@ -340,4 +340,131 @@ describe('auth store', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     await expect(outboxEntries()).resolves.toEqual([])
   })
+
+  // An email changed on this device, or on another one
+
+  const me = { id: 1, name: 'Ana', email: 'ana@example.com', profile: null }
+
+  it('changes the name and the email, and knows the account by the new one', async () => {
+    const now = { ...me, name: 'Ana López', email: 'Ana.Lopez@example.com' }
+    const fetchMock = mockFetch(() => jsonResponse(200, { success: true, data: now }))
+    const auth = await signedIn()
+    await writeCache('me', me)
+    await writeCache('teams', [{ team_name: 'Team Rex' }])
+
+    await expect(
+      auth.updateAccount({ name: now.name, email: now.email, currentPassword: 'la-de-ana' }),
+    ).resolves.toEqual(now)
+
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(String(url)).toMatch(/\/user$/)
+    expect(init?.method).toBe('PUT')
+    expect(sentHeaders(fetchMock).Authorization).toBe('Bearer 1|old')
+    expect(auth.token).toBe('1|old')
+    await expect(kvGet('auth.account')).resolves.toBe('ana.lopez@example.com')
+    await expect(readCache('me')).resolves.toMatchObject({ data: now })
+    // Everything else it had saved stays.
+    await expect(readCache('teams')).resolves.toBeDefined()
+  })
+
+  it('leaves the account as this device knew it when the API refuses the change', async () => {
+    mockFetch(() => jsonResponse(400, { success: false, error: { email: ['No.'] } }))
+    const auth = await signedIn()
+    await writeCache('me', me)
+
+    await expect(
+      auth.updateAccount({ name: 'Ana', email: 'beto@example.com', currentPassword: 'x' }),
+    ).rejects.toBeInstanceOf(ApiError)
+
+    await expect(kvGet('auth.account')).resolves.toBe('ana@example.com')
+    await expect(readCache('me')).resolves.toMatchObject({ data: me })
+  })
+
+  it('sends its changes once it signs in again under its new email', async () => {
+    const auth = await signedIn()
+    mockFetch(() =>
+      jsonResponse(200, { success: true, data: { ...me, email: 'nueva@example.com' } }),
+    )
+    await auth.updateAccount({ name: 'Ana', email: 'nueva@example.com', currentPassword: 'x' })
+    failingFetch()
+    await enqueue(createTeam)
+    await flush()
+    await auth.expireSession()
+    const fetchMock = mockFetch((url) =>
+      jsonResponse(200, url.endsWith('/login') ? { success: true, access_token: '1|new' } : {}),
+    )
+
+    await auth.login('nueva@example.com', 'secret')
+    await flush()
+
+    // Nobody had to be asked who signed in.
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      expect.stringMatching(/\/login$/),
+      expect.stringMatching(/\/teams$/),
+    ])
+    await expect(outboxEntries()).resolves.toEqual([])
+  })
+
+  /** Signing in answers with a token, and `/user` says whose it is. */
+  function apiSigningIn(user: unknown, status = 200) {
+    return mockFetch((url) => {
+      if (url.endsWith('/login')) {
+        return jsonResponse(200, { success: true, access_token: '1|new' })
+      }
+
+      return url.endsWith('/user')
+        ? jsonResponse(status, { success: status === 200, data: user })
+        : jsonResponse(200, { success: true })
+    })
+  }
+
+  it('keeps the changes of an account that changed its email on another device', async () => {
+    const auth = await expiredSessionWithChange()
+    await writeCache('me', me)
+    await writeCache('teams', [{ team_name: 'Team Rex' }])
+    const fetchMock = apiSigningIn({ ...me, email: 'nueva@example.com' })
+
+    await auth.login('nueva@example.com', 'secret')
+    await flush()
+
+    // The API said the new session is the account saved here.
+    const calls = fetchMock.mock.calls.map(([url]) => String(url))
+    expect(calls[1]).toMatch(/\/user$/)
+    expect(sentHeaders(fetchMock, 1).Authorization).toBe('Bearer 1|new')
+    const teamsCall = calls.findIndex((url) => url.endsWith('/teams'))
+    expect(teamsCall).toBeGreaterThan(1)
+    expect(sentHeaders(fetchMock, teamsCall).Authorization).toBe('Bearer 1|new')
+    await expect(outboxEntries()).resolves.toEqual([])
+    await expect(readCache('teams')).resolves.toMatchObject({ data: [{ team_name: 'Team Rex' }] })
+    await expect(kvGet('auth.account')).resolves.toBe('nueva@example.com')
+  })
+
+  it('never keeps them for another account, whoever was saved here', async () => {
+    const auth = await expiredSessionWithChange()
+    await writeCache('me', me)
+    await writeCache('teams', [{ team_name: 'Team Rex' }])
+    const fetchMock = apiSigningIn({ id: 2, name: 'Bob', email: 'bob@example.com', profile: null })
+
+    await auth.login('bob@example.com', 'secret')
+    await flush()
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/teams'))).toBe(false)
+    await expect(outboxEntries()).resolves.toEqual([])
+    await expect(readCache('teams')).resolves.toBeUndefined()
+    await expect(readCache('me')).resolves.toBeUndefined()
+    await expect(kvGet('auth.account')).resolves.toBe('bob@example.com')
+  })
+
+  it('nor when the API cannot say who signed in', async () => {
+    const auth = await expiredSessionWithChange()
+    await writeCache('me', me)
+    await writeCache('teams', [{ team_name: 'Team Rex' }])
+    apiSigningIn(null, 503)
+
+    await auth.login('nueva@example.com', 'secret')
+
+    expect(auth.token).toBe('1|new')
+    await expect(outboxEntries()).resolves.toEqual([])
+    await expect(readCache('teams')).resolves.toBeUndefined()
+  })
 })

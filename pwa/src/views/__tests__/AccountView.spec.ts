@@ -263,9 +263,7 @@ describe('AccountView, changing the password', () => {
         'No hay conexión a internet. Inténtalo de nuevo cuando tengas señal.',
       ),
     )
-    expect(wrapper.text()).toContain(
-      'Necesitas conexión para cambiar tu contraseña o eliminar tu cuenta.',
-    )
+    expect(wrapper.text()).toContain('Necesitas conexión para hacer cambios en tu cuenta.')
     expect(fetchMock).not.toHaveBeenCalled()
     expect(pendingCount.value).toBe(0)
     expect(await (await getDb()).getAll('outbox')).toEqual([])

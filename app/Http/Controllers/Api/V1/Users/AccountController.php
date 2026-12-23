@@ -10,6 +10,7 @@ use App\Models\Profile;
 use App\Models\Team;
 use App\Models\TeamMember;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -20,14 +21,96 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
 /**
- * What the signed-in user does with their own account: choosing a new
- * password and deleting it. Both ask for the password they have, since a
- * session left open on a phone shouldn't be enough for either, and both
- * are limited by the `password-check` limiter, so they can't be used to
- * guess it.
+ * What the signed-in user does with their own account: changing its name
+ * or email, choosing a new password and deleting it. A new email, a new
+ * password and deleting ask for the password they have, since a session
+ * left open on a phone shouldn't be enough for any of them, and all are
+ * limited by the `password-check` limiter, so they can't be used to guess
+ * it.
  */
 class AccountController extends Controller
 {
+    private const EMAIL_TAKEN_MESSAGE = 'Ya hay una cuenta con este correo electrónico.';
+
+    /**
+     * Changes the account's name, its email or both. The email is what the
+     * user signs in with and where a forgotten password is recovered, so a
+     * new one asks for the password they have; a new name doesn't.
+     *
+     * The change is immediate: nothing is emailed to either address. The
+     * sessions stay, since the password is the same, but a link to choose
+     * a password that was emailed to the old address stops working.
+     */
+    public function updateDetails(Request $request): JsonResponse
+    {
+        $user = $this->user();
+        $email = $request->input('email');
+        $emailChanges = is_string($email) && $email !== $user->email;
+
+        $validator = Validator::make($request->all(), [
+            'name' => 'required|string|max:255',
+            // An account keeps the email it has, whatever is asked of new ones.
+            'email' => 'required|string|email|max:255'.($emailChanges ? '|indisposable' : ''),
+            'current_password' => [$emailChanges ? 'required' : 'nullable', 'string'],
+        ], [
+            'email.indisposable' => 'No se permiten correos electrónicos temporales o desechables.',
+            'current_password.required' => 'Escribe tu contraseña actual para cambiar tu correo electrónico.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
+        }
+
+        if ($emailChanges) {
+            if (! Hash::check($request->input('current_password'), $user->password)) {
+                return response()->json([
+                    'success' => false,
+                    'error' => ['current_password' => ['La contraseña actual no es correcta.']],
+                ], $this->badRequestStatus);
+            }
+
+            // Asked only of whoever proved the account is theirs, and
+            // whatever the database's collation: see User::findByEmail.
+            $taken = User::query()
+                ->whereRaw('lower(email) = ?', [Str::lower($email)])
+                ->whereKeyNot($user->id)
+                ->exists();
+
+            if ($taken) {
+                return $this->emailTaken();
+            }
+        }
+
+        try {
+            DB::transaction(function () use ($user, $request, $emailChanges): void {
+                if ($emailChanges) {
+                    // By the email it was sent to, before it changes.
+                    Password::deleteToken($user);
+                    $user->forceFill(['email_verified_at' => null]);
+                }
+
+                $user->fill($request->only(['name', 'email']))->save();
+            });
+        } catch (UniqueConstraintViolationException) {
+            // Someone took it between the check and the change.
+            return $this->emailTaken();
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Datos actualizados correctamente.',
+            'data' => $user->load('profile'),
+        ], $this->successStatus);
+    }
+
+    private function emailTaken(): JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'error' => ['email' => [self::EMAIL_TAKEN_MESSAGE]],
+        ], $this->badRequestStatus);
+    }
+
     /**
      * Changes the password. The session that asked stays; every other one
      * ends, in case someone else had one, and so does any link to choose
