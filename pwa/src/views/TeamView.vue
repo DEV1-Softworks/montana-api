@@ -33,6 +33,7 @@ import AppTextField from '@/components/AppTextField.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
 import PendingInvitations from '@/components/PendingInvitations.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
+import TeamCalendarCard from '@/components/TeamCalendarCard.vue'
 import TeamFixturesCard from '@/components/TeamFixturesCard.vue'
 import TeamSuspensionsCard from '@/components/TeamSuspensionsCard.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
@@ -346,6 +347,12 @@ async function leave(): Promise<void> {
 
     <TeamFixturesCard v-if="shownTeam !== null" :team-id="teamId" :fixtures="fixtures" />
     <TeamSuspensionsCard v-if="hasCards" :suspensions="suspensions" />
+    <!-- For the team's own people: nobody else is told its address. -->
+    <TeamCalendarCard
+      v-if="shownTeam && !hasLeft && (isCaptain || onRoster)"
+      :team="shownTeam"
+      :is-captain="isCaptain"
+    />
 
     <section v-if="shownTeam !== null" class="card" aria-labelledby="players-title">
       <h2 id="players-title" class="card__title">Jugadores</h2>

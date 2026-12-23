@@ -10,12 +10,18 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 
 class Team extends Model
 {
     /** @use HasFactory<TeamFactory> */
     use HasFactory, SoftDeletes;
 
+    /** How long a calendar's token is. Too long to guess: 36 to the 32nd. */
+    public const CALENDAR_TOKEN_LENGTH = 32;
+
+    // Without its calendar's token: that changes at an address of its own
+    // (see TeamCalendarController), never with the team's fields.
     protected $fillable = [
         'captain_user_id',
         'team_name',
@@ -25,12 +31,45 @@ class Team extends Model
         'brochure',
     ];
 
+    // Whoever has the token reads the team's matches without signing in,
+    // so it is only sent to the team's own people (see TeamsController).
+    protected $hidden = [
+        'calendar_token',
+    ];
+
     protected function casts(): array
     {
         return [
             'captain_user_id' => 'integer',
             'sport' => Sport::class,
         ];
+    }
+
+    /**
+     * The team a calendar's address is for, or null: when no team has that
+     * token, when its calendar was turned off, and when the team is gone.
+     */
+    public static function findByCalendarToken(string $token): ?self
+    {
+        return self::where('calendar_token', $token)->first();
+    }
+
+    /**
+     * A token for a calendar's address. Lower case, so it reads the same to
+     * databases that tell capitals apart and to the ones that don't.
+     */
+    public static function newCalendarToken(): string
+    {
+        return Str::lower(Str::random(self::CALENDAR_TOKEN_LENGTH));
+    }
+
+    /**
+     * Whether the user is one of the team's own people: its captain, or
+     * someone who plays on it.
+     */
+    public function isCaptainedOrPlayedBy(User $user): bool
+    {
+        return $this->isCaptainedBy($user) || $this->hasMember($user);
     }
 
     /**

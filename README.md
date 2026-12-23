@@ -211,6 +211,8 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | GET    | `/api/v1/teams/{id}/members`          | Yes  |
 | GET    | `/api/v1/teams/{id}/fixtures`         | Yes  |
 | GET    | `/api/v1/teams/{id}/suspensions`      | Yes  |
+| PUT    | `/api/v1/teams/{id}/calendar`         | Yes  |
+| DELETE | `/api/v1/teams/{id}/calendar`         | Yes  |
 | POST   | `/api/v1/teams/lookup`                | Yes  |
 | POST   | `/api/v1/teams/members/drop`          | Yes  |
 | GET    | `/api/v1/teams/{id}/invitations`      | Yes  |
@@ -232,6 +234,7 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | PUT    | `/api/v1/tournaments/{id}/public-suspensions` | Yes |
 | DELETE | `/api/v1/tournaments/{id}/public-suspensions` | Yes |
 | GET    | `/api/v1/public/tournaments/{token}`  | No   |
+| GET    | `/api/v1/public/teams/{token}/calendar.ics` | No |
 | GET    | `/api/v1/tournaments/{id}/teams`      | Yes  |
 | POST   | `/api/v1/tournaments/{id}/teams`      | Yes  |
 | DELETE | `/api/v1/tournaments/{id}/teams/{teamId}` | Yes |
@@ -948,6 +951,39 @@ Every match of a team, at home and away, in all the tournaments it is in: so its
 - A tournament that was deleted, or whose league was, takes its matches with it. A rival deleted later keeps its name.
 - A team without matches gets an empty list. One that doesn't exist, or was deleted, gets `404` ("No se encontró el equipo.").
 
+### A team's calendar
+
+| Endpoint                                        | Who may call it            |
+|-------------------------------------------------|----------------------------|
+| `PUT /api/v1/teams/{id}/calendar`               | The team's captain         |
+| `DELETE /api/v1/teams/{id}/calendar`            | The team's captain         |
+| `GET /api/v1/public/teams/{token}/calendar.ics` | Anyone, without signing in |
+
+A team's [matches](#a-teams-matches) as a calendar that a phone's calendar subscribes to (iCalendar, `text/calendar`): they show there with the rest of the person's day, and a match that moves, moves there too. Calendars can't sign in, so the address ends in a token, and **whoever has the address reads the team's matches**, like a tournament's [public link](#public-link).
+
+Turning it on and off:
+
+- `PUT` turns it on and answers `200` ("Calendario activado correctamente.") with the team, which now has a `calendar_token`: 32 lower-case letters and digits. A calendar that was on keeps its address, so asking twice, or from two phones, never breaks the one people already added.
+- `DELETE` turns it off for everyone who added it and answers `200` ("Calendario desactivado correctamente.") with the team, whose `calendar_token` is `null`. It succeeds when it was already off. Turning it on again makes a new address: that is how a captain takes it back from someone who should no longer have it, such as a player who left.
+- Anyone but the captain gets `403` ("Solo el capitán puede activar o desactivar el calendario del equipo."). A team that doesn't exist, or was deleted, gets `404` ("No se encontró el equipo.").
+- A team that is [handed over](#handing-a-team-over) keeps its calendar, and its new captain decides from then on. Deleting the team ends it.
+
+Who is told the address: `GET /api/v1/teams/{id}` includes `calendar_token` (`null` while it is off) for the team's captain and its players, and so does the answer to creating a team. Nobody else gets the field, and lists of teams never have it.
+
+The calendar itself:
+
+- One event per match, in the order they are played. Each keeps its `UID` for good (`partido-21@` and the host of `APP_URL`), so a calendar sees a match that moved as the same event at its new time.
+- A match with a time starts then and lasts what its sport's matches usually do: two hours of soccer, three of American football. One without a time takes the whole day.
+- Times are the ones on the clock at the field, and Montana keeps no time zone for them: `MATCH_TIMEZONE` (`America/Mexico_City` unless set) says which one it is **for every league**, and the calendar tells each time as the instant it is (`DTSTART:20270117T003000Z` for 18:30 in Mexico City), which every calendar shows right. A league that plays in another time zone gets its hours wrong until leagues have their own.
+- It is called by the home team first, as the app does: "Team Rex vs. Halcones", then "Team Rex 2 – 1 Halcones" once it has a result, with the penalties when it came to them ("Team Rex 1 (4) – (3) 1 Halcones").
+- Its place is the field, and its description which match it is: "Jornada 1 · Apertura 2027", or "Semifinales, vuelta · Apertura 2027". When a team didn't show up it says so.
+- A [postponed](#postponed-matches) match stays on the day it had as "Pospuesto: Team Rex vs. Halcones", says that it has no new day yet, and takes up nobody's time. It goes back to normal once it is given a day.
+- The same matches as [a team's matches](#a-teams-matches): a tournament or league that was deleted takes its matches with it, and a rival deleted later keeps its name.
+- An address nobody has, one that was turned off, and one of a deleted team get `404` ("Calendario no encontrado.").
+- It is sent with `Cache-Control: private, no-cache` and `X-Robots-Tag: noindex`, and counts against the API's limit of 60 requests a minute per IP address.
+
+Calendars read it again when they choose to. It asks for once an hour (`REFRESH-INTERVAL`), which they are free to ignore: Google Calendar can take a day or more. A match moved for tomorrow may not have moved there yet, which is what the app's [notices](#moved-matches) are for.
+
 ## Tests
 
 The suite runs against an in-memory SQLite database (see `phpunit.xml`).
@@ -1007,7 +1043,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/profile`          | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
 | `/app/account`          | Signed in  | The user's account, opened from "Tu cuenta" at home. "Tus datos" has the account's name and email (`PUT /user`): a new name is saved as it is, and a new email asks for the password first; afterwards it says which email signs in from then on, and the device keeps the account's saved data and unsent changes under it. "Cambiar contraseña" asks for the one they have and the new one twice (`PUT /user/password`); the device stays signed in, and the others are signed out. "Eliminar cuenta" says what goes and that it can't be undone, then asks for the password to confirm (`DELETE /user`). Afterwards nothing of the account stays on the device, and the welcome page says "Tu cuenta fue eliminada." Someone who captains teams or is responsible for leagues gets the list of them instead, each with a link, to delete them first; someone with changes still to be sent is asked to wait for them. All of it needs a connection: a password is never left waiting on the device |
 | `/app/teams/new`        | Signed in  | Create a team, which the user captains: its name, sport and foundation date (`POST /teams`), with or without signal |
-| `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. A match of a two-legged tie says which it is ("Semifinales, ida"). One still to be played that was moved says what changed and where it was ("Cambió de día. Antes: sábado, 16 de enero · 18:30"). The postponed ones are listed apart, under "Pospuestos", with the day they had: they are never the next match. Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. A soccer team with players who miss its next match for their cards lists them under "Suspendidos", each with how many matches and why ("1 partido · expulsión") and the tournament it is in, which opens its lists (`GET /teams/{id}/suspensions`); an American football team is never asked for them. The captain can invite a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/{id}/invitations`) and remove a player, and a player can leave the team (`POST /teams/members/drop`). The ones invited who haven't answered are listed apart, under "Invitaciones sin responder" (`GET /teams/{id}/invitations`, for the captain alone), each with a way to take the invitation back (`DELETE /teams/{id}/invitations/{userId}`): they are not players until they accept. A captain who finds their own email joins at once, with nobody to ask. Inviting, taking back and removing work with or without signal: an invitation waiting to be sent shows as "Por enviar". The captain can also edit the team from here |
+| `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. They also get a "Calendario" card, between the matches and the players: the captain turns the team's [calendar](#a-teams-calendar) on ("Activar calendario") and off ("Desactivar calendario", after asking), which needs a connection and is never queued; while it is on, the captain and the players get "Agregar a mi calendario" (a `webcal://` link, which iPhones and computers open in their calendar), "Agregar a Google Calendar" (Google's page for adding a calendar by its address) and "Copiar enlace". A player whose team has none is told the captain can turn it on. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. A match of a two-legged tie says which it is ("Semifinales, ida"). One still to be played that was moved says what changed and where it was ("Cambió de día. Antes: sábado, 16 de enero · 18:30"). The postponed ones are listed apart, under "Pospuestos", with the day they had: they are never the next match. Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. A soccer team with players who miss its next match for their cards lists them under "Suspendidos", each with how many matches and why ("1 partido · expulsión") and the tournament it is in, which opens its lists (`GET /teams/{id}/suspensions`); an American football team is never asked for them. The captain can invite a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/{id}/invitations`) and remove a player, and a player can leave the team (`POST /teams/members/drop`). The ones invited who haven't answered are listed apart, under "Invitaciones sin responder" (`GET /teams/{id}/invitations`, for the captain alone), each with a way to take the invitation back (`DELETE /teams/{id}/invitations/{userId}`): they are not players until they accept. A captain who finds their own email joins at once, with nobody to ask. Inviting, taking back and removing work with or without signal: an invitation waiting to be sent shows as "Por enviar". The captain can also edit the team from here |
 | `/app/teams/{id}/edit`  | The team's captain | Change a team's name, sport and foundation date (`PUT /teams/{id}`) or delete it, after confirming (`DELETE /teams/{id}`), with or without signal. Anyone else is told that only the captain can. The captain can also hand the team over (`PUT /teams/{id}/captain`): they pick the new captain among its players, by name, and confirm. That needs a connection and is never left waiting to be sent, and while other changes are waiting it asks to let them go first. Afterwards the screen says who captains the team now, and the team is no longer among the ones the user captains |
 | `/app/leagues/new`      | Signed in  | Create a league, which the user becomes responsible for: its name, address and coordinates, pasted as maps apps copy them, with a link to check them on the map (`POST /leagues`), with or without signal |
 | `/app/leagues/{id}`     | Signed in  | A league: address, a map link, and its tournaments with their start date, format and rules (`GET /leagues/{id}/tournaments`). Each tournament opens its teams and fixtures. The league's responsible user can edit the league, and create and edit its tournaments, from here. A tournament being created or changed shows as "Por enviar", and one being deleted is gone, until the API has the change |
@@ -1044,9 +1080,12 @@ The build must run on deploy (`cd pwa && npm ci && npm run build`), since `publi
 
 For the emails that recover passwords, set `APP_NAME=Montana`, `APP_URL` to the public `https://` address (their links are built from it), `MAIL_MAILER` and its credentials, and `MAIL_FROM_ADDRESS` to an address the mail service lets you send from.
 
+Set `MATCH_TIMEZONE` to the time zone of the fields (`America/Mexico_City` unless set): a team's [calendar](#a-teams-calendar) tells phones each match's hour in it.
+
 For the web server:
 
 - Serve over HTTPS: browsers only run service workers on secure origins (and `localhost`).
+- Redirect HTTP to HTTPS. A team's [calendar](#a-teams-calendar) is added through a `webcal://` link, which doesn't say which of the two to use, and some calendars try HTTP first.
 - Send `Cache-Control: no-cache` for `/app/`, `/app/index.html` and `/app/sw.js`, so new versions are picked up. Laravel sends it for deep links such as `/app/register`, but the web server answers `/app/` and the other files itself.
 - Files in `/app/assets/` have hashed names and can be cached for a year (`Cache-Control: public, max-age=31536000, immutable`).
 - Enable gzip or Brotli for `.js`, `.css`, `.html` and `.svg`.

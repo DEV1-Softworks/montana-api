@@ -11,6 +11,8 @@ const props = withDefaults(
     block?: boolean
     /** Render as a link to this route instead of a button. */
     to?: RouteLocationRaw
+    /** Render as a link out of the app, to this address, instead of a button. */
+    href?: string
   }>(),
   {
     type: 'button',
@@ -19,6 +21,7 @@ const props = withDefaults(
     disabled: false,
     block: false,
     to: undefined,
+    href: undefined,
   },
 )
 
@@ -29,6 +32,10 @@ const classes = computed(() => [`button--${props.variant}`, { 'button--block': p
   <RouterLink v-if="to !== undefined" :to="to" class="button" :class="classes">
     <slot />
   </RouterLink>
+  <!-- Without telling the other site which page of Montana it came from. -->
+  <a v-else-if="href !== undefined" :href="href" class="button" :class="classes" rel="noreferrer">
+    <slot />
+  </a>
   <button
     v-else
     :type="type"
@@ -54,6 +61,8 @@ const classes = computed(() => [`button--${props.variant}`, { 'button--block': p
   border-radius: var(--radius);
   font: inherit;
   font-weight: 700;
+  /* For a label too long for one line on a narrow phone. */
+  text-align: center;
   text-decoration: none;
   cursor: pointer;
   touch-action: manipulation;

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\Leagues\LeaguesController;
+use App\Http\Controllers\Api\V1\Teams\TeamCalendarController;
 use App\Http\Controllers\Api\V1\Teams\TeamFixtureController;
 use App\Http\Controllers\Api\V1\Teams\TeamInvitationController;
 use App\Http\Controllers\Api\V1\Teams\TeamMemberController;
@@ -17,6 +18,7 @@ use App\Http\Controllers\Api\V1\Tournaments\TournamentTeamController;
 use App\Http\Controllers\Api\V1\Users\AccountController;
 use App\Http\Controllers\Api\V1\Users\PasswordController;
 use App\Http\Controllers\Api\V1\Users\UserController;
+use App\Models\Team;
 use App\Models\Tournament;
 use Illuminate\Support\Facades\Route;
 
@@ -44,6 +46,12 @@ Route::get('unauthorized', [UserController::class, 'unauthorized'])->name('unaut
 Route::get('public/tournaments/{token}', [PublicLinkController::class, 'showTournament'])
     ->where('token', '[a-z0-9]{'.Tournament::PUBLIC_TOKEN_LENGTH.'}')
     ->name('public.tournaments.show');
+
+// A team's matches as a calendar, for the calendars of whoever has its
+// address: they can't sign in, and the token in it is all that opens it.
+Route::get('public/teams/{token}/calendar.ics', [TeamCalendarController::class, 'showCalendar'])
+    ->where('token', '[a-z0-9]{'.Team::CALENDAR_TOKEN_LENGTH.'}')
+    ->name('public.teams.calendar.show');
 
 // Writes here can carry an Idempotency-Key header to be safely retried
 // (see App\Http\Middleware\HandleIdempotencyKey).
@@ -101,6 +109,8 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::delete('user/invitations/{teamId}', [TeamInvitationController::class, 'decline'])->whereNumber('teamId')->name('user.invitations.decline');
 
     Route::get('teams/{id}/fixtures', [TeamFixtureController::class, 'getFixtures'])->whereNumber('id')->name('teams.fixtures.index');
+    Route::put('teams/{id}/calendar', [TeamCalendarController::class, 'createLink'])->whereNumber('id')->name('teams.calendar.update');
+    Route::delete('teams/{id}/calendar', [TeamCalendarController::class, 'deleteLink'])->whereNumber('id')->name('teams.calendar.destroy');
     Route::get('teams/{id}/suspensions', [TeamSuspensionController::class, 'getSuspensions'])->whereNumber('id')->name('teams.suspensions.index');
 
     Route::get('leagues', [LeaguesController::class, 'getAllLeagues'])->name('leagues.index');

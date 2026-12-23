@@ -28,6 +28,17 @@ class StageTest extends TestCase
         $this->assertNull(Stage::startingWith(6));
     }
 
+    /**
+     * As the app names them (see roundName in pwa/src/api/fixtures.ts).
+     */
+    public function test_a_match_is_named_by_its_round_or_its_stage(): void
+    {
+        $this->assertSame(
+            ['Jornada 3', 'Octavos de final', 'Cuartos de final', 'Semifinales', 'Final', 'Tercer lugar'],
+            array_map(fn (Stage $stage): string => $stage->matchName(3), Stage::cases()),
+        );
+    }
+
     public function test_winners_go_on_up_to_the_final(): void
     {
         $this->assertSame(Stage::Quarterfinals, Stage::RoundOf16->next());
