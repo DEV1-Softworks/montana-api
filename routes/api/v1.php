@@ -71,6 +71,7 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::get('teams/{id}', [TeamsController::class, 'getTeamById'])->whereNumber('id')->name('teams.show');
     Route::put('teams/{id}', [TeamsController::class, 'updateTeam'])->whereNumber('id')->name('teams.update');
     Route::delete('teams/{id}', [TeamsController::class, 'deleteTeam'])->whereNumber('id')->name('teams.destroy');
+    Route::put('teams/{id}/captain', [TeamsController::class, 'updateCaptain'])->whereNumber('id')->name('teams.captain.update');
 
     // A POST for the same reason as users/lookup, and they share a limit:
     // both tell whether an email has an account.

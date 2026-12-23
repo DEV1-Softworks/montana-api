@@ -1,4 +1,4 @@
-import { readCache, updateCache, writeCache } from '@/lib/cache'
+import { readCache, removeCache, updateCache, writeCache } from '@/lib/cache'
 import type { OutboxEntry } from '@/lib/db'
 import { ApiError, request } from '@/lib/http'
 import type { NewChange } from '@/lib/outbox'
@@ -80,6 +80,39 @@ export async function fetchTeamMembers(token: string, teamId: number): Promise<T
   })
 
   return response.members
+}
+
+/**
+ * Hands a team over to one of its players, who captains it from then on;
+ * the API answers with the team. Only its captain may. It goes straight to
+ * the API and needs a connection: only the new captain could undo it, so it
+ * is never left waiting to happen later.
+ */
+export async function handOverTeam(token: string, teamId: number, userId: number): Promise<Team> {
+  const response = await request<{ data: Team }>(`/teams/${teamId}/captain`, {
+    method: 'PUT',
+    token,
+    body: { user_id: userId },
+  })
+
+  return response.data
+}
+
+/**
+ * Take a team the user handed over off the saved list of the ones they
+ * captain, so this device stops treating them as its captain at once. If
+ * they play on it, it stays among the teams they play on. If they don't, its
+ * saved players go too: only its captain and its players get to see them.
+ */
+export async function forgetHandedOverTeam(teamId: number): Promise<void> {
+  await updateCache<Team[]>(MY_TEAMS_KEY, (teams) => teams.filter((team) => team.id !== teamId))
+
+  const userId = await signedInUserId()
+  const players = (await readCache<TeamMember[]>(rosterCacheKey(teamId)))?.data ?? []
+
+  if (!players.some((player) => player.user_id === userId)) {
+    await removeCache(rosterCacheKey(teamId))
+  }
 }
 
 /** "Ana López" from the profile, or the account name when there is no profile. */

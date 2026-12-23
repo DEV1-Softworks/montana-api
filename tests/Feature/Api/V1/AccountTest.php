@@ -388,7 +388,7 @@ class AccountTest extends TestCase
             ->assertConflict()
             ->assertExactJson([
                 'success' => false,
-                'message' => 'Antes de eliminar tu cuenta, elimina los equipos que capitaneas.',
+                'message' => 'Antes de eliminar tu cuenta, cede o elimina los equipos que capitaneas.',
                 'data' => [
                     'teams' => [
                         ['id' => $toros->id, 'team_name' => 'Toros'],
@@ -434,7 +434,7 @@ class AccountTest extends TestCase
 
         $this->deleteAccount()
             ->assertConflict()
-            ->assertJsonPath('message', 'Antes de eliminar tu cuenta, elimina los equipos que capitaneas y las ligas de las que eres responsable.')
+            ->assertJsonPath('message', 'Antes de eliminar tu cuenta, cede o elimina los equipos que capitaneas y elimina las ligas de las que eres responsable.')
             ->assertJsonCount(1, 'data.teams')
             ->assertJsonCount(1, 'data.leagues');
 
