@@ -69,6 +69,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Match Timezone
+    |--------------------------------------------------------------------------
+    |
+    | A match's time is the one on the clock at its field, and Montana keeps
+    | no time zone for it. A team's calendar has to say which one it is, or
+    | phones would show the match at another hour: this is the time zone of
+    | the fields, for every league.
+    |
+    */
+
+    'match_timezone' => env('MATCH_TIMEZONE', 'America/Mexico_City'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Locale Configuration
     |--------------------------------------------------------------------------
     |

@@ -17,6 +17,13 @@ export interface Team {
   /** "2023-08-19" or "2023-08-19 00:00:00", depending on the database. */
   foundation_date: string
   brochure: string | null
+  /**
+   * What the address of its calendar ends in (see teamCalendar), or null
+   * while the calendar is off. Only its captain and its players are told:
+   * missing for anyone else, in lists of teams, and in copies saved before
+   * teams had a calendar.
+   */
+  calendar_token?: string | null
 }
 
 /**

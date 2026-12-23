@@ -80,6 +80,19 @@ enum Sport: int
         return self::Soccer === $this;
     }
 
+    /**
+     * How long a match is set aside for in a calendar, in minutes, from
+     * kick-off to the last whistle with its breaks. Nobody notes how long
+     * each match takes, so it is the usual for the sport.
+     */
+    public function matchMinutes(): int
+    {
+        return match ($this) {
+            self::Soccer => 120,
+            self::AmericanFootball => 180,
+        };
+    }
+
     /** What its knockout rounds are called, in a sentence. A feminine noun. */
     public function playoffsName(): string
     {

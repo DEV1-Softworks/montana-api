@@ -65,8 +65,9 @@ class TeamsController extends Controller
             'success' => true,
             'message' => 'Equipo creado correctamente.',
             // Read back, so values come out as the database keeps them
-            // (e.g. the foundation date with its time).
-            'data' => $team->refresh(),
+            // (e.g. the foundation date with its time). With its calendar's
+            // token, which its captain is told: none yet.
+            'data' => $team->refresh()->makeVisible('calendar_token'),
         ], $this->successStatus);
     }
 
@@ -116,12 +117,24 @@ class TeamsController extends Controller
         return response()->json(['success' => true, 'data' => $teams], $this->successStatus);
     }
 
+    /**
+     * A team, for anyone signed in. Its captain and its players are also
+     * told its calendar's token (calendar_token, null while it is off),
+     * which is theirs to add to their phones.
+     */
     public function getTeamById(int $id): JsonResponse
     {
         $team = Team::find($id);
 
         if (null === $team) {
             return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
+        }
+
+        /** @var User $user */
+        $user = Auth::user();
+
+        if ($team->isCaptainedOrPlayedBy($user)) {
+            $team->makeVisible('calendar_token');
         }
 
         return response()->json(['success' => true, 'data' => $team], $this->successStatus);

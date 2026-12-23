@@ -41,6 +41,22 @@ enum Stage: int
         return null;
     }
 
+    /**
+     * What a match of this stage is called: "Jornada 3" in the regular
+     * rounds, by its round, and the stage's name in the playoffs.
+     */
+    public function matchName(int $round): string
+    {
+        return match ($this) {
+            self::Regular => 'Jornada '.$round,
+            self::RoundOf16 => 'Octavos de final',
+            self::Quarterfinals => 'Cuartos de final',
+            self::Semifinals => 'Semifinales',
+            self::Final => 'Final',
+            self::ThirdPlace => 'Tercer lugar',
+        };
+    }
+
     /** How many teams play it, or null when that isn't set. */
     public function teams(): ?int
     {

@@ -35,9 +35,10 @@ class SportTest extends TestCase
             $sport->playoffsName(),
             $sport->scorersName(),
             $sport->hasCards(),
+            $sport->matchMinutes(),
         ];
 
-        $this->assertSame(['fútbol soccer', 'goles', 3, 1, 3, true, 'liguilla', 'goleadores', true], $rules(Sport::Soccer));
-        $this->assertSame(['fútbol americano', 'puntos', 2, 1, 1, false, 'postemporada', 'anotadores', false], $rules(Sport::AmericanFootball));
+        $this->assertSame(['fútbol soccer', 'goles', 3, 1, 3, true, 'liguilla', 'goleadores', true, 120], $rules(Sport::Soccer));
+        $this->assertSame(['fútbol americano', 'puntos', 2, 1, 1, false, 'postemporada', 'anotadores', false, 180], $rules(Sport::AmericanFootball));
     }
 }
