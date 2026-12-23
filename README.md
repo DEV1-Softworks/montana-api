@@ -74,12 +74,23 @@ In development, `MAIL_MAILER=log` (the default in `.env.example`) writes emails 
 
 ### Your own account
 
-A signed-in user changes their password and deletes their account themselves. Both ask for the password the account has, so a session left open on a phone isn't enough for either.
+A signed-in user changes their name, their email and their password, and deletes their account, themselves. A new email, a new password and deleting ask for the password the account has, so a session left open on a phone isn't enough for any of them.
 
-| Endpoint                       | What it takes                                   |
-|--------------------------------|-------------------------------------------------|
-| `PUT /api/v1/user/password`    | `current_password`, `password` and `c_password` |
-| `DELETE /api/v1/user`          | `password`, in the body                         |
+| Endpoint                       | What it takes                                                    |
+|--------------------------------|------------------------------------------------------------------|
+| `PUT /api/v1/user`             | `name` and `email`, and `current_password` when the email changes |
+| `PUT /api/v1/user/password`    | `current_password`, `password` and `c_password`                  |
+| `DELETE /api/v1/user`          | `password`, in the body                                          |
+
+Changing the name or the email:
+
+- `PUT /api/v1/user` takes both, as the account is to have them, and answers with the user under `data`, as `GET /api/v1/user` returns them, and "Datos actualizados correctamente.". Sending what the account already has changes nothing.
+- The name follows the rules of [signing up](#authentication) (up to 255 characters) and needs no password.
+- A new email needs `current_password`: it is what the user signs in with, and where a [forgotten password](#forgotten-passwords) is recovered. Without it the answer is `400` with "Escribe tu contraseña actual para cambiar tu correo electrónico." under `error.current_password`; a wrong one gets "La contraseña actual no es correcta.". Nothing changes then, the name neither.
+- An email written differently ("Ana@Example.com" for "ana@example.com") counts as a new one.
+- The email of another account, however it is written, gets `400` with "Ya hay una cuenta con este correo electrónico." under `error.email`. That is only told to someone who gave the right password. Disposable addresses are refused as on signing up; an account that already has one keeps it.
+- The change is immediate, and nothing is emailed to either address: the new one is not verified, as it isn't on signing up.
+- Every session stays signed in, since the password is the same. A [link to choose a password](#forgotten-passwords) emailed to the old address stops working, and the old address is free for a new account.
 
 Changing the password:
 
@@ -110,9 +121,9 @@ Deleting the account is for good:
 
 | Situation                                                        | Answer                                            |
 |------------------------------------------------------------------|---------------------------------------------------|
-| A 6th request to either endpoint in a minute, by the same user   | `429`, with `Retry-After` and a Spanish `message` |
+| A 6th request to these endpoints in a minute, by the same user   | `429`, with `Retry-After` and a Spanish `message` |
 
-That limit (`AppServiceProvider::PASSWORD_CHECKS_PER_MINUTE`) is shared by both endpoints and counts every request, right password or not, so neither can be used to guess it.
+That limit (`AppServiceProvider::PASSWORD_CHECKS_PER_MINUTE`) is shared by the three endpoints and counts every request, right password or not and a change of name too, so none can be used to guess it.
 
 A captain who wants to leave can [hand the team over](#handing-a-team-over) to one of its players first, instead of deleting it. There is no handing a league over to someone else yet: a responsible user who wants to leave has to delete it.
 
@@ -182,6 +193,7 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | POST   | `/api/v1/password/reset`              | No   |
 | POST   | `/api/v1/logout`                      | Yes  |
 | GET    | `/api/v1/user`                        | Yes  |
+| PUT    | `/api/v1/user`                        | Yes  |
 | DELETE | `/api/v1/user`                        | Yes  |
 | PUT    | `/api/v1/user/password`               | Yes  |
 | GET    | `/api/v1/user/profile`                | Yes  |
@@ -941,7 +953,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/password/reset`   | Anyone with the link | Choose the new password (`POST /password/reset`). If that account is signed in on the device, it signs in again and keeps its unsent changes; another account stays signed in |
 | `/app/`                 | Signed in  | Home: greeting (`GET /user`), then an "Avisos" card with what they have to find out first. A soccer player who has to miss a match for their cards is told so (`GET /user/suspensions`): the team, how many matches and why ("Suspensión: 1 partido · expulsión"), and the tournament, which opens its lists. A captain is told the same way of each player of their teams who misses the next match, by the player's name ("Se pierde el próximo partido de Team Rex en el torneo."). After those come the matches of the user's teams that were moved or postponed (`GET /user/moved-fixtures`): what changed ("Cambió de día y hora", or "Pospuesto"), where it is now ("Por reprogramar" while it is postponed) and where it was. Each notice has an "Entendido" button that puts it away on this device: a moved match comes back when it moves again, a suspension when the player is suspended again, and a suspension that is over goes away by itself. With nothing to tell, the card isn't there. Nobody in American football gets a notice of a suspension, player or captain: that sport has no cards. Below, the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
 | `/app/profile`          | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
-| `/app/account`          | Signed in  | The user's account, opened from "Tu cuenta" at home. "Cambiar contraseña" asks for the one they have and the new one twice (`PUT /user/password`); the device stays signed in, and the others are signed out. "Eliminar cuenta" says what goes and that it can't be undone, then asks for the password to confirm (`DELETE /user`). Afterwards nothing of the account stays on the device, and the welcome page says "Tu cuenta fue eliminada." Someone who captains teams or is responsible for leagues gets the list of them instead, each with a link, to delete them first; someone with changes still to be sent is asked to wait for them. Both need a connection: a password is never left waiting on the device |
+| `/app/account`          | Signed in  | The user's account, opened from "Tu cuenta" at home. "Tus datos" has the account's name and email (`PUT /user`): a new name is saved as it is, and a new email asks for the password first; afterwards it says which email signs in from then on, and the device keeps the account's saved data and unsent changes under it. "Cambiar contraseña" asks for the one they have and the new one twice (`PUT /user/password`); the device stays signed in, and the others are signed out. "Eliminar cuenta" says what goes and that it can't be undone, then asks for the password to confirm (`DELETE /user`). Afterwards nothing of the account stays on the device, and the welcome page says "Tu cuenta fue eliminada." Someone who captains teams or is responsible for leagues gets the list of them instead, each with a link, to delete them first; someone with changes still to be sent is asked to wait for them. All of it needs a connection: a password is never left waiting on the device |
 | `/app/teams/new`        | Signed in  | Create a team, which the user captains: its name, sport and foundation date (`POST /teams`), with or without signal |
 | `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. A match of a two-legged tie says which it is ("Semifinales, ida"). One still to be played that was moved says what changed and where it was ("Cambió de día. Antes: sábado, 16 de enero · 18:30"). The postponed ones are listed apart, under "Pospuestos", with the day they had: they are never the next match. Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. A soccer team with players who miss its next match for their cards lists them under "Suspendidos", each with how many matches and why ("1 partido · expulsión") and the tournament it is in, which opens its lists (`GET /teams/{id}/suspensions`); an American football team is never asked for them. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
 | `/app/teams/{id}/edit`  | The team's captain | Change a team's name, sport and foundation date (`PUT /teams/{id}`) or delete it, after confirming (`DELETE /teams/{id}`), with or without signal. Anyone else is told that only the captain can. The captain can also hand the team over (`PUT /teams/{id}/captain`): they pick the new captain among its players, by name, and confirm. That needs a connection and is never left waiting to be sent, and while other changes are waiting it asks to let them go first. Afterwards the screen says who captains the team now, and the team is no longer among the ones the user captains |
@@ -969,7 +981,7 @@ A visitor who opens a signed-in screen from a link, such as `/app/leagues/3`, is
 - **Writing:** changes go to a queue (the outbox) in IndexedDB first and are sent in the order they were made. A change that fails for lack of signal, or because the server had a temporary problem, is retried after 2, 5, 15, 30 and then every 60 seconds, as well as when the signal returns and when the app is reopened. When the API sends `Retry-After`, the app waits at least that long, up to 5 minutes. A change the API rejects (for example, a validation error) is set aside for the user to retry or discard. Each change carries an `Idempotency-Key` header that stays the same across retries, so the API never applies a change twice when a response was lost ([details](#retrying-writes-safely-idempotency-key)). If a retry arrives while the API is still processing an earlier attempt, the API answers `409` with `Retry-After`, and the app waits and tries again.
 - **Connectivity:** `navigator.onLine` is unreliable on weak signal, so the app decides from how its requests actually go, and while it thinks it is offline it checks `/up` every 15 seconds.
 - **Timeouts:** reads give up after 10 seconds and writes after 20, instead of hanging on a dead connection.
-- **Sessions:** the session survives restarts and works offline. Signing out works offline too; revoking the token waits in the queue. If the API rejects the token, queued changes are kept and sent once the same account signs in again. Signing in with a different account discards them, along with the data saved on the device.
+- **Sessions:** the session survives restarts and works offline. Signing out works offline too; revoking the token waits in the queue. If the API rejects the token, queued changes are kept and sent once the same account signs in again, also under an email it changed on another device: the app then asks the API who signed in (`GET /user`). Signing in with a different account discards them, along with the data saved on the device.
 - **Size:** the first download is kept under 100 KB gzip (CI enforces it), and the app uses system fonts.
 
 Signing in, creating an account and recovering a password need a connection.
