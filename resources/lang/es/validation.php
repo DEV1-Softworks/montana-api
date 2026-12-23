@@ -266,6 +266,7 @@ return [
         'address' => 'dirección',
         'latitude' => 'latitud',
         'longitude' => 'longitud',
+        'timezone' => 'zona horaria',
 
         // Tournaments
         'tournament_name' => 'nombre del torneo',

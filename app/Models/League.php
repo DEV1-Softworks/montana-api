@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\LeagueTimezone;
 use Database\Factories\LeagueFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -20,12 +21,19 @@ class League extends Model
         'address',
         'latitude',
         'longitude',
+        'timezone',
+    ];
+
+    // A league that doesn't say plays in the usual time zone.
+    protected $attributes = [
+        'timezone' => LeagueTimezone::DEFAULT->value,
     ];
 
     protected function casts(): array
     {
         return [
             'responsible_user_id' => 'integer',
+            'timezone' => LeagueTimezone::class,
         ];
     }
 

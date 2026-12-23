@@ -1,13 +1,13 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="T extends number | string">
 import { computed, useId } from 'vue'
 
-/** A labelled list to pick one code from; null until something is picked. */
-const model = defineModel<number | null>({ required: true })
+/** A labelled list to pick one code or name from; null until something is picked. */
+const model = defineModel<T | null>({ required: true })
 
 const props = withDefaults(
   defineProps<{
     label: string
-    options: readonly { value: number; label: string }[]
+    options: readonly { value: T; label: string }[]
     /** Shown while nothing is picked. */
     placeholder?: string
     error?: string

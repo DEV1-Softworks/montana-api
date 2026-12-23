@@ -82,6 +82,71 @@ describe('league changes for the outbox', () => {
   })
 })
 
+describe('a league’s time zone', () => {
+  const inTijuana = { ...sur, timezone: 'America/Tijuana' }
+
+  it('is sent with the league when it is known', () => {
+    expect(createLeague(inTijuana).body).toEqual(inTijuana)
+    expect(updateLeague(3, inTijuana).body).toEqual(inTijuana)
+  })
+
+  it('is left out when it isn’t, so the API keeps the one the league has', () => {
+    expect(createLeague(sur).body).not.toHaveProperty('timezone')
+    expect(updateLeague(3, { ...sur, timezone: undefined }).body).not.toHaveProperty('timezone')
+  })
+
+  it('shows on a league created or changed on this device, before it is sent', () => {
+    expect(
+      leaguesWithPendingChanges(
+        [ligaNorte],
+        [
+          queued(updateLeague(3, { ...ligaNorte, timezone: 'America/Cancun' })),
+          queued(createLeague(inTijuana)),
+        ],
+      ).map(({ league_name: name, timezone, pending }) => [name, timezone, pending]),
+    ).toEqual([
+      ['Liga Norte', 'America/Cancun', true],
+      ['Liga Sur', 'America/Tijuana', true],
+    ])
+  })
+
+  it('still reads a change queued before leagues had one', () => {
+    // As an older version of the app left it in the outbox.
+    expect(
+      leaguesWithPendingChanges(
+        [{ ...ligaNorte, timezone: 'America/Cancun' }],
+        [queued(updateLeague(3, sur))],
+      ),
+    ).toMatchObject([{ league_name: 'Liga Sur', timezone: 'America/Cancun', pending: true }])
+  })
+
+  it('ignores a change whose time zone is not text', () => {
+    const broken = { ...queued(updateLeague(3, sur)), body: { ...sur, timezone: 6 } }
+
+    expect(leaguesWithPendingChanges([ligaNorte], [broken])).toMatchObject([
+      { league_name: 'Liga Norte', pending: false },
+    ])
+  })
+
+  it('is kept in the saved league once the API accepts the change', async () => {
+    await writeCache(LEAGUES_KEY, [ligaNorte])
+
+    await updateSavedLeagues(
+      queued(updateLeague(3, { ...ligaNorte, timezone: 'America/Cancun' })),
+      {
+        success: true,
+      },
+    )
+    await expect(savedLeagues()).resolves.toEqual([{ ...ligaNorte, timezone: 'America/Cancun' }])
+
+    // A change that doesn't say leaves it as it was.
+    await updateSavedLeagues(queued(updateLeague(3, { ...sur })), { success: true })
+    await expect(savedLeagues()).resolves.toEqual([
+      { ...ligaNorte, ...sur, timezone: 'America/Cancun' },
+    ])
+  })
+})
+
 describe('the leagues with the changes waiting to be sent', () => {
   const norteListed = { ...ligaNorte, key: '3', pending: false }
 

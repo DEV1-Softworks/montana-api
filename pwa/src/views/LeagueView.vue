@@ -8,6 +8,7 @@ import {
   leaguesWithPendingChanges,
   leagueTournamentsKey,
 } from '@/api/leagues'
+import { timezoneName } from '@/api/timezones'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
 import { tournamentsWithPendingChanges, type ListedTournament } from '@/api/tournaments'
 import AppButton from '@/components/AppButton.vue'
@@ -80,6 +81,9 @@ function rulesUrl(tournament: ListedTournament): string | undefined {
         <p v-if="league.pending" class="muted">Por enviar</p>
         <p v-if="league.address">{{ league.address }}</p>
         <a v-if="map" :href="map" target="_blank" rel="noopener noreferrer">Ver en el mapa</a>
+        <p v-if="timezoneName(league.timezone)" class="muted">
+          Zona horaria: {{ timezoneName(league.timezone) }}
+        </p>
         <div v-if="canManage">
           <AppButton :to="{ name: 'league-edit', params: { id: leagueId } }" variant="secondary">
             Editar liga
