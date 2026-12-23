@@ -1,4 +1,5 @@
-import { request } from '@/lib/http'
+import { ApiError, request } from '@/lib/http'
+import { isRecord } from '@/lib/records'
 
 interface TokenResponse {
   success: boolean
@@ -69,6 +70,77 @@ export async function resetPassword(input: PasswordReset): Promise<void> {
       c_password: input.passwordConfirmation,
     },
   })
+}
+
+export interface PasswordChange {
+  /** The one the account has, which the API checks. */
+  currentPassword: string
+  password: string
+  passwordConfirmation: string
+}
+
+/**
+ * Changes the signed-in account's password. This session stays; the API
+ * ends the account's other ones. It needs a connection, like deleting the
+ * account: a password never waits in the outbox.
+ */
+export async function changePassword(token: string, input: PasswordChange): Promise<void> {
+  await request('/user/password', {
+    method: 'PUT',
+    token,
+    body: {
+      current_password: input.currentPassword,
+      password: input.password,
+      c_password: input.passwordConfirmation,
+    },
+  })
+}
+
+/**
+ * What an account has to let go of before it can be deleted: the teams it
+ * captains and the leagues it is responsible for, which are other
+ * people's too.
+ */
+export interface AccountHoldings {
+  teams: { id: number; team_name: string }[]
+  leagues: { id: number; league_name: string }[]
+}
+
+/**
+ * What the API said the account still runs, when it refused to delete it
+ * for that (a 409), or null for any other answer.
+ */
+export function accountHoldings(error: unknown): AccountHoldings | null {
+  if (!(error instanceof ApiError) || error.status !== 409 || !isRecord(error.body)) {
+    return null
+  }
+
+  const data = error.body.data
+
+  if (!isRecord(data) || !Array.isArray(data.teams) || !Array.isArray(data.leagues)) {
+    return null
+  }
+
+  return {
+    teams: data.teams.filter(
+      (team): team is AccountHoldings['teams'][number] =>
+        isRecord(team) && typeof team.id === 'number' && typeof team.team_name === 'string',
+    ),
+    leagues: data.leagues.filter(
+      (league): league is AccountHoldings['leagues'][number] =>
+        isRecord(league) && typeof league.id === 'number' && typeof league.league_name === 'string',
+    ),
+  }
+}
+
+/**
+ * Deletes the signed-in account for good, with its profile, its place in
+ * its teams and what was noted of it in matches. The API asks for the
+ * password, and refuses while the account captains a team or is
+ * responsible for a league (see accountHoldings).
+ */
+export async function deleteAccount(token: string, password: string): Promise<void> {
+  await request('/user', { method: 'DELETE', token, body: { password } })
 }
 
 /** API path that revokes the token used to call it. */

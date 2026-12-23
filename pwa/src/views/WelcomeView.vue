@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
 
 const features = [
   {
@@ -19,6 +23,9 @@ const features = [
 
 <template>
   <section class="page">
+    <!-- For whoever just deleted theirs, so they know it went through. -->
+    <AppAlert v-if="auth.accountDeleted" tone="success">Tu cuenta fue eliminada.</AppAlert>
+
     <header class="hero">
       <p class="hero__brand">Montana</p>
       <h1 class="hero__title">Tu liga de flag football, en tu teléfono.</h1>

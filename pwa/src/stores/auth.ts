@@ -27,6 +27,8 @@ export const useAuthStore = defineStore('auth', () => {
   const deviceId = ref('')
   /** The API rejected the saved token; the user must sign in again. */
   const sessionExpired = ref(false)
+  /** The account that was signed in here was just deleted, at its owner's request. */
+  const accountDeleted = ref(false)
 
   const isAuthenticated = computed(() => token.value !== null)
 
@@ -62,6 +64,7 @@ export const useAuthStore = defineStore('auth', () => {
     await kvSet(TOKEN_KEY, newToken)
     token.value = newToken
     sessionExpired.value = false
+    accountDeleted.value = false
     void requestPersistentStorage()
     // Changes queued before the session expired can go out now.
     void flush()
@@ -87,6 +90,30 @@ export const useAuthStore = defineStore('auth', () => {
     if (token.value !== null && (await kvGet<string>(ACCOUNT_KEY)) === accountKey(input.email)) {
       await expireSession()
     }
+  }
+
+  /**
+   * Change the password of the account signed in here, which stays signed
+   * in. The API ends its sessions on other devices.
+   */
+  async function changePassword(input: authApi.PasswordChange): Promise<void> {
+    await authApi.changePassword(token.value ?? '', input)
+  }
+
+  /**
+   * Delete the account signed in here, for good. Once the API has, nothing
+   * of it stays on the device: there is no session left to revoke, and its
+   * saved data and unsent changes are nobody's.
+   */
+  async function deleteAccount(password: string): Promise<void> {
+    await authApi.deleteAccount(token.value ?? '', password)
+
+    accountDeleted.value = true
+    token.value = null
+    await kvDelete(TOKEN_KEY)
+    await kvDelete(ACCOUNT_KEY)
+    await discardUserChanges()
+    await clearCache()
   }
 
   /**
@@ -126,11 +153,14 @@ export const useAuthStore = defineStore('auth', () => {
     token,
     deviceId,
     sessionExpired,
+    accountDeleted,
     isAuthenticated,
     restore,
     login,
     register,
     resetPassword,
+    changePassword,
+    deleteAccount,
     logout,
     expireSession,
   }

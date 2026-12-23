@@ -72,6 +72,50 @@ Authorization: Bearer <access_token>
 
 In development, `MAIL_MAILER=log` (the default in `.env.example`) writes emails to `storage/logs/laravel.log`, where the link can be copied from. See [Deployment](#deployment) for sending them.
 
+### Your own account
+
+A signed-in user changes their password and deletes their account themselves. Both ask for the password the account has, so a session left open on a phone isn't enough for either.
+
+| Endpoint                       | What it takes                                   |
+|--------------------------------|-------------------------------------------------|
+| `PUT /api/v1/user/password`    | `current_password`, `password` and `c_password` |
+| `DELETE /api/v1/user`          | `password`, in the body                         |
+
+Changing the password:
+
+- The new one follows the rules of [signing up](#authentication), and can't be the one the account has ("La contraseña nueva debe ser distinta de la actual.").
+- The session that asked stays signed in. Every other session of the account ends, and so does a [link to choose a password](#forgotten-passwords) that was emailed before.
+- A wrong `current_password` gets `400` with "La contraseña actual no es correcta." under `error.current_password`.
+
+Deleting the account is for good:
+
+- It takes everything that is the user's alone: their profile, their place in the teams they play on (the ones they left too), the goals, points and cards [noted for them](#scorers-and-cards) in matches, and their sessions. The matches, their results and what was noted of other players stay.
+- Their [suspensions](#suspensions) go with their cards, so they leave those lists.
+- A user who captains a team or is responsible for a league can't delete their account yet: those are other people's too, and would be left with nobody to run them. They get `409` with what to delete first, and nothing is deleted:
+
+  ```json
+  {
+    "success": false,
+    "message": "Antes de eliminar tu cuenta, elimina los equipos que capitaneas.",
+    "data": {
+      "teams": [{ "id": 7, "team_name": "Team Rex" }],
+      "leagues": []
+    }
+  }
+  ```
+
+- Teams and leagues they deleted before don't hold them. A deleted team keeps its matches in its tournaments, as always.
+- A wrong `password` gets `400` with "La contraseña no es correcta." under `error.password`.
+- Afterwards the email is free: signing up with it again makes a new account, with nothing of the old one.
+
+| Situation                                                        | Answer                                            |
+|------------------------------------------------------------------|---------------------------------------------------|
+| A 6th request to either endpoint in a minute, by the same user   | `429`, with `Retry-After` and a Spanish `message` |
+
+That limit (`AppServiceProvider::PASSWORD_CHECKS_PER_MINUTE`) is shared by both endpoints and counts every request, right password or not, so neither can be used to guess it.
+
+There is no handing a team or a league over to someone else yet: a captain or a responsible user who wants to leave has to delete them.
+
 ### Security headers
 
 Every response Laravel sends carries these (`App\Http\Middleware\SecurityHeaders`), errors and the maintenance page included. A response that already has one of them keeps its own.
@@ -138,6 +182,8 @@ The implementation is `App\Http\Middleware\HandleIdempotencyKey` (route alias `i
 | POST   | `/api/v1/password/reset`              | No   |
 | POST   | `/api/v1/logout`                      | Yes  |
 | GET    | `/api/v1/user`                        | Yes  |
+| DELETE | `/api/v1/user`                        | Yes  |
+| PUT    | `/api/v1/user/password`               | Yes  |
 | GET    | `/api/v1/user/profile`                | Yes  |
 | GET    | `/api/v1/user/teams`                  | Yes  |
 | GET    | `/api/v1/user/moved-fixtures`         | Yes  |
@@ -877,6 +923,7 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/password/reset`   | Anyone with the link | Choose the new password (`POST /password/reset`). If that account is signed in on the device, it signs in again and keeps its unsent changes; another account stays signed in |
 | `/app/`                 | Signed in  | Home: greeting (`GET /user`), then an "Avisos" card with what they have to find out first. A soccer player who has to miss a match for their cards is told so (`GET /user/suspensions`): the team, how many matches and why ("Suspensión: 1 partido · expulsión"), and the tournament, which opens its lists. A captain is told the same way of each player of their teams who misses the next match, by the player's name ("Se pierde el próximo partido de Team Rex en el torneo."). After those come the matches of the user's teams that were moved or postponed (`GET /user/moved-fixtures`): what changed ("Cambió de día y hora", or "Pospuesto"), where it is now ("Por reprogramar" while it is postponed) and where it was. Each notice has an "Entendido" button that puts it away on this device: a moved match comes back when it moves again, a suspension when the player is suspended again, and a suspension that is over goes away by itself. With nothing to tell, the card isn't there. Nobody in American football gets a notice of a suspension, player or captain: that sport has no cards. Below, the teams the user captains (`GET /teams`), the teams they play on (`GET /user/teams`) and the leagues (`GET /leagues`). Each team and league opens its page. A team or league being created or changed shows as "Por enviar" until the API has it. Users without a profile are asked to complete it; the others can edit it |
 | `/app/profile`          | Signed in  | The user's profile: names, birth date, phone, gender, blood type and state (`POST /user/profile`), with or without signal. It opens filled in with the saved profile, and home shows a profile waiting to be sent as "Por enviar" |
+| `/app/account`          | Signed in  | The user's account, opened from "Tu cuenta" at home. "Cambiar contraseña" asks for the one they have and the new one twice (`PUT /user/password`); the device stays signed in, and the others are signed out. "Eliminar cuenta" says what goes and that it can't be undone, then asks for the password to confirm (`DELETE /user`). Afterwards nothing of the account stays on the device, and the welcome page says "Tu cuenta fue eliminada." Someone who captains teams or is responsible for leagues gets the list of them instead, each with a link, to delete them first; someone with changes still to be sent is asked to wait for them. Both need a connection: a password is never left waiting on the device |
 | `/app/teams/new`        | Signed in  | Create a team, which the user captains: its name, sport and foundation date (`POST /teams`), with or without signal |
 | `/app/teams/{id}`       | Signed in  | A team: its sport, foundation date and its players by name, in alphabetical order (`GET /teams/{id}` and `GET /teams/{id}/members`). Only the captain and the team's players see the players. Above them are the team's matches in all its tournaments (`GET /teams/{id}/fixtures`), for anyone signed in: the next one with its day, time and field, then three of the ones after it and three of the ones behind it, with how each went for the team ("Victoria", "Empate", "Derrota") or "Falta el resultado", and a button to see the rest. A match of a two-legged tie says which it is ("Semifinales, ida"). One still to be played that was moved says what changed and where it was ("Cambió de día. Antes: sábado, 16 de enero · 18:30"). The postponed ones are listed apart, under "Pospuestos", with the day they had: they are never the next match. Each opens its tournament's schedule. Only the API lists them, so the screen says when changes to matches are waiting to be sent, and refreshes once they are. A soccer team with players who miss its next match for their cards lists them under "Suspendidos", each with how many matches and why ("1 partido · expulsión") and the tournament it is in, which opens its lists (`GET /teams/{id}/suspensions`); an American football team is never asked for them. The captain can add a player found by their email (`POST /users/lookup`, which needs a connection, then `POST /teams/members/add`) and remove one, and a player can leave the team (`POST /teams/members/drop`). Adding and removing work with or without signal: a player waiting to be added shows as "Por enviar". The captain can also edit the team from here |
 | `/app/teams/{id}/edit`  | The team's captain | Change a team's name, sport and foundation date (`PUT /teams/{id}`) or delete it, after confirming (`DELETE /teams/{id}`), with or without signal. Anyone else is told that only the captain can |

@@ -37,6 +37,13 @@ class AppServiceProvider extends ServiceProvider
     public const PASSWORD_LINKS_PER_EMAIL_PER_HOUR = 5;
 
     /**
+     * Times in a minute that a signed-in user may be asked for the password
+     * they have, to change it or to delete their account: enough for someone
+     * mistyping it, too few for whoever found a phone signed in to guess it.
+     */
+    public const PASSWORD_CHECKS_PER_MINUTE = 5;
+
+    /**
      * Register any application services.
      */
     public function register(): void
@@ -68,6 +75,15 @@ class AppServiceProvider extends ServiceProvider
                 ->response(fn (Request $request, array $headers) => response()->json([
                     'success' => false,
                     'message' => 'Demasiados intentos de inicio de sesión. Espera un minuto e inténtalo de nuevo.',
+                ], 429, $headers));
+        });
+
+        RateLimiter::for('password-check', function (Request $request) {
+            return Limit::perMinute(self::PASSWORD_CHECKS_PER_MINUTE)
+                ->by('password-check:'.($request->user()?->id ?: $request->ip()))
+                ->response(fn (Request $request, array $headers) => response()->json([
+                    'success' => false,
+                    'message' => 'Demasiados intentos. Espera un minuto e inténtalo de nuevo.',
                 ], 429, $headers));
         });
 

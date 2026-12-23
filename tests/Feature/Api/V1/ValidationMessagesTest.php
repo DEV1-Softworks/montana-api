@@ -44,6 +44,14 @@ class ValidationMessagesTest extends TestCase
                 'password' => 'El campo contraseña es obligatorio.',
                 'device_id' => 'El campo dispositivo es obligatorio.',
             ]],
+            'change password' => ['PUT', '/api/v1/user/password', [
+                'current_password' => 'El campo contraseña actual es obligatorio.',
+                'password' => 'El campo contraseña es obligatorio.',
+                'c_password' => 'El campo confirmación de contraseña es obligatorio.',
+            ]],
+            'delete account' => ['DELETE', '/api/v1/user', [
+                'password' => 'El campo contraseña es obligatorio.',
+            ]],
             'user lookup' => ['POST', '/api/v1/users/lookup', [
                 'email' => 'El campo correo electrónico es obligatorio.',
             ]],

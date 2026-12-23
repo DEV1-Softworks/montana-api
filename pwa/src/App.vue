@@ -10,12 +10,13 @@ const route = useRoute()
 const router = useRouter()
 
 // Leave signed-in screens as soon as the session ends: the user signed out,
-// or the API rejected the saved token.
+// or the API rejected the saved token. Someone who deleted their account
+// has nothing to sign in to, so they go where visitors start.
 watch(
   () => auth.isAuthenticated,
   (signedIn) => {
     if (!signedIn && route.meta.requiresAuth) {
-      void router.replace({ name: 'login' })
+      void router.replace({ name: auth.accountDeleted ? 'welcome' : 'login' })
     }
   },
 )
