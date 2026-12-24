@@ -11,6 +11,22 @@ use Illuminate\Support\Str;
 class AppServiceProvider extends ServiceProvider
 {
     /**
+     * Requests in a minute for one signed-in user, on all their devices.
+     * The web app asks for up to 7 things to draw a screen, and sends in a
+     * row what was saved without signal, so this leaves room for someone
+     * moving fast between screens. What is worth guarding more closely has
+     * a smaller limit of its own, below.
+     */
+    public const API_REQUESTS_PER_MINUTE = 300;
+
+    /**
+     * Requests in a minute from one IP address without a session: signing
+     * in, registering, a public link or a team's calendar, which take a
+     * request or two each.
+     */
+    public const GUEST_API_REQUESTS_PER_MINUTE = 60;
+
+    /**
      * Looking someone up by email tells whether that email has an account.
      * People type each email, so this is plenty for them, and it keeps
      * scripts from checking lists of emails.
@@ -65,7 +81,16 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         RateLimiter::for('api', function (Request $request) {
-            return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
+            $user = $request->user();
+
+            $limit = null === $user
+                ? Limit::perMinute(self::GUEST_API_REQUESTS_PER_MINUTE)->by('ip:'.$request->ip())
+                : Limit::perMinute(self::API_REQUESTS_PER_MINUTE)->by('user:'.$user->getAuthIdentifier());
+
+            return $limit->response(fn (Request $request, array $headers) => response()->json([
+                'success' => false,
+                'message' => 'Hiciste demasiadas solicitudes. Espera un minuto e inténtalo de nuevo.',
+            ], 429, $headers));
         });
 
         RateLimiter::for('user-lookup', function (Request $request) {
