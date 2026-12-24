@@ -298,7 +298,7 @@ class TeamsTest extends TestCase
     {
         return [
             'none' => [null, 'El campo deporte es obligatorio.'],
-            'one that does not exist' => [3, 'El valor del campo deporte no es válido.'],
+            'one that does not exist' => [4, 'El valor del campo deporte no es válido.'],
             'a name' => ['soccer', 'El campo deporte debe ser un número entero.'],
         ];
     }

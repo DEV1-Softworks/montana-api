@@ -104,8 +104,10 @@ function rulesUrl(tournament: ListedTournament): string | undefined {
           <p v-if="tournament.description">{{ tournament.description }}</p>
           <TournamentFacts
             :sport="tournament.sport"
+            :branch="tournament.branch"
             :start-date="tournament.start_date"
             :format="tournament.format"
+            :group-count="tournament.group_count"
           />
           <a
             v-if="rulesUrl(tournament)"

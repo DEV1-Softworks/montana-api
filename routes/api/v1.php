@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\V1\Tournaments\PublicLinkController;
 use App\Http\Controllers\Api\V1\Tournaments\ResultController;
 use App\Http\Controllers\Api\V1\Tournaments\StandingsController;
 use App\Http\Controllers\Api\V1\Tournaments\TournamentController;
+use App\Http\Controllers\Api\V1\Tournaments\TournamentGroupController;
 use App\Http\Controllers\Api\V1\Tournaments\TournamentTeamController;
 use App\Http\Controllers\Api\V1\Users\AccountController;
 use App\Http\Controllers\Api\V1\Users\PasswordController;
@@ -137,6 +138,13 @@ Route::middleware(['auth:sanctum', 'idempotent'])->group(function () {
     Route::delete('tournaments/{id}/teams/{teamId}', [TournamentTeamController::class, 'removeTeam'])
         ->whereNumber(['id', 'teamId'])
         ->name('tournaments.teams.destroy');
+
+    // The groups of a tournament that has more than one: the draw, and a
+    // team's move to another.
+    Route::put('tournaments/{id}/groups', [TournamentGroupController::class, 'drawGroups'])->whereNumber('id')->name('tournaments.groups.update');
+    Route::put('tournaments/{id}/teams/{teamId}/group', [TournamentGroupController::class, 'updateTeamGroup'])
+        ->whereNumber(['id', 'teamId'])
+        ->name('tournaments.teams.group.update');
 
     Route::get('tournaments/{id}/fixtures', [FixtureController::class, 'getFixtures'])->whereNumber('id')->name('tournaments.fixtures.index');
     Route::post('tournaments/{id}/fixtures', [FixtureController::class, 'generateFixtures'])->whereNumber('id')->name('tournaments.fixtures.store');

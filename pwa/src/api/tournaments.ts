@@ -21,6 +21,16 @@ export interface TournamentFields {
   /** A code from tournamentFormats. */
   format: number
   /**
+   * A code from branches. Left out, the API keeps the one the tournament
+   * has, or leaves a new one without.
+   */
+  branch?: number
+  /**
+   * How many groups it is played in (see groups). Left out, the API keeps
+   * what the tournament has, or gives a new one a single group.
+   */
+  group_count?: number
+  /**
    * How many yellow cards suspend a player, or null for none (see
    * suspensions). Only said for a sport with cards: left out, the API
    * keeps the one the tournament has, or gives a new one the usual.
@@ -37,6 +47,8 @@ function plain(fields: TournamentFields): TournamentFields {
     rules_url: fields.rules_url,
     start_date: fields.start_date,
     format: fields.format,
+    ...(fields.branch !== undefined && { branch: fields.branch }),
+    ...(fields.group_count !== undefined && { group_count: fields.group_count }),
     ...(fields.yellow_card_limit !== undefined && { yellow_card_limit: fields.yellow_card_limit }),
   }
 }
@@ -165,7 +177,10 @@ function isFields(value: unknown): value is TournamentFields {
     typeof value.rules_url === 'string' &&
     typeof value.start_date === 'string' &&
     typeof value.format === 'number' &&
-    // Changes queued before there was a limit don't say.
+    // Changes queued before there were branches or groups don't say.
+    (value.branch === undefined || typeof value.branch === 'number') &&
+    (value.group_count === undefined || typeof value.group_count === 'number') &&
+    // Nor do the ones queued before there was a limit.
     (value.yellow_card_limit === undefined ||
       value.yellow_card_limit === null ||
       typeof value.yellow_card_limit === 'number')
@@ -240,9 +255,12 @@ function tournamentChange(entry: OutboxEntry): TournamentChange | null {
 
 export interface ListedTournament extends Omit<
   Tournament,
-  'id' | 'league_id' | 'sport' | 'public_token' | 'public_suspensions'
+  'id' | 'league_id' | 'sport' | 'branch' | 'group_count' | 'public_token' | 'public_suspensions'
 > {
   sport: number
+  /** Null while it has none. */
+  branch: number | null
+  group_count: number
   /** Null while it isn't shared, and from the moment its link is turned off on this device. */
   public_token: string | null
   /**
@@ -281,6 +299,9 @@ export function tournamentsWithPendingChanges(
         id: tournament.id,
         tournament_name: tournament.tournament_name,
         sport: tournament.sport ?? SOCCER,
+        // Missing from copies saved before the API sent them.
+        branch: tournament.branch ?? null,
+        group_count: tournament.group_count ?? 1,
         description: tournament.description,
         rules_url: tournament.rules_url,
         // Missing from copies saved before the API sent them.
@@ -306,6 +327,8 @@ export function tournamentsWithPendingChanges(
 
     if (change.kind === 'create') {
       listed.set(entry.id, {
+        branch: null,
+        group_count: 1,
         ...limitAfter(change.fields),
         key: entry.id,
         public_token: null,

@@ -11,6 +11,7 @@ import {
   rounds,
   whenAndWhere,
 } from '@/api/fixtures'
+import { groupLabel } from '@/api/groups'
 import { fetchPublicTournament, publicTournamentKey } from '@/api/publicTournament'
 import { sportRules } from '@/api/sports'
 import { suspensionRule } from '@/api/suspensions'
@@ -97,8 +98,10 @@ const rule = computed(() => (tournament.value ? suspensionRule(tournament.value)
           <p v-if="tournament.description">{{ tournament.description }}</p>
           <TournamentFacts
             :sport="tournament.sport"
+            :branch="tournament.branch"
             :start-date="tournament.start_date"
             :format="tournament.format"
+            :group-count="tournament.group_count"
           />
           <p v-if="rule" class="muted">{{ rule }}</p>
           <p v-if="keepsSuspended" class="muted">
@@ -150,7 +153,11 @@ const rule = computed(() => (tournament.value ? suspensionRule(tournament.value)
                 {{ aggregateSummary(fixture, fixtures) }}
               </p>
               <p class="muted">
-                {{ [legName(fixture), whenAndWhere(fixture)].filter(Boolean).join(' · ') }}
+                {{
+                  [groupLabel(fixture), legName(fixture), whenAndWhere(fixture)]
+                    .filter(Boolean)
+                    .join(' · ')
+                }}
               </p>
               <p v-if="moveNotice(fixture)" class="moved-note">{{ moveNotice(fixture) }}</p>
             </li>

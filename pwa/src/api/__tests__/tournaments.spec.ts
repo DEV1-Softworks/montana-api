@@ -120,6 +120,8 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
         id: 11,
         tournament_name: 'Apertura 2027',
         sport: 1,
+        branch: 1,
+        group_count: 1,
         description: 'Torneo de 8 jornadas.',
         rules_url: 'https://example.com/reglamento.pdf',
         start_date: '2027-01-16',
@@ -207,6 +209,9 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
       expect.objectContaining({ key: '11', pending: false }),
       {
         ...clausura,
+        // Neither was said: no branch, and one group.
+        branch: null,
+        group_count: 1,
         // American football has no cards, so nothing to count.
         yellow_card_limit: null,
         key: creation.id,
@@ -225,6 +230,9 @@ describe('a league’s tournaments with the changes waiting to be sent', () => {
     expect(tournamentsWithPendingChanges([torneoApertura], [change], 3)).toEqual([
       {
         ...clausura,
+        // Neither was said: it keeps its own.
+        branch: 1,
+        group_count: 1,
         // It had a limit as a soccer tournament: American football has none.
         yellow_card_limit: null,
         key: '11',

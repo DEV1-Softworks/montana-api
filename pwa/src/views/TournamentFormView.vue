@@ -17,6 +17,8 @@ import {
 } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
 import { knownCode } from '@/api/profileCodes'
+import { branchesOf } from '@/api/branches'
+import { GROUP_COUNTS, groupCount } from '@/api/groups'
 import { sportName, sportRules, SPORTS } from '@/api/sports'
 import {
   DEFAULT_YELLOW_CARD_LIMIT,
@@ -148,6 +150,10 @@ const form = reactive({
   description: '',
   startDate: '',
   format: null as number | null,
+  /** A code from branches, of the ones its sport has. */
+  branch: null as number | null,
+  /** A choice from GROUP_COUNTS: one group unless the user says otherwise. */
+  groups: 1 as number | null,
   rulesUrl: '',
   /** A choice from YELLOW_CARD_LIMITS. Only asked for in a sport with cards. */
   limit: DEFAULT_YELLOW_CARD_LIMIT as number | null,
@@ -172,6 +178,8 @@ watch(
     form.description = current.description
     form.startDate = current.start_date ?? ''
     form.format = knownCode(TOURNAMENT_FORMATS, current.format)
+    form.branch = knownCode(branchesOf(current.sport), current.branch)
+    form.groups = knownCode(GROUP_COUNTS, groupCount(current))
     form.rulesUrl = current.rules_url
     form.limit = limitChoice(current)
   },
@@ -190,6 +198,31 @@ const hasCards = computed(
   () => chosenSport.value !== null && sportRules(chosenSport.value).hasCards,
 )
 
+/**
+ * The branches the tournament can be of: its sport's, less the ones a team
+ * already in it isn't of, since the API refuses those. A team that never
+ * said its branch fits any. None, when its teams are of several.
+ */
+const branchOptions = computed(() => {
+  const playing = tournamentTeamsWithPendingChanges(
+    teams?.data.value ?? [],
+    pendingEntries.value,
+    tournamentId ?? 0,
+  ).flatMap((team) => (typeof team.branch === 'number' ? [team.branch] : []))
+
+  return branchesOf(chosenSport.value).filter(({ value }) =>
+    playing.every((branch) => branch === value),
+  )
+})
+
+// A branch the new sport doesn't have, or that stopped fitting the teams
+// once they loaded, is no longer chosen.
+watch(branchOptions, (options) => {
+  if (!options.some(({ value }) => value === form.branch)) {
+    form.branch = null
+  }
+})
+
 // Found out after the user changed them: back to what they have to be.
 watch(hasTeams, (settled) => {
   if (settled && tournament.value) {
@@ -201,6 +234,7 @@ watch(isScheduled, (scheduled) => {
   if (scheduled && tournament.value) {
     form.startDate = tournament.value.start_date ?? ''
     form.format = knownCode(TOURNAMENT_FORMATS, tournament.value.format)
+    form.groups = knownCode(GROUP_COUNTS, groupCount(tournament.value))
   }
 })
 
@@ -278,6 +312,19 @@ function validated(): TournamentFields | null {
     errors.format = 'Elige el formato del torneo.'
   }
 
+  const branch = knownCode(branchOptions.value, form.branch)
+
+  // With teams of several branches there is none to choose: it stays as it is.
+  if (branch === null && branchOptions.value.length > 0) {
+    errors.branch = 'Elige la rama del torneo.'
+  }
+
+  const groups = knownCode(GROUP_COUNTS, form.groups)
+
+  if (groups === null) {
+    errors.groups = 'Elige en cuántos grupos se juega.'
+  }
+
   if (form.rulesUrl === '') {
     errors.rulesUrl = 'Escribe el enlace al reglamento.'
   } else if (!isHttpsUrl(form.rulesUrl)) {
@@ -294,7 +341,7 @@ function validated(): TournamentFields | null {
 
   fieldErrors.value = errors
 
-  if (sport === null || format === null || Object.keys(errors).length > 0) {
+  if (sport === null || format === null || groups === null || Object.keys(errors).length > 0) {
     return null
   }
 
@@ -305,6 +352,8 @@ function validated(): TournamentFields | null {
     rules_url: form.rulesUrl,
     start_date: form.startDate,
     format,
+    ...(branch !== null && { branch }),
+    group_count: groups,
     // Only a sport with cards has a limit: for any other, nothing is sent.
     ...(sportRules(sport).hasCards &&
       (limitChosen.value || !limitUnknown.value) && {
@@ -324,6 +373,9 @@ function isUnchanged(fields: TournamentFields): boolean {
     current.rules_url === fields.rules_url &&
     current.start_date === fields.start_date &&
     current.format === fields.format &&
+    // Nothing is sent of a branch that can't be chosen.
+    (fields.branch === undefined || current.branch === fields.branch) &&
+    groupCount(current) === fields.group_count &&
     // Nothing is sent of it in a sport without cards, nor of one not known.
     (fields.yellow_card_limit === undefined ||
       current.yellow_card_limit === fields.yellow_card_limit)
@@ -439,6 +491,19 @@ async function remove(): Promise<void> {
           required
           :error="fieldErrors.sport"
         />
+        <AppSelectField
+          v-if="branchOptions.length > 0"
+          v-model="form.branch"
+          label="Rama"
+          :options="branchOptions"
+          hint="Solo entran al torneo equipos de esta rama."
+          required
+          :error="fieldErrors.branch"
+        />
+        <p v-else class="muted">
+          El torneo tiene equipos de distintas ramas. Para elegir su rama, quita antes los que no
+          sean de ella.
+        </p>
         <AppTextField
           v-model="form.description"
           label="Descripción"
@@ -447,12 +512,16 @@ async function remove(): Promise<void> {
           :error="fieldErrors.description"
         />
         <div v-if="isScheduled && tournament">
-          <TournamentFacts :start-date="tournament.start_date" :format="tournament.format" />
+          <TournamentFacts
+            :start-date="tournament.start_date"
+            :format="tournament.format"
+            :group-count="tournament.group_count"
+          />
           <p class="muted">
             {{
               hasResults(schedule)
-                ? 'Ya hay resultados, así que la fecha de inicio y el formato no se pueden cambiar.'
-                : 'Para cambiar la fecha de inicio o el formato, elimina antes los partidos.'
+                ? 'Ya hay resultados, así que la fecha de inicio, el formato y los grupos no se pueden cambiar.'
+                : 'Para cambiar la fecha de inicio, el formato o los grupos, elimina antes los partidos.'
             }}
           </p>
         </div>
@@ -470,6 +539,14 @@ async function remove(): Promise<void> {
             :options="TOURNAMENT_FORMATS"
             required
             :error="fieldErrors.format"
+          />
+          <AppSelectField
+            v-model="form.groups"
+            label="Grupos"
+            :options="GROUP_COUNTS"
+            hint="Con un solo grupo, todos juegan contra todos. Con más, cada equipo juega contra los de su grupo: Montana los sortea y después puedes mover equipos."
+            required
+            :error="fieldErrors.groups"
           />
         </template>
         <AppSelectField

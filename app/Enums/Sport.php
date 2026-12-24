@@ -12,12 +12,33 @@ enum Sport: int
 
     case AmericanFootball = 2;
 
+    /**
+     * Without tackling: a play ends when a rival pulls the flag off the
+     * belt of whoever has the ball. It is counted as American football is.
+     */
+    case FlagFootball = 3;
+
+    /**
+     * The branches its teams and tournaments can be of. Only flag football
+     * is played by men and women on one team.
+     *
+     * @return list<Branch>
+     */
+    public function branches(): array
+    {
+        return match ($this) {
+            self::Soccer, self::AmericanFootball => [Branch::Male, Branch::Female],
+            self::FlagFootball => [Branch::Male, Branch::Female, Branch::Mixed],
+        };
+    }
+
     /** Its name in a sentence. */
     public function label(): string
     {
         return match ($this) {
             self::Soccer => 'fútbol soccer',
             self::AmericanFootball => 'fútbol americano',
+            self::FlagFootball => 'flag football',
         };
     }
 
@@ -26,7 +47,7 @@ enum Sport: int
     {
         return match ($this) {
             self::Soccer => 'goles',
-            self::AmericanFootball => 'puntos',
+            self::AmericanFootball, self::FlagFootball => 'puntos',
         };
     }
 
@@ -35,7 +56,7 @@ enum Sport: int
     {
         return match ($this) {
             self::Soccer => 'goleadores',
-            self::AmericanFootball => 'anotadores',
+            self::AmericanFootball, self::FlagFootball => 'anotadores',
         };
     }
 
@@ -46,14 +67,14 @@ enum Sport: int
     }
 
     /**
-     * What a win is worth in the standings. In American football a draw
-     * counts as half a win, as its tables are ranked.
+     * What a win is worth in the standings. In American and flag football
+     * a draw counts as half a win, as their tables are ranked.
      */
     public function pointsForWin(): int
     {
         return match ($this) {
             self::Soccer => 3,
-            self::AmericanFootball => 2,
+            self::AmericanFootball, self::FlagFootball => 2,
         };
     }
 
@@ -67,7 +88,7 @@ enum Sport: int
     {
         return match ($this) {
             self::Soccer => 3,
-            self::AmericanFootball => 1,
+            self::AmericanFootball, self::FlagFootball => 1,
         };
     }
 
@@ -90,6 +111,7 @@ enum Sport: int
         return match ($this) {
             self::Soccer => 120,
             self::AmericanFootball => 180,
+            self::FlagFootball => 90,
         };
     }
 
@@ -98,7 +120,7 @@ enum Sport: int
     {
         return match ($this) {
             self::Soccer => 'liguilla',
-            self::AmericanFootball => 'postemporada',
+            self::AmericanFootball, self::FlagFootball => 'postemporada',
         };
     }
 }

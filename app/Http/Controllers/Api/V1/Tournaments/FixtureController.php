@@ -7,6 +7,7 @@ use App\Models\Fixture;
 use App\Models\Team;
 use App\Models\Tournament;
 use App\Models\User;
+use App\Support\GroupDraw;
 use App\Support\RoundRobin;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -35,6 +36,12 @@ class FixtureController extends Controller
 
     private const TOO_FEW_TEAMS_MESSAGE = 'El torneo necesita al menos dos equipos para crear los partidos.';
 
+    /** With how many teams, and for how many groups. */
+    private const TOO_FEW_TEAMS_FOR_GROUPS_MESSAGE = 'El torneo necesita al menos %d equipos para jugarse en %d grupos: dos por grupo.';
+
+    /** With the name of a group that is short of teams. */
+    private const TOO_FEW_TEAMS_IN_A_GROUP_MESSAGE = 'Cada grupo necesita al menos dos equipos. Mueve un equipo al %s.';
+
     private const HAS_RESULT_MESSAGE = 'El partido ya tiene resultado. Quítalo para poder posponerlo.';
 
     private const HAS_RESULTS_MESSAGE = 'Ya hay resultados registrados. Quítalos para poder eliminar los partidos.';
@@ -61,6 +68,10 @@ class FixtureController extends Controller
      * returns it. Who plays whom, and when, is drawn at random. When there
      * is a schedule already it stays as it is, so asking from two phones
      * never shows an error, or undoes a match someone has since moved.
+     *
+     * In a tournament with groups each team plays the others of its own,
+     * and every group plays its rounds on the same days. The teams that
+     * have no group by then are drawn into one first.
      */
     public function generateFixtures(int $id): JsonResponse
     {
@@ -231,22 +242,38 @@ class FixtureController extends Controller
             return self::TOO_FEW_TEAMS_MESSAGE;
         }
 
+        // One group with every team and no number, unless it has groups.
+        $groups = [null => $teams->all()];
+
+        if ($tournament->hasGroups()) {
+            $groups = $this->groups($tournament, $teams->all());
+
+            if (is_string($groups)) {
+                return $groups;
+            }
+        }
+
         $fixtures = [];
         $now = now();
 
-        foreach (RoundRobin::rounds(array_values($teams->shuffle()->all()), $tournament->format) as $index => $pairs) {
-            $date = $tournament->start_date->copy()->addWeeks($index)->toDateString();
+        foreach ($groups as $group => $members) {
+            shuffle($members);
 
-            foreach ($pairs as [$home, $away]) {
-                $fixtures[] = [
-                    'tournament_id' => $tournament->id,
-                    'round' => $index + 1,
-                    'home_team_id' => $home,
-                    'away_team_id' => $away,
-                    'match_date' => $date,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ];
+            foreach (RoundRobin::rounds($members, $tournament->format) as $index => $pairs) {
+                $date = $tournament->start_date->copy()->addWeeks($index)->toDateString();
+
+                foreach ($pairs as [$home, $away]) {
+                    $fixtures[] = [
+                        'tournament_id' => $tournament->id,
+                        'round' => $index + 1,
+                        'group_number' => '' === $group ? null : $group,
+                        'home_team_id' => $home,
+                        'away_team_id' => $away,
+                        'match_date' => $date,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
             }
         }
 
@@ -255,6 +282,52 @@ class FixtureController extends Controller
         }
 
         return null;
+    }
+
+    /**
+     * The teams of each group, by its number, once the ones without a
+     * group are drawn into one; that draw is saved. Or why the groups
+     * can't be played, as a message, and then nothing is saved.
+     *
+     * @param  list<int>  $teams  the ones that still exist
+     * @return array<int, list<int>>|string
+     */
+    private function groups(Tournament $tournament, array $teams): array|string
+    {
+        if (count($teams) < 2 * $tournament->group_count) {
+            return sprintf(self::TOO_FEW_TEAMS_FOR_GROUPS_MESSAGE, 2 * $tournament->group_count, $tournament->group_count);
+        }
+
+        $groups = array_fill(1, $tournament->group_count, []);
+        $unplaced = [];
+
+        foreach ($tournament->teamEntries()->whereIn('team_id', $teams)->pluck('group_number', 'team_id') as $team => $number) {
+            $group = $tournament->groupOf($number);
+
+            if (null === $group) {
+                $unplaced[] = $team;
+            } else {
+                $groups[$group][] = $team;
+            }
+        }
+
+        $drawn = GroupDraw::deal($unplaced, array_map(count(...), $groups));
+
+        foreach ($drawn as $team => $group) {
+            $groups[$group][] = $team;
+        }
+
+        foreach ($groups as $group => $members) {
+            if (count($members) < 2) {
+                return sprintf(self::TOO_FEW_TEAMS_IN_A_GROUP_MESSAGE, Tournament::groupName($group));
+            }
+        }
+
+        foreach ($drawn as $team => $group) {
+            $tournament->teamEntries()->where('team_id', $team)->update(['group_number' => $group]);
+        }
+
+        return $groups;
     }
 
     private function user(): User

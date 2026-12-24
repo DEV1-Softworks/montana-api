@@ -149,7 +149,7 @@ export async function updateSavedInvitations(entry: OutboxEntry, response: unkno
 /** An invitation as the invited player sees it: which team, and who captains it. */
 export interface MyInvitation {
   team_id: number
-  team: Pick<Team, 'id' | 'team_name' | 'sport'>
+  team: Pick<Team, 'id' | 'team_name' | 'sport' | 'branch'>
   /** Null when the API can't say who captains the team. */
   captain: PublicUser | null
 }

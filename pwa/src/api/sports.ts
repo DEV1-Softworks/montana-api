@@ -7,10 +7,13 @@ import type { CodeOption } from './profileCodes'
  */
 export const SOCCER = 1
 export const AMERICAN_FOOTBALL = 2
+/** Without tackling. It is counted as American football is. */
+export const FLAG_FOOTBALL = 3
 
 export const SPORTS: readonly CodeOption[] = [
   { value: SOCCER, label: 'Fútbol soccer' },
   { value: AMERICAN_FOOTBALL, label: 'Fútbol americano' },
+  { value: FLAG_FOOTBALL, label: 'Flag football' },
 ]
 
 /**
@@ -69,6 +72,7 @@ const SOCCER_RULES: SportRules = {
   difference: { short: 'DG', name: 'diferencia de goles', meaning: 'diferencia de goles' },
 }
 
+/** American football's, and flag football's: here they only differ in name. */
 const AMERICAN_FOOTBALL_RULES: SportRules = {
   scoreName: 'puntos',
   pointsForWin: 2,
@@ -90,5 +94,7 @@ const AMERICAN_FOOTBALL_RULES: SportRules = {
 
 /** A sport's rules. One this version doesn't know, or none, goes by soccer's. */
 export function sportRules(code: number | undefined): SportRules {
-  return code === AMERICAN_FOOTBALL ? AMERICAN_FOOTBALL_RULES : SOCCER_RULES
+  return code === AMERICAN_FOOTBALL || code === FLAG_FOOTBALL
+    ? AMERICAN_FOOTBALL_RULES
+    : SOCCER_RULES
 }

@@ -20,6 +20,12 @@ export interface Standing {
   /** What it scored less what it let in. */
   score_difference: number
   points: number
+  /**
+   * The group this is the table of (see groups), each with positions of
+   * its own. Null in a tournament of one group; missing in copies saved
+   * before the API sent it, when all had one.
+   */
+  group_number?: number | null
 }
 
 /**

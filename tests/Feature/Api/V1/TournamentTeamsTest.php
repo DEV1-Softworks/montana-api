@@ -53,7 +53,10 @@ class TournamentTeamsTest extends TestCase
             ->assertOk()
             ->assertExactJson([
                 'success' => true,
-                'data' => [$halcones->refresh()->toArray(), $toros->refresh()->toArray()],
+                'data' => [
+                    [...$halcones->refresh()->toArray(), 'group_number' => null],
+                    [...$toros->refresh()->toArray(), 'group_number' => null],
+                ],
             ]);
     }
 

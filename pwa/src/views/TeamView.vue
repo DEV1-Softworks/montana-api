@@ -8,6 +8,7 @@ import {
   teamInvitationsKey,
 } from '@/api/invitations'
 import { CURRENT_USER_KEY, fetchCurrentUser, lookUpUser, type PublicUser } from '@/api/profile'
+import { branchName } from '@/api/branches'
 import { sportName, sportRules } from '@/api/sports'
 import { fetchTeamSuspensions, teamSuspensionsKey } from '@/api/suspensions'
 import { fetchTeamFixtures, teamFixturesKey } from '@/api/teamFixtures'
@@ -321,6 +322,7 @@ async function leave(): Promise<void> {
         <h1 class="page__title">{{ shownTeam.team_name }}</h1>
         <p v-if="shownTeam.pending" class="muted">Por enviar</p>
         <p v-if="sportName(shownTeam.sport)" class="muted">{{ sportName(shownTeam.sport) }}</p>
+        <p v-if="branchName(shownTeam.branch)" class="muted">{{ branchName(shownTeam.branch) }}</p>
         <p v-if="formatDate(shownTeam.foundation_date)" class="muted">
           Fundado el {{ formatDate(shownTeam.foundation_date) }}
         </p>

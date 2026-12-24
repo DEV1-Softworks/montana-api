@@ -29,7 +29,7 @@ class PublicLinkController extends Controller
     private const NO_CARDS_MESSAGE = 'En este deporte no hay suspensiones por tarjetas.';
 
     /** What anyone may know of a shared tournament. */
-    private const PUBLIC_FIELDS = ['tournament_name', 'sport', 'description', 'rules_url', 'start_date', 'format', 'yellow_card_limit', 'public_suspensions'];
+    private const PUBLIC_FIELDS = ['tournament_name', 'sport', 'branch', 'description', 'rules_url', 'start_date', 'format', 'group_count', 'yellow_card_limit', 'public_suspensions'];
 
     /**
      * Shares the tournament, and returns it with its token. One that is

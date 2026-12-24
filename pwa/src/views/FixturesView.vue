@@ -29,6 +29,7 @@ import {
   leaguesWithPendingChanges,
   leagueTournamentsKey,
 } from '@/api/leagues'
+import { groupCount, groupLabel, groupsProblem } from '@/api/groups'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
 import { sportRules } from '@/api/sports'
 import { tournamentsWithPendingChanges } from '@/api/tournaments'
@@ -108,12 +109,20 @@ const firstDay = computed(() => {
 
   return current?.start_date && current.format !== null ? formatDate(current.start_date) : null
 })
-const hasTooFewTeams = computed(
-  () =>
-    teams.data.value !== undefined &&
-    tournamentTeamsWithPendingChanges(teams.data.value, pendingEntries.value, tournamentId).length <
-      2,
+/**
+ * Why the matches can't be made from the tournament's teams yet, or null:
+ * too few of them, or of them in one of its groups. Unknown, and so no
+ * reason, until the teams load: the API still refuses, and the app says why.
+ */
+const teamsProblem = computed(() =>
+  teams.data.value === undefined
+    ? null
+    : groupsProblem(
+        tournamentTeamsWithPendingChanges(teams.data.value, pendingEntries.value, tournamentId),
+        groupCount(tournament.value),
+      ),
 )
+const hasGroups = computed(() => groupCount(tournament.value) > 1)
 
 const rules = computed(() => sportRules(tournament.value?.sport))
 
@@ -206,7 +215,11 @@ async function remove(): Promise<void> {
               {{ aggregateSummary(fixture, schedule.fixtures) }}
             </p>
             <p class="muted">
-              {{ [legName(fixture), whenAndWhere(fixture)].filter(Boolean).join(' · ') }}
+              {{
+                [groupLabel(fixture), legName(fixture), whenAndWhere(fixture)]
+                  .filter(Boolean)
+                  .join(' · ')
+              }}
             </p>
             <p v-if="moveNotice(fixture)" class="moved-note">{{ moveNotice(fixture) }}</p>
             <p v-if="fixture.pending" class="muted">Por enviar</p>
@@ -261,7 +274,7 @@ async function remove(): Promise<void> {
           {{
             hasResults(schedule)
               ? 'Ya hay resultados, así que los partidos no se pueden eliminar.'
-              : 'Elimínalos para cambiar los equipos, la fecha de inicio o el formato, y créalos de nuevo.'
+              : 'Elimínalos para cambiar los equipos, la fecha de inicio, el formato o los grupos, y créalos de nuevo.'
           }}
         </p>
         <AppButton
@@ -303,17 +316,24 @@ async function remove(): Promise<void> {
           Editar torneo
         </AppButton>
       </template>
-      <template v-else-if="hasTooFewTeams">
-        <p>Antes agrega al menos dos equipos al torneo.</p>
-        <AppButton :to="tournamentRoute" variant="secondary" block>Agregar equipos</AppButton>
+      <template v-else-if="teamsProblem">
+        <p>{{ teamsProblem }}</p>
+        <AppButton :to="tournamentRoute" variant="secondary" block>
+          {{ hasGroups ? 'Ver equipos y grupos' : 'Agregar equipos' }}
+        </AppButton>
       </template>
       <template v-else>
         <p>
           Montana sortea los partidos y pone una jornada por semana, desde el {{ firstDay }}.
           Después podrás cambiar el día, la hora y la cancha de cada uno.
         </p>
+        <p v-if="hasGroups">
+          Cada equipo juega contra los de su grupo. Los equipos que no tengan grupo se sortean entre
+          los grupos con menos equipos.
+        </p>
         <p class="muted">
-          Mientras haya partidos no podrás cambiar los equipos, la fecha de inicio ni el formato.
+          Mientras haya partidos no podrás cambiar los equipos, la fecha de inicio, el formato ni
+          los grupos.
         </p>
         <AppButton block @click="generate">Crear partidos</AppButton>
       </template>

@@ -13,6 +13,18 @@ export interface Team {
   team_name: string
   /** A code from sports. Missing from copies saved before the API sent it, when all were soccer. */
   sport?: number
+  /**
+   * A code from branches, or null in a team that never said its own: the
+   * ones made before there were branches. Missing from copies saved before
+   * the API sent it.
+   */
+  branch?: number | null
+  /**
+   * The group it is in, from 1, in the tournament whose list of teams it
+   * came in (see tournamentTeams). Null while it has none; missing
+   * anywhere else.
+   */
+  group_number?: number | null
   team_logo: string | null
   /** "2023-08-19" or "2023-08-19 00:00:00", depending on the database. */
   foundation_date: string
@@ -205,13 +217,20 @@ export interface TeamFields {
   team_name: string
   /** A code from sports. */
   sport: number
+  /** A code from branches. Left out, the API keeps the one the team has, or leaves a new one without. */
+  branch?: number
   /** A calendar date, "2026-12-05". */
   foundation_date: string
 }
 
 /** A plain copy of just the fields: IndexedDB can't store a reactive proxy. */
 function plain(team: TeamFields): TeamFields {
-  return { team_name: team.team_name, sport: team.sport, foundation_date: team.foundation_date }
+  return {
+    team_name: team.team_name,
+    sport: team.sport,
+    ...(team.branch !== undefined && { branch: team.branch }),
+    foundation_date: team.foundation_date,
+  }
 }
 
 /**
@@ -228,7 +247,7 @@ export function createTeam(team: TeamFields): NewChange {
 }
 
 /**
- * The change that replaces a team's name, sport and foundation date, for
+ * The change that replaces a team's name, sport, branch and foundation date, for
  * the outbox. Only the captain may send it. The API keeps what it isn't sent,
  * such as the logo.
  */
@@ -258,7 +277,13 @@ function teamFields(entry: OutboxEntry): TeamFields | null {
     typeof body.team_name === 'string' &&
     typeof body.sport === 'number' &&
     typeof body.foundation_date === 'string'
-    ? { team_name: body.team_name, sport: body.sport, foundation_date: body.foundation_date }
+    ? plain({
+        team_name: body.team_name,
+        sport: body.sport,
+        // Changes queued before there were branches don't say.
+        ...(typeof body.branch === 'number' && { branch: body.branch }),
+        foundation_date: body.foundation_date,
+      })
     : null
 }
 

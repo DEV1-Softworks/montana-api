@@ -1,13 +1,29 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { groupName } from '@/api/groups'
 import { sportRules } from '@/api/sports'
 import type { Standing } from '@/api/standings'
 
 /**
  * A tournament's table, first to last, with what its columns mean. A
  * sport's table counts what it scores, and gives a win what it is worth.
+ * A tournament with groups has one table for each, under its name.
  */
 const props = defineProps<{ rows: Standing[]; sport?: number }>()
+
+/** The rows of each group, in the groups' order; one table without a name when there are none. */
+const tables = computed(() => {
+  const byGroup = new Map<number, Standing[]>()
+
+  for (const row of props.rows) {
+    const group = row.group_number ?? 0
+    byGroup.set(group, [...(byGroup.get(group) ?? []), row])
+  }
+
+  return [...byGroup]
+    .sort(([one], [other]) => one - other)
+    .map(([group, rows]) => ({ group, name: group === 0 ? null : groupName(group), rows }))
+})
 
 const rules = computed(() => sportRules(props.sport))
 /** What a team scored less what it let in: "DG" in soccer, "AVG" in American football. */
@@ -23,7 +39,12 @@ function signed(value: number): string {
 </script>
 
 <template>
-  <table class="standings">
+  <table v-for="table in tables" :key="table.group" class="standings">
+    <caption v-if="table.name" class="standings__group">
+      {{
+        table.name
+      }}
+    </caption>
     <thead>
       <tr>
         <th scope="col"><abbr title="Posición">#</abbr></th>
@@ -36,7 +57,7 @@ function signed(value: number): string {
       </tr>
     </thead>
     <tbody>
-      <tr v-for="row in rows" :key="row.team.id">
+      <tr v-for="row in table.rows" :key="row.team.id">
         <td>{{ row.position }}</td>
         <th scope="row" class="standings__team">
           {{ row.team.team_name }}
@@ -63,6 +84,11 @@ function signed(value: number): string {
       deciden por {{ difference.name }}, luego por {{ rules.scoreName }} a favor y luego por los
       partidos entre esos equipos.
     </p>
+    <p v-if="tables.length > 1" class="muted">
+      Cada equipo juega contra los de su grupo. A la {{ rules.playoffsName }} pasan primero los
+      primeros de cada grupo, luego los segundos, y así. Entre equipos de grupos distintos decide lo
+      que cada uno consiguió por partido jugado.
+    </p>
   </div>
 </template>
 
@@ -86,6 +112,12 @@ function signed(value: number): string {
   padding-inline: var(--space-2);
   text-align: left;
   overflow-wrap: anywhere;
+}
+
+.standings__group {
+  padding-block: var(--space-2) var(--space-1);
+  font-weight: 700;
+  text-align: left;
 }
 
 .standings abbr {

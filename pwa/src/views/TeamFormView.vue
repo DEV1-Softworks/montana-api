@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { knownCode } from '@/api/profileCodes'
+import { branchesOf } from '@/api/branches'
 import { SOCCER, SPORTS } from '@/api/sports'
 import {
   createTeam,
@@ -64,7 +65,13 @@ const team = computed(() =>
 
 const today = calendarDate()
 // Most teams are created the day they are founded; the captain can change it.
-const form = reactive({ teamName: '', sport: null as number | null, foundationDate: today })
+const form = reactive({
+  teamName: '',
+  sport: null as number | null,
+  /** A code from branches, of the ones its sport has. */
+  branch: null as number | null,
+  foundationDate: today,
+})
 const fieldErrors = ref<Record<string, string>>({})
 const submitting = ref(false)
 /** The user changed a field: what they typed is never replaced. */
@@ -90,10 +97,21 @@ watch(
 
     form.teamName = current.team_name
     form.sport = knownCode(SPORTS, current.sport ?? SOCCER)
+    form.branch = knownCode(branchesOf(form.sport), current.branch)
     form.foundationDate = foundationDay(current.foundation_date)
   },
   { immediate: true },
 )
+
+/** The branches the team can be of: the ones its sport has. */
+const branchOptions = computed(() => branchesOf(knownCode(SPORTS, form.sport)))
+
+// A branch the new sport doesn't have is no longer chosen.
+watch(branchOptions, (options) => {
+  if (!options.some(({ value }) => value === form.branch)) {
+    form.branch = null
+  }
+})
 
 /**
  * The team isn't one the user captains. While a change is on its way out
@@ -118,6 +136,12 @@ function validated(): TeamFields | null {
     errors.sport = 'Elige el deporte del equipo.'
   }
 
+  const branch = knownCode(branchOptions.value, form.branch)
+
+  if (branch === null) {
+    errors.branch = 'Elige la rama del equipo.'
+  }
+
   if (!isCalendarDate(form.foundationDate)) {
     errors.foundationDate = 'Elige la fecha de fundación.'
   } else if (form.foundationDate > today) {
@@ -126,8 +150,8 @@ function validated(): TeamFields | null {
 
   fieldErrors.value = errors
 
-  return sport !== null && Object.keys(errors).length === 0
-    ? { team_name: form.teamName, sport, foundation_date: form.foundationDate }
+  return sport !== null && branch !== null && Object.keys(errors).length === 0
+    ? { team_name: form.teamName, sport, branch, foundation_date: form.foundationDate }
     : null
 }
 
@@ -138,6 +162,7 @@ function isUnchanged(fields: TeamFields): boolean {
     current !== undefined &&
     current.team_name === fields.team_name &&
     (current.sport ?? SOCCER) === fields.sport &&
+    current.branch === fields.branch &&
     foundationDay(current.foundation_date) === fields.foundation_date
   )
 }
@@ -248,6 +273,14 @@ async function remove(): Promise<void> {
           :hint="editing ? 'No se puede cambiar mientras el equipo esté en un torneo.' : undefined"
           required
           :error="fieldErrors.sport"
+        />
+        <AppSelectField
+          v-model="form.branch"
+          label="Rama"
+          :options="branchOptions"
+          hint="El equipo solo entra a torneos de su rama."
+          required
+          :error="fieldErrors.branch"
         />
         <AppTextField
           v-model="form.foundationDate"

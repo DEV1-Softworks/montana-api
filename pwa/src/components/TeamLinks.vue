@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
+import { branchName } from '@/api/branches'
 import { sportName } from '@/api/sports'
 import type { ListedTeam, TeamBeingCreated } from '@/api/teams'
 import { formatDate } from '@/lib/format'
@@ -27,6 +28,7 @@ function foundedOn(date: string): string | null {
         <span class="team">
           <strong>{{ team.team_name }}</strong>
           <span v-if="sportName(team.sport)" class="muted">{{ sportName(team.sport) }}</span>
+          <span v-if="branchName(team.branch)" class="muted">{{ branchName(team.branch) }}</span>
           <span v-if="foundedOn(team.foundation_date)" class="muted">
             {{ foundedOn(team.foundation_date) }}
           </span>
@@ -38,6 +40,7 @@ function foundedOn(date: string): string | null {
       <span class="team">
         <strong>{{ team.team_name }}</strong>
         <span v-if="sportName(team.sport)" class="muted">{{ sportName(team.sport) }}</span>
+        <span v-if="branchName(team.branch)" class="muted">{{ branchName(team.branch) }}</span>
         <span class="muted">Por enviar</span>
       </span>
     </li>

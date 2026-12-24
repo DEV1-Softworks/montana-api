@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AMERICAN_FOOTBALL, SOCCER, sportName, sportRules, SPORTS } from '../sports'
+import { AMERICAN_FOOTBALL, FLAG_FOOTBALL, SOCCER, sportName, sportRules, SPORTS } from '../sports'
 
 describe('sports', () => {
   // The API's App\\Enums\\Sport and the README have the same codes.
@@ -7,13 +7,15 @@ describe('sports', () => {
     expect(SPORTS).toEqual([
       { value: 1, label: 'Fútbol soccer' },
       { value: 2, label: 'Fútbol americano' },
+      { value: 3, label: 'Flag football' },
     ])
-    expect([SOCCER, AMERICAN_FOOTBALL]).toEqual([1, 2])
+    expect([SOCCER, AMERICAN_FOOTBALL, FLAG_FOOTBALL]).toEqual([1, 2, 3])
   })
 
   it('are named, soccer when the API did not say yet', () => {
     expect(sportName(1)).toBe('Fútbol soccer')
     expect(sportName(2)).toBe('Fútbol americano')
+    expect(sportName(3)).toBe('Flag football')
     expect(sportName(undefined)).toBe('Fútbol soccer')
     expect(sportName(9)).toBeNull()
   })
@@ -49,6 +51,10 @@ describe('sports', () => {
         meaning: 'average, los puntos a favor menos los puntos en contra',
       },
     })
+  })
+
+  it('count flag football as American football', () => {
+    expect(sportRules(FLAG_FOOTBALL)).toBe(sportRules(AMERICAN_FOOTBALL))
   })
 
   it('go by soccer’s when the sport is unknown', () => {

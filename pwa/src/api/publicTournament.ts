@@ -18,6 +18,8 @@ export interface PublicTournament {
     | 'rules_url'
     | 'start_date'
     | 'format'
+    | 'branch'
+    | 'group_count'
     | 'yellow_card_limit'
     | 'public_suspensions'
   > & {

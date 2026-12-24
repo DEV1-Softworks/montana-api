@@ -123,6 +123,17 @@ describe('HomeView, invitations to play on a team', () => {
     expect(card(wrapper).get('li').text()).toContain('Fútbol soccer · Te invitan a jugar.')
   })
 
+  it('tells the team’s branch, when it has chosen one', async () => {
+    api([fromHalcones, { ...fromRex, team: { ...fromRex.team, branch: 2 } }])
+    const { wrapper } = await opened()
+
+    const items = card(wrapper).findAll('li')
+    expect(items[0]!.text()).toContain('Fútbol americano · Te invita dana a jugar.')
+    expect(items[1]!.text()).toContain(
+      'Fútbol soccer · Rama femenil · Te invita Carlos Peña a jugar.',
+    )
+  })
+
   it('opens the team from its invitation', async () => {
     api()
     const { wrapper, router } = await opened()

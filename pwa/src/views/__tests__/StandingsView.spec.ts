@@ -147,3 +147,67 @@ describe('StandingsView, sports', () => {
     expect(wrapper.text()).not.toContain('goles')
   })
 })
+
+describe('StandingsView, groups', () => {
+  const LEGEND = 'Cada equipo juega contra los de su grupo.'
+  const lobos: Standing = { ...rex, team: { id: 10, team_name: 'Lobos' }, group_number: 2 }
+  const osos: Standing = { ...halcones, team: { id: 11, team_name: 'Osos' }, group_number: 2 }
+
+  const tables = (wrapper: Wrapper) =>
+    wrapper
+      .findAll('table')
+      .map((each) => [
+        each.find('caption').exists() ? each.get('caption').text() : null,
+        each.findAll('tbody th').map((team) => team.element.firstChild?.textContent?.trim()),
+      ])
+
+  it('has a table for each group, under its name, in the groups’ order', async () => {
+    apertura({
+      '/leagues/3/tournaments': () => ok([{ ...torneoApertura, group_count: 2 }]),
+      // However the API orders the rows, group A goes first.
+      '/tournaments/11/standings': () =>
+        ok([lobos, osos, { ...rex, group_number: 1 }, { ...halcones, group_number: 1 }]),
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(tables(wrapper)).toEqual([
+        ['Grupo A', ['Team Rex', 'Halcones']],
+        ['Grupo B', ['Lobos', 'Osos']],
+      ]),
+    )
+    // Each group has its first place.
+    expect(table(wrapper).map((row) => row[0])).toEqual(['1', '2', '1', '2'])
+    expect(wrapper.text()).toContain(LEGEND)
+    expect(wrapper.text()).toContain(
+      'A la liguilla pasan primero los primeros de cada grupo, luego los segundos, y así.',
+    )
+  })
+
+  it('names the playoffs as the sport does', async () => {
+    apertura({
+      '/leagues/3/tournaments': () => ok([{ ...torneoApertura, sport: 3, group_count: 2 }]),
+      '/tournaments/11/standings': () => ok([{ ...rex, group_number: 1 }, lobos]),
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(tables(wrapper)).toHaveLength(2))
+    expect(wrapper.text()).toContain('A la postemporada pasan primero los primeros de cada grupo')
+    expect(wrapper.get('thead').text()).toContain('AVG')
+  })
+
+  it('has one table, with no name, in a tournament of one group', async () => {
+    apertura({
+      '/tournaments/11/standings': () =>
+        ok([
+          { ...rex, group_number: null },
+          { ...halcones, group_number: null },
+        ]),
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(tables(wrapper)).toEqual([[null, ['Team Rex', 'Halcones']]]))
+    expect(wrapper.text()).not.toContain(LEGEND)
+    expect(wrapper.text()).not.toContain('Grupo')
+  })
+})
