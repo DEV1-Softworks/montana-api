@@ -224,6 +224,54 @@ describe('PublicTournamentView', () => {
     expect(wrapper.text()).toContain('Fútbol americano')
   })
 
+  it('tells the branch and the groups, with a table and the matches of each', async () => {
+    const lobos = { id: 10, team_name: 'Lobos' }
+    const osos = { id: 11, team_name: 'Osos' }
+    shares({
+      tournament: { ...apertura.tournament, sport: 3, branch: 3, group_count: 2 },
+      fixtures: [
+        { ...played, group_number: 1 },
+        { ...played, id: 30, group_number: 2, home_team: lobos, away_team: osos },
+      ],
+      standings: [
+        { ...row(1, 7, 'Team Rex', 3), group_number: 1 },
+        { ...row(2, 8, 'Halcones', 0), group_number: 1 },
+        { ...row(1, 10, 'Lobos', 3), group_number: 2 },
+        { ...row(2, 11, 'Osos', 0), group_number: 2 },
+      ],
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.find('table').exists()).toBe(true))
+    expect(wrapper.get('.intro').text()).toContain('Flag football')
+    expect(wrapper.get('.intro').text()).toContain('Rama mixta')
+    expect(wrapper.get('.intro').text()).toContain('2 grupos')
+    expect(wrapper.findAll('caption').map((caption) => caption.text())).toEqual([
+      'Grupo A',
+      'Grupo B',
+    ])
+    expect(roundsOf(wrapper)).toEqual([
+      {
+        name: 'Jornada 1',
+        matches: [
+          'Team Rex 3 – 1 Halcones | Grupo A · sábado, 16 de enero · 18:30 · Cancha 2',
+          'Lobos 3 – 1 Osos | Grupo B · sábado, 16 de enero · 18:30 · Cancha 2',
+        ],
+        resting: [],
+      },
+    ])
+  })
+
+  it('tells neither for a tournament of one group that never chose a branch', async () => {
+    shares()
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.find('table').exists()).toBe(true))
+    expect(wrapper.text()).not.toContain('Rama')
+    expect(wrapper.text()).not.toContain('rupo')
+    expect(wrapper.find('caption').exists()).toBe(false)
+  })
+
   it('says so when the tournament has no matches yet', async () => {
     shares({ ...apertura, fixtures: [], standings: [] })
     const wrapper = await open()

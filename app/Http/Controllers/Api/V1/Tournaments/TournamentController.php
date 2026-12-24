@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Tournaments;
 
+use App\Enums\Branch;
 use App\Enums\Sport;
 use App\Enums\TournamentFormat;
 use App\Http\Controllers\Controller;
@@ -30,12 +31,18 @@ class TournamentController extends Controller
     private const FIXED_BY_FIXTURES_ERRORS = [
         'start_date' => ['El torneo ya tiene partidos. Elimínalos para poder cambiar la fecha de inicio.'],
         'format' => ['El torneo ya tiene partidos. Elimínalos para poder cambiar el formato.'],
+        'group_count' => ['El torneo ya tiene partidos. Elimínalos para poder cambiar el número de grupos.'],
     ];
 
     /** Why the sport can't change while the tournament has teams: it is theirs. */
     private const FIXED_BY_TEAMS_ERRORS = [
         'sport' => ['El torneo ya tiene equipos. Quítalos para poder cambiar el deporte.'],
     ];
+
+    private const HAS_TEAMS_OF_ANOTHER_BRANCH_MESSAGE = 'El torneo ya tiene equipos de otra rama. Quítalos para poder cambiar la rama.';
+
+    /** With the sport and the branch, as each calls itself. */
+    private const NO_SUCH_BRANCH_MESSAGE = 'En %s no hay rama %s.';
 
     /**
      * Deleting a league takes its tournaments with it: they can't be listed
@@ -75,7 +82,14 @@ class TournamentController extends Controller
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
-        $tournament = Tournament::create([...$validator->validated(), 'league_id' => $league->id]);
+        $tournament = new Tournament([...$validator->validated(), 'league_id' => $league->id]);
+        $errors = self::branchErrors($tournament);
+
+        if ([] !== $errors) {
+            return response()->json(['success' => false, 'error' => $errors], $this->badRequestStatus);
+        }
+
+        $tournament->save();
 
         return response()->json([
             'success' => true,
@@ -89,9 +103,12 @@ class TournamentController extends Controller
      * Only the responsible user of the tournament's league may change it,
      * and never which league it belongs to. While it has fixtures, its start
      * date and format stay too: the fixtures were made from them. So does
-     * its sport while it has teams. The yellow cards that suspend a player
-     * stay as they are when the request doesn't say: changes made before
-     * there was such a thing may still be on their way from a phone.
+     * its sport while it has teams, and it can't take a branch other than
+     * theirs. The yellow cards that suspend a player, the branch and the
+     * number of groups stay as they are when the request doesn't say:
+     * changes made before there was such a thing may still be on their way
+     * from a phone. With fewer groups, the teams in the ones that go are
+     * left without one.
      */
     public function updateTournament(int $id, Request $request): JsonResponse
     {
@@ -125,13 +142,25 @@ class TournamentController extends Controller
             $errors = [
                 ...($tournament->hasTeams() ? array_intersect_key(self::FIXED_BY_TEAMS_ERRORS, $changed) : []),
                 ...($tournament->fixtures()->exists() ? array_intersect_key(self::FIXED_BY_FIXTURES_ERRORS, $changed) : []),
+                // Also the branch it had, when its new sport doesn't have it.
+                ...self::branchErrors($tournament),
             ];
+
+            if (! isset($errors['branch']) && isset($changed['branch']) && $tournament->hasTeamsOfAnotherBranch()) {
+                $errors['branch'] = [self::HAS_TEAMS_OF_ANOTHER_BRANCH_MESSAGE];
+            }
 
             if ([] !== $errors) {
                 return $errors;
             }
 
             $tournament->save();
+
+            if (isset($changed['group_count'])) {
+                $tournament->teamEntries()
+                    ->when($tournament->hasGroups(), fn ($entries) => $entries->where('group_number', '>', $tournament->group_count))
+                    ->update(['group_number' => null]);
+            }
 
             return [];
         });
@@ -170,7 +199,8 @@ class TournamentController extends Controller
      * are under way. Its league is not up to the request body: it comes from
      * the address on create, and never changes after. The yellow cards that
      * suspend a player are optional, and null for none; a sport without
-     * cards has none whatever is sent (see Tournament::booted).
+     * cards has none whatever is sent (see Tournament::booted). The branch
+     * and the number of groups are optional too.
      *
      * @return array<string, string|list<mixed>>
      */
@@ -183,8 +213,23 @@ class TournamentController extends Controller
             'rules_url' => 'required|string|max:255|url:https',
             'start_date' => 'required|date_format:Y-m-d',
             'format' => ['required', 'integer', Rule::enum(TournamentFormat::class)],
+            'branch' => ['sometimes', 'bail', 'integer', Rule::enum(Branch::class)],
+            'group_count' => 'sometimes|bail|integer|between:1,'.Tournament::MAX_GROUPS,
             'yellow_card_limit' => 'nullable|integer|between:2,10',
         ];
+    }
+
+    /**
+     * Why a tournament can't be of the branch it has in its sport, as
+     * validation errors, or none.
+     *
+     * @return array<string, list<string>>
+     */
+    private static function branchErrors(Tournament $tournament): array
+    {
+        return null === $tournament->branch || in_array($tournament->branch, $tournament->sport->branches(), true)
+            ? []
+            : ['branch' => [sprintf(self::NO_SUCH_BRANCH_MESSAGE, $tournament->sport->label(), $tournament->branch->label())]];
     }
 
     private function user(): User

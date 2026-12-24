@@ -4,6 +4,7 @@ import type { OutboxEntry } from '@/lib/db'
 import { request } from '@/lib/http'
 import type { NewChange } from '@/lib/outbox'
 import { isRecord } from '@/lib/records'
+import { groupLabel } from './groups'
 import { sportRules } from './sports'
 
 /** When and where a match is played: all that can change in it. */
@@ -75,6 +76,12 @@ export interface Fixture extends FixtureFields, FixtureResult {
   id: number
   tournament_id: number
   round: number
+  /**
+   * The group it is of, in the regular rounds of a tournament with more
+   * than one (see groups). Null in any other, and in the playoffs; missing
+   * in copies saved before the API sent it.
+   */
+  group_number?: number | null
   stage: number
   /** Its place in its playoff stage, from 1: the winners of 1 and 2 play match 1 of the next one. */
   bracket_position: number | null
@@ -125,11 +132,16 @@ export function legName(fixture: Partial<Pick<Fixture, 'leg'>>): string | null {
   return fixture.leg === FIRST_LEG ? 'Ida' : fixture.leg === SECOND_LEG ? 'Vuelta' : null
 }
 
-/** A match's round, and which of its tie's matches it is: "Semifinales, ida". */
+/**
+ * A match's round, and which of its tie's matches it is, "Semifinales,
+ * ida", or which group it is of, "Jornada 3 · Grupo A".
+ */
 export function matchName(fixture: Pick<Fixture, 'round' | 'stage'> & Partial<Fixture>): string {
   const leg = legName(fixture)
+  const group = groupLabel(fixture)
+  const round = leg ? `${roundName(fixture)}, ${leg.toLowerCase()}` : roundName(fixture)
 
-  return leg ? `${roundName(fixture)}, ${leg.toLowerCase()}` : roundName(fixture)
+  return group ? `${round} · ${group}` : round
 }
 
 /** Where a tournament's fixtures are saved on the device. */
@@ -852,6 +864,11 @@ export function teamsIn(fixtures: Fixture[]): Map<number, FixtureTeam> {
   )
 }
 
+/** A match's group as a key: 0 for the ones of none. */
+function groupKey(fixture: Pick<Fixture, 'group_number'>): number {
+  return fixture.group_number ?? 0
+}
+
 export interface Round {
   number: number
   /** "Jornada 3" or "Semifinales". */
@@ -869,23 +886,39 @@ export interface Round {
  * playoffs go first: once there are any, they are what is being played.
  */
 export function rounds(fixtures: ListedFixture[]): Round[] {
-  // Every team plays every other, so all of them are somewhere in it.
-  const teams = teamsIn(fixtures)
+  // Every team plays every other of its group, so all of a group's are
+  // somewhere in its matches. A tournament of one group is that group.
+  const groups = new Map<number, Map<number, FixtureTeam>>()
   const byNumber = new Map<number, ListedFixture[]>()
 
   for (const fixture of fixtures) {
     byNumber.set(fixture.round, [...(byNumber.get(fixture.round) ?? []), fixture])
+
+    if (!isPlayoff(fixture)) {
+      const group = groups.get(groupKey(fixture)) ?? new Map<number, FixtureTeam>()
+      group
+        .set(fixture.home_team.id, fixture.home_team)
+        .set(fixture.away_team.id, fixture.away_team)
+      groups.set(groupKey(fixture), group)
+    }
   }
 
   const all = [...byNumber].map(([number, played]) => {
     const first = played[0]!
     const playing = new Set(played.flatMap((each) => [each.home_team.id, each.away_team.id]))
+    // A group with fewer teams runs out of rounds before the others: by
+    // then none of its teams is resting, they are done.
+    const groupsPlaying = [...new Set(played.map(groupKey))].sort((a, b) => a - b)
 
     return {
       number,
       name: roundName(first),
       fixtures: played,
-      resting: isPlayoff(first) ? [] : [...teams.values()].filter(({ id }) => !playing.has(id)),
+      resting: isPlayoff(first)
+        ? []
+        : groupsPlaying.flatMap((group) =>
+            [...(groups.get(group)?.values() ?? [])].filter(({ id }) => !playing.has(id)),
+          ),
     }
   })
   const isFirst = (round: Round) => round.fixtures.some(isPlayoff)

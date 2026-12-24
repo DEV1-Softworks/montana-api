@@ -18,7 +18,7 @@ export async function updateSavedData(entry: OutboxEntry, response: unknown): Pr
   await updateSavedInvitations(entry, response)
   await updateSavedLeagues(entry, response)
   await updateSavedTournaments(entry, response)
-  await updateSavedTournamentTeams(entry)
+  await updateSavedTournamentTeams(entry, response)
   await updateSavedFixtures(entry, response)
   await updateSavedStats(entry, response)
 }

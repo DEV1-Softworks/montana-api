@@ -557,7 +557,7 @@ describe('changing and deleting a team', () => {
   const otro = { ...teamRex, id: 8, team_name: 'Pumas' }
 
   it('describes the changes for the outbox', () => {
-    expect(updateTeam(7, { ...teamRex, ...nuevos, sport: 2 })).toEqual({
+    expect(updateTeam(7, { ...nuevos, sport: 2 })).toEqual({
       method: 'PUT',
       path: '/teams/7',
       body: { ...nuevos, sport: 2 },

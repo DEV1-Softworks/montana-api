@@ -57,10 +57,22 @@ function fields(wrapper: VueWrapper) {
   return { name: name!, date: date! }
 }
 
-async function fillIn(wrapper: VueWrapper, name: string, date = '2024-02-01', sport = '1') {
+/** The branch's list: the second one, after the sport's. */
+function branchField(wrapper: VueWrapper) {
+  return wrapper.findAll('select')[1]!
+}
+
+async function fillIn(
+  wrapper: VueWrapper,
+  name: string,
+  date = '2024-02-01',
+  sport = '1',
+  branch = '1',
+) {
   await vi.waitFor(() => expect(wrapper.find('form').exists()).toBe(true))
   await fields(wrapper).name.setValue(name)
   await wrapper.get('select').setValue(sport)
+  await branchField(wrapper).setValue(branch)
   await fields(wrapper).date.setValue(date)
   await wrapper.get('form').trigger('submit')
 }
@@ -98,6 +110,7 @@ describe('TeamFormView, creating', () => {
     expect(JSON.parse(String(init?.body))).toEqual({
       team_name: 'Halcones',
       sport: 1,
+      branch: 1,
       foundation_date: '2024-02-01',
     })
     expect(init?.headers).toMatchObject({ 'Idempotency-Key': expect.any(String) })
@@ -215,6 +228,7 @@ describe('TeamFormView, creating', () => {
     const { wrapper, router } = await mountApp('/teams/new', { token: '1|abc' })
     await fields(wrapper).name.setValue('Halcones')
     await wrapper.get('select').setValue('1')
+    await branchField(wrapper).setValue('1')
 
     await wrapper.get('form').trigger('submit')
     await wrapper.get('form').trigger('submit')
@@ -336,6 +350,7 @@ describe('TeamFormView, editing', () => {
     expect(JSON.parse(String(init?.body))).toEqual({
       team_name: 'Rex Varonil',
       sport: 1,
+      branch: 1,
       foundation_date: '2024-02-01',
     })
     expect(init?.headers).toMatchObject({ 'Idempotency-Key': expect.any(String) })
@@ -571,6 +586,7 @@ describe('TeamFormView, the team’s sport', () => {
     expect(JSON.parse(String(createCalls(fetchMock)[0]![1]?.body))).toEqual({
       team_name: 'Halcones',
       sport: 2,
+      branch: 1,
       foundation_date: '2024-02-01',
     })
   })
@@ -600,5 +616,133 @@ describe('TeamFormView, the team’s sport', () => {
     await formShown(wrapper)
 
     expect(wrapper.get('select').element.value).toBe('1')
+  })
+})
+
+describe('TeamFormView, the team’s branch', () => {
+  const ASK = 'Elige la rama del equipo.'
+
+  const offered = (wrapper: VueWrapper) =>
+    branchField(wrapper)
+      .findAll('option:not([disabled])')
+      .map((option) => option.text())
+
+  it('has to be chosen for a new team, of the ones its sport has', async () => {
+    const fetchMock = apiCreatingHalcones()
+    const { wrapper, router } = await mountApp('/teams/new', { token: '1|abc' })
+    await vi.waitFor(() => expect(wrapper.find('form').exists()).toBe(true))
+    expect(offered(wrapper)).toEqual(['Varonil', 'Femenil'])
+    expect(wrapper.text()).toContain('El equipo solo entra a torneos de su rama.')
+
+    await wrapper.get('select').setValue('3')
+    expect(offered(wrapper)).toEqual(['Varonil', 'Femenil', 'Mixta'])
+    await wrapper.get('select').setValue('2')
+    expect(offered(wrapper)).toEqual(['Varonil', 'Femenil'])
+
+    await fields(wrapper).name.setValue('Halcones')
+    await wrapper.get('form').trigger('submit')
+
+    expect(wrapper.text()).toContain(ASK)
+    expect(router.currentRoute.value.name).toBe('team-new')
+    expect(pendingCount.value).toBe(0)
+    expect(createCalls(fetchMock)).toHaveLength(0)
+  })
+
+  it('is sent with a new team: a mixed one of flag football', async () => {
+    const fetchMock = apiCreatingHalcones()
+    const { wrapper, router } = await mountApp('/teams/new', { token: '1|abc' })
+
+    await fillIn(wrapper, 'Halcones', '2024-02-01', '3', '3')
+
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('home'))
+    await vi.waitFor(() => expect(createCalls(fetchMock)).toHaveLength(1))
+    expect(JSON.parse(String(createCalls(fetchMock)[0]![1]?.body))).toEqual({
+      team_name: 'Halcones',
+      sport: 3,
+      branch: 3,
+      foundation_date: '2024-02-01',
+    })
+  })
+
+  it('is let go when the sport changes to one that does not have it', async () => {
+    const fetchMock = apiCreatingHalcones()
+    const { wrapper } = await mountApp('/teams/new', { token: '1|abc' })
+    await vi.waitFor(() => expect(wrapper.find('form').exists()).toBe(true))
+    await fields(wrapper).name.setValue('Halcones')
+    await wrapper.get('select').setValue('3')
+    await branchField(wrapper).setValue('2')
+
+    // Soccer is played by women too: it stays.
+    await wrapper.get('select').setValue('1')
+    await settle()
+    expect(branchField(wrapper).element.value).toBe('2')
+
+    await wrapper.get('select').setValue('3')
+    await branchField(wrapper).setValue('3')
+    await wrapper.get('select').setValue('1')
+    await settle()
+    expect(branchField(wrapper).element.value).not.toBe('3')
+
+    await wrapper.get('form').trigger('submit')
+
+    expect(wrapper.text()).toContain(ASK)
+    expect(createCalls(fetchMock)).toHaveLength(0)
+  })
+
+  it('opens with the team’s, which can be changed', async () => {
+    const fetchMock = apiOfRex()
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+    expect(branchField(wrapper).element.value).toBe('1')
+
+    await branchField(wrapper).setValue('2')
+    await wrapper.get('form').trigger('submit')
+
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/teams/7'))
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT')).toHaveLength(1))
+    expect(JSON.parse(String(calls(fetchMock, 'PUT')[0]![1]?.body))).toMatchObject({ branch: 2 })
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Rama femenil'))
+  })
+
+  it('is asked for when the team was made before there were branches', async () => {
+    const fetchMock = apiOfRex({
+      '/teams': () => ok([{ ...teamRex, branch: null }]),
+      '/user/teams': () => ok([{ ...teamRex, branch: null }]),
+    })
+    const { wrapper, router } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+    await settle()
+
+    await wrapper.get('form').trigger('submit')
+
+    expect(wrapper.text()).toContain(ASK)
+    expect(router.currentRoute.value.fullPath).toBe(EDIT)
+    expect(calls(fetchMock, 'PUT')).toHaveLength(0)
+
+    await branchField(wrapper).setValue('1')
+    await wrapper.get('form').trigger('submit')
+
+    await vi.waitFor(() => expect(calls(fetchMock, 'PUT')).toHaveLength(1))
+    expect(JSON.parse(String(calls(fetchMock, 'PUT')[0]![1]?.body))).toMatchObject({ branch: 1 })
+  })
+
+  it('goes back and says why when the API refuses the change', async () => {
+    const message =
+      'El equipo ya está en un torneo de otra rama. Mientras lo esté no puede cambiar de rama.'
+    apiOfRex({
+      '/teams/7': (init) =>
+        init.method === 'PUT'
+          ? jsonResponse(400, { success: false, error: { branch: [message] } })
+          : ok(teamRex),
+    })
+    const { wrapper } = await mountApp(EDIT, { token: '1|abc' })
+    await formShown(wrapper)
+
+    await branchField(wrapper).setValue('2')
+    await wrapper.get('form').trigger('submit')
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain(message))
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Rama varonil'))
+    expect(wrapper.text()).not.toContain('Rama femenil')
   })
 })

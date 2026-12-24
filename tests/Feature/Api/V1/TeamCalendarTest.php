@@ -153,7 +153,7 @@ class TeamCalendarTest extends TestCase
         $token = $this->rex->refresh()->calendar_token;
 
         $this->assertMatchesRegularExpression(self::TOKEN, $token);
-        $response->assertJsonPath('data', [...$this->rex->toArray(), 'calendar_token' => $token]);
+        $response->assertJsonPath('data', $this->rex->makeVisible('calendar_token')->toArray());
     }
 
     public function test_turning_it_on_again_keeps_the_same_address(): void

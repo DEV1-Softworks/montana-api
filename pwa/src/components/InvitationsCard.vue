@@ -8,6 +8,7 @@ import {
   rememberAcceptedInvitation,
   type MyInvitation,
 } from '@/api/invitations'
+import { branchName } from '@/api/branches'
 import { sportName } from '@/api/sports'
 import { playerName } from '@/api/teams'
 import type { CachedResource } from '@/lib/cache'
@@ -36,9 +37,10 @@ const listed = computed(() =>
     return {
       teamId: invitation.team_id,
       teamName: invitation.team.team_name,
-      // "Fútbol soccer · Te invita Ana López a jugar."
+      // "Fútbol soccer · Rama femenil · Te invita Ana López a jugar."
       detail: [
         sportName(invitation.team.sport),
+        branchName(invitation.team.branch),
         captain ? `Te invita ${captain} a jugar.` : 'Te invitan a jugar.',
       ]
         .filter(Boolean)

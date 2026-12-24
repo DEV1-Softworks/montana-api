@@ -69,6 +69,7 @@ describe('TeamView', () => {
     await vi.waitFor(() => expect(players(wrapper)).toHaveLength(3))
     expect(wrapper.get('h1').text()).toBe('Team Rex')
     expect(wrapper.text()).toContain('Fútbol soccer')
+    expect(wrapper.text()).toContain('Rama varonil')
     expect(wrapper.text()).toContain('Fundado el 19 de agosto de 2023')
     expect(wrapper.text()).toContain('3 jugadores')
     // A full name from the profile when there is one, otherwise the account name.

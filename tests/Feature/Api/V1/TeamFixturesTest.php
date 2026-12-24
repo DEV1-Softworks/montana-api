@@ -64,6 +64,7 @@ class TeamFixturesTest extends TestCase
             'id' => $fixture->id,
             'tournament_id' => $this->tournament->id,
             'round' => 1,
+            'group_number' => null,
             'stage' => Stage::Regular->value,
             'bracket_position' => null,
             'leg' => 0,

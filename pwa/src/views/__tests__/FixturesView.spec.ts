@@ -5,7 +5,7 @@ import { mountApp } from '@/__tests__/app'
 import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
 import type { Fixture } from '@/api/fixtures'
 import { CURRENT_USER_KEY } from '@/api/profile'
-import { writeCache } from '@/lib/cache'
+import { readCache, writeCache } from '@/lib/cache'
 import { resetConnectivity } from '@/lib/connectivity'
 import { flush, pendingCount } from '@/lib/outbox'
 
@@ -750,6 +750,124 @@ describe('FixturesView, American football', () => {
       expect(wrapper.text()).toContain(
         'Sin señal: la postemporada se creará en cuanto vuelva la conexión.',
       ),
+    )
+  })
+})
+
+describe('FixturesView, groups', () => {
+  const enGrupos = { ...torneoApertura, group_count: 2 }
+  const lobos = { ...teamRex, id: 10, team_name: 'Lobos' }
+  const osos = { ...teamRex, id: 11, team_name: 'Osos' }
+  const inGroups = (...groups: (number | null)[]) =>
+    [teamRex, halcones, lobos, osos].map((team, index) => ({
+      ...team,
+      group_number: groups[index] ?? null,
+    }))
+  /** Group A's match of the first round, and group B's. */
+  const groupA: Fixture = { ...rexHalcones, group_number: 1 }
+  const groupB: Fixture = {
+    ...rexHalcones,
+    id: 30,
+    group_number: 2,
+    match_time: '18:30',
+    home_team: { id: 10, team_name: 'Lobos' },
+    away_team: { id: 11, team_name: 'Osos' },
+  }
+
+  const twoGroups = (teams: unknown[], initial: Fixture[] = [], answers: Answers = {}) =>
+    apertura(initial, {
+      '/leagues/3/tournaments': () => ok([enGrupos]),
+      '/tournaments/11/teams': () => ok(teams),
+      ...answers,
+    })
+
+  it('says which group each match is of', async () => {
+    twoGroups(inGroups(1, 1, 2, 2), [groupA, groupB], { '/leagues': () => ok([ligaNorte]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(1))
+    const [first] = shownRounds(wrapper)
+    expect(first).toContain('Grupo A · sábado, 16 de enero')
+    expect(first).toContain('Grupo B · sábado, 16 de enero · 18:30')
+    expect(first).not.toContain('Descansa')
+  })
+
+  it('names no group in a tournament of one', async () => {
+    apertura(drawn)
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(2))
+    expect(wrapper.text()).not.toContain('Grupo')
+  })
+
+  it('says how the groups count before creating the matches', async () => {
+    const fetchMock = twoGroups(inGroups(1, 1, 2, null), [], {
+      '/tournaments/11/fixtures': (init) => ok(init.method === 'POST' ? [groupA, groupB] : []),
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(findButton(wrapper, 'Crear partidos')).toBeDefined())
+    expect(wrapper.text()).toContain(
+      'Cada equipo juega contra los de su grupo. Los equipos que no tengan grupo se sortean entre los grupos con menos equipos.',
+    )
+    expect(wrapper.text()).toContain(
+      'Mientras haya partidos no podrás cambiar los equipos, la fecha de inicio, el formato ni los grupos.',
+    )
+
+    await press(wrapper, 'Crear partidos')
+
+    await vi.waitFor(() => expect(calls(fetchMock, 'POST')).toHaveLength(1))
+  })
+
+  it('says nothing of groups before creating the matches of a tournament of one', async () => {
+    apertura()
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(findButton(wrapper, 'Crear partidos')).toBeDefined())
+    expect(wrapper.text()).not.toContain('Cada equipo juega contra los de su grupo.')
+  })
+
+  it.each([
+    [
+      'two teams for each group',
+      inGroups(1, 1, 2).slice(0, 3),
+      'Antes agrega al menos 4 equipos al torneo: dos por cada uno de sus 2 grupos.',
+    ],
+    [
+      'two teams in every group',
+      inGroups(1, 1, 1, 2),
+      'Cada grupo necesita al menos dos equipos. Antes mueve un equipo al Grupo B.',
+    ],
+  ])('asks for %s first', async (_case, teams, message) => {
+    twoGroups(teams)
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain(message))
+    expect(findButton(wrapper, 'Crear partidos')).toBeUndefined()
+    expect(wrapper.get('a.button').text()).toBe('Ver equipos y grupos')
+    expect(wrapper.get('a.button').attributes('href')).toBe('/leagues/3/tournaments/11')
+  })
+
+  it('keeps the groups of the teams drawn as the matches were made', async () => {
+    twoGroups(inGroups(1, null, 2, null), [], {
+      '/tournaments/11/fixtures': (init) => ok(init.method === 'POST' ? [groupA, groupB] : []),
+    })
+    const wrapper = await open()
+
+    await press(wrapper, 'Crear partidos')
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(1))
+    await vi.waitFor(async () =>
+      expect(
+        (
+          await readCache<{ id: number; group_number: number | null }[]>('tournament-teams:11')
+        )?.data.map((team) => [team.id, team.group_number]),
+      ).toEqual([
+        [7, 1],
+        [8, 1],
+        [10, 2],
+        [11, 2],
+      ]),
     )
   })
 })

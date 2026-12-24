@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Teams;
 
+use App\Enums\Branch;
 use App\Enums\Sport;
 use App\Http\Controllers\Controller;
 use App\Models\Team;
@@ -34,12 +35,38 @@ class TeamsController extends Controller
 
     private const IN_A_TOURNAMENT_MESSAGE = 'El equipo ya está en un torneo. Mientras lo esté no puede cambiar de deporte.';
 
+    private const IN_A_TOURNAMENT_OF_ANOTHER_BRANCH_MESSAGE = 'El equipo ya está en un torneo de otra rama. Mientras lo esté no puede cambiar de rama.';
+
+    /** With the sport and the branch, as each calls itself. */
+    private const NO_SUCH_BRANCH_MESSAGE = 'En %s no hay rama %s.';
+
     /**
+     * The branch is optional: a team keeps the one it has, or none, when
+     * the request doesn't say, since changes made before there was such a
+     * thing may still be on their way from a phone.
+     *
      * @return array<string, string|list<mixed>>
      */
     private function rules(): array
     {
-        return [...self::TEAM_RULES, 'sport' => ['bail', 'required', 'integer', Rule::enum(Sport::class)]];
+        return [
+            ...self::TEAM_RULES,
+            'sport' => ['bail', 'required', 'integer', Rule::enum(Sport::class)],
+            'branch' => ['sometimes', 'bail', 'integer', Rule::enum(Branch::class)],
+        ];
+    }
+
+    /**
+     * Why a team can't be of that branch in that sport, as validation
+     * errors, or none.
+     *
+     * @return array<string, list<string>>
+     */
+    private static function branchErrors(Sport $sport, ?Branch $branch): array
+    {
+        return null === $branch || in_array($branch, $sport->branches(), true)
+            ? []
+            : ['branch' => [sprintf(self::NO_SUCH_BRANCH_MESSAGE, $sport->label(), $branch->label())]];
     }
 
     /**
@@ -54,10 +81,16 @@ class TeamsController extends Controller
             return response()->json(['success' => false, 'error' => $validator->errors()], $this->badRequestStatus);
         }
 
+        $errors = self::branchErrors($request->enum('sport', Sport::class), $request->enum('branch', Branch::class));
+
+        if ([] !== $errors) {
+            return response()->json(['success' => false, 'error' => $errors], $this->badRequestStatus);
+        }
+
         // Workflow for uploading pictures
 
         $team = Team::create([
-            ...$request->only(['team_name', 'sport', 'team_logo', 'foundation_date', 'brochure']),
+            ...$request->only(['team_name', 'sport', 'branch', 'team_logo', 'foundation_date', 'brochure']),
             'captain_user_id' => Auth::id(),
         ]);
 
@@ -141,7 +174,8 @@ class TeamsController extends Controller
     }
 
     /**
-     * A team in a tournament keeps its sport, which is the tournament's.
+     * A team in a tournament keeps its sport, which is the tournament's,
+     * and can't take a branch other than the tournament's.
      */
     public function updateTeam(int $id, Request $request): JsonResponse
     {
@@ -163,19 +197,30 @@ class TeamsController extends Controller
 
         // Locked, so it can't be put in a tournament of the sport it is
         // leaving at that very moment (see TournamentTeamController).
-        $isSaved = DB::transaction(function () use ($team, $request): bool {
+        $errors = DB::transaction(function () use ($team, $request): array {
             $team = Team::lockForUpdate()->findOrFail($team->id);
-            $team->fill($request->only(['team_name', 'sport', 'foundation_date', 'brochure']));
+            $team->fill($request->only(['team_name', 'sport', 'branch', 'foundation_date', 'brochure']));
 
             if ($team->isDirty('sport') && $team->isInATournament()) {
-                return false;
+                return ['sport' => [self::IN_A_TOURNAMENT_MESSAGE]];
             }
 
-            return $team->save();
+            // Also the branch it had, when its new sport doesn't have it.
+            $errors = self::branchErrors($team->sport, $team->branch);
+
+            if ([] === $errors && $team->isDirty('branch') && $team->isInATournamentOfAnotherBranch()) {
+                $errors = ['branch' => [self::IN_A_TOURNAMENT_OF_ANOTHER_BRANCH_MESSAGE]];
+            }
+
+            if ([] === $errors) {
+                $team->save();
+            }
+
+            return $errors;
         });
 
-        if (! $isSaved) {
-            return response()->json(['success' => false, 'error' => ['sport' => [self::IN_A_TOURNAMENT_MESSAGE]]], $this->badRequestStatus);
+        if ([] !== $errors) {
+            return response()->json(['success' => false, 'error' => $errors], $this->badRequestStatus);
         }
 
         return response()->json(['success' => true, 'message' => 'Equipo actualizado correctamente.'], $this->successStatus);

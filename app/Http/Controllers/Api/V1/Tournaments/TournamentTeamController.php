@@ -31,8 +31,11 @@ class TournamentTeamController extends Controller
 
     private const OTHER_SPORT_MESSAGE = 'Ese equipo juega %s y este torneo es de %s.';
 
+    private const OTHER_BRANCH_MESSAGE = 'Ese equipo es de la rama %s y este torneo es de la rama %s.';
+
     /**
-     * The tournament's teams, by name. Deleted teams are left out.
+     * The tournament's teams, by name, each with its group (group_number,
+     * null while it has none). Deleted teams are left out.
      */
     public function getTeams(int $id): JsonResponse
     {
@@ -42,18 +45,14 @@ class TournamentTeamController extends Controller
             return response()->json(['success' => false, 'message' => self::NOT_FOUND_MESSAGE], $this->notFoundStatus);
         }
 
-        $teams = Team::whereIn('id', $tournament->teamEntries()->select('team_id'))
-            ->orderBy('team_name')
-            ->orderBy('id')
-            ->get();
-
-        return response()->json(['success' => true, 'data' => $teams], $this->successStatus);
+        return response()->json(['success' => true, 'data' => $tournament->teamsWithGroups()], $this->successStatus);
     }
 
     /**
      * Adding a team that is already in succeeds without changing anything,
      * so adding it from two phones never shows an error. A team only gets
-     * into a tournament of the sport it plays.
+     * into a tournament of the sport it plays, and of its branch when both
+     * say theirs. It starts without a group.
      */
     public function addTeam(int $id, Request $request): JsonResponse
     {
@@ -98,6 +97,10 @@ class TournamentTeamController extends Controller
                 return null === $team
                     ? self::TEAM_GONE_MESSAGE
                     : sprintf(self::OTHER_SPORT_MESSAGE, $team->sport->label(), $tournament->sport->label());
+            }
+
+            if (null !== $team->branch && null !== $tournament->branch && $team->branch !== $tournament->branch) {
+                return sprintf(self::OTHER_BRANCH_MESSAGE, $team->branch->label(), $tournament->branch->label());
             }
 
             $tournament->teamEntries()->create($entry);

@@ -2,16 +2,19 @@
 
 namespace App\Models;
 
+use App\Enums\Branch;
 use App\Enums\Sport;
 use App\Enums\TournamentFormat;
 use App\Support\Standings;
 use Closure;
 use Database\Factories\TournamentFactory;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -26,6 +29,9 @@ class Tournament extends Model
     /** The yellow cards that suspend a player, unless the tournament says otherwise. */
     public const DEFAULT_YELLOW_CARD_LIMIT = 5;
 
+    /** The most groups its teams can be shared out in: A to H. */
+    public const MAX_GROUPS = 8;
+
     // Without its public link or whether that names the suspended players
     // (public_suspensions): each changes at an address of its own (see
     // PublicLinkController), never with the tournament's fields.
@@ -33,11 +39,18 @@ class Tournament extends Model
         'league_id',
         'tournament_name',
         'sport',
+        'branch',
         'description',
         'rules_url',
         'start_date',
         'format',
+        'group_count',
         'yellow_card_limit',
+    ];
+
+    // One group, unless it says otherwise: every team plays every other.
+    protected $attributes = [
+        'group_count' => 1,
     ];
 
     // How its playoffs are played is set when they are made, never by a
@@ -54,6 +67,8 @@ class Tournament extends Model
             'start_date' => 'date:Y-m-d',
             'format' => TournamentFormat::class,
             'sport' => Sport::class,
+            'branch' => Branch::class,
+            'group_count' => 'integer',
             'yellow_card_limit' => 'integer',
             'public_suspensions' => 'boolean',
             'playoff_legs' => 'integer',
@@ -137,6 +152,60 @@ class Tournament extends Model
     }
 
     /**
+     * Whether a team of another branch has a place in it. Then it can't be
+     * of the one it has now. A team that doesn't say its branch fits any.
+     */
+    public function hasTeamsOfAnotherBranch(): bool
+    {
+        return Team::whereIn('id', $this->teamEntries()->select('team_id'))
+            ->whereNotNull('branch')
+            ->where('branch', '!=', $this->branch)
+            ->exists();
+    }
+
+    /**
+     * Whether its teams are shared out in groups, each playing among
+     * themselves, instead of all playing all.
+     */
+    public function hasGroups(): bool
+    {
+        return $this->group_count > 1;
+    }
+
+    /** What a group is called, by its number: "Grupo A" for the first. */
+    public static function groupName(int $number): string
+    {
+        return 'Grupo '.chr(ord('A') + $number - 1);
+    }
+
+    /**
+     * Its teams that still exist, by name, each with the group it is in
+     * (group_number): null until it is drawn or put in one, and always in
+     * a tournament of one group.
+     *
+     * @return Collection<int, Team>
+     */
+    public function teamsWithGroups(): Collection
+    {
+        $groups = $this->teamEntries()->pluck('group_number', 'team_id');
+
+        return Team::whereIn('id', $groups->keys())
+            ->orderBy('team_name')
+            ->orderBy('id')
+            ->get()
+            ->each(fn (Team $team) => $team->setAttribute('group_number', $this->groupOf($groups[$team->id])));
+    }
+
+    /**
+     * The group a number kept for a team stands for, or null when it is
+     * none of the ones the tournament has now.
+     */
+    public function groupOf(?int $number): ?int
+    {
+        return $this->hasGroups() && null !== $number && $number <= $this->group_count ? $number : null;
+    }
+
+    /**
      * The matches in its schedule.
      *
      * @return HasMany<Fixture, $this>
@@ -165,13 +234,33 @@ class Tournament extends Model
     /**
      * Its table, as the API sends it: every team in the regular rounds,
      * first to last, by its sport's points. The playoffs don't count for it.
+     * With groups it is one table after another, each with positions of
+     * its own, and every row says which group it is of (group_number,
+     * null in a tournament of one group).
      *
      * @return list<array<string, mixed>>
      */
     public function standings(): array
     {
-        $fixtures = $this->fixtures()->regular()->get();
+        return $this->fixtures()->regular()->get()
+            ->groupBy(fn (Fixture $fixture): int => $fixture->group_number ?? 0)
+            ->sortKeys()
+            ->flatMap(fn (EloquentCollection $fixtures, int $group): array => array_map(
+                fn (array $row): array => [...$row, 'group_number' => 0 === $group ? null : $group],
+                $this->table($fixtures),
+            ))
+            ->values()
+            ->all();
+    }
 
+    /**
+     * The table of the teams that play these matches.
+     *
+     * @param  EloquentCollection<int, Fixture>  $fixtures
+     * @return list<array<string, mixed>>
+     */
+    private function table(EloquentCollection $fixtures): array
+    {
         // With the ones deleted since, which keep their matches. By name, as
         // teams that share a position are listed.
         $teams = Team::withTrashed()

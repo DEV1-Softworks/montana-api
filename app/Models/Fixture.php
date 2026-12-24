@@ -28,6 +28,7 @@ class Fixture extends Model
     protected $fillable = [
         'tournament_id',
         'round',
+        'group_number',
         'stage',
         'bracket_position',
         'leg',
@@ -63,6 +64,7 @@ class Fixture extends Model
         return [
             'tournament_id' => 'integer',
             'round' => 'integer',
+            'group_number' => 'integer',
             'stage' => Stage::class,
             'bracket_position' => 'integer',
             'leg' => 'integer',

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\Branch;
 use App\Enums\Sport;
 use Database\Factories\TeamFactory;
 use Illuminate\Database\Eloquent\Builder;
@@ -26,6 +27,7 @@ class Team extends Model
         'captain_user_id',
         'team_name',
         'sport',
+        'branch',
         'team_logo',
         'foundation_date',
         'brochure',
@@ -42,6 +44,7 @@ class Team extends Model
         return [
             'captain_user_id' => 'integer',
             'sport' => Sport::class,
+            'branch' => Branch::class,
         ];
     }
 
@@ -105,6 +108,21 @@ class Team extends Model
     public function isInATournament(): bool
     {
         return TournamentTeam::where('team_id', $this->id)->whereHas('tournament.league')->exists();
+    }
+
+    /**
+     * Whether it has a place in a tournament that still exists and is of a
+     * branch other than the team's. Then the team can't be of this one. A
+     * tournament that doesn't say its branch takes teams of any.
+     */
+    public function isInATournamentOfAnotherBranch(): bool
+    {
+        return TournamentTeam::where('team_id', $this->id)
+            ->whereHas('tournament', fn (Builder $tournaments) => $tournaments
+                ->whereHas('league')
+                ->whereNotNull('branch')
+                ->where('branch', '!=', $this->branch))
+            ->exists();
     }
 
     /**

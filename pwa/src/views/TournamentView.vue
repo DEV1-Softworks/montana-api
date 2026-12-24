@@ -17,6 +17,7 @@ import {
   leagueTournamentsKey,
 } from '@/api/leagues'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
+import { branchName } from '@/api/branches'
 import { SOCCER, sportName, sportRules } from '@/api/sports'
 import { suspensionRule } from '@/api/suspensions'
 import type { Team } from '@/api/teams'
@@ -36,6 +37,7 @@ import DataFreshness from '@/components/DataFreshness.vue'
 import PublicLinkCard from '@/components/PublicLinkCard.vue'
 import ResourceBlock from '@/components/ResourceBlock.vue'
 import TournamentFacts from '@/components/TournamentFacts.vue'
+import TournamentGroupsCard from '@/components/TournamentGroupsCard.vue'
 import { useAccountResource } from '@/composables/useAccountResource'
 import { isOnline } from '@/lib/connectivity'
 import { errorMessage, firstFieldErrors } from '@/lib/errors'
@@ -123,6 +125,17 @@ function isListed(teamId: number): boolean {
 /** Whether a team plays the tournament's sport: the API takes no other. */
 function playsItsSport(team: Team): boolean {
   return (team.sport ?? SOCCER) === tournament.value?.sport
+}
+
+/**
+ * Whether a team is of the tournament's branch, as the API asks: one that
+ * never said its own fits any tournament, and any team fits a tournament
+ * that never said its own.
+ */
+function isOfItsBranch(team: Team): boolean {
+  const branch = tournament.value?.branch ?? null
+
+  return branch === null || (team.branch ?? null) === null || team.branch === branch
 }
 
 /** The team whose removal is waiting to be confirmed. */
@@ -259,8 +272,10 @@ async function add(team: Team): Promise<void> {
         <p v-if="tournament.description">{{ tournament.description }}</p>
         <TournamentFacts
           :sport="tournament.sport"
+          :branch="tournament.branch"
           :start-date="tournament.start_date"
           :format="tournament.format"
+          :group-count="tournament.group_count"
         />
         <p v-if="suspensionRule(tournament)" class="muted">{{ suspensionRule(tournament) }}</p>
         <a v-if="rulesUrl" :href="rulesUrl" target="_blank" rel="noopener noreferrer">
@@ -371,6 +386,13 @@ async function add(team: Team): Promise<void> {
       />
     </section>
 
+    <TournamentGroupsCard
+      v-if="!isGone && tournament && tournament.id !== undefined && tournament.group_count > 1"
+      :tournament="{ ...tournament, id: tournament.id }"
+      :teams="listed"
+      :can-change="canChangeTeams"
+    />
+
     <section v-if="canChangeTeams && !isGone" class="card" aria-labelledby="add-title">
       <h2 id="add-title" class="card__title">Agregar equipo</h2>
       <AppAlert v-if="addNotice" tone="success">{{ addNotice }}</AppAlert>
@@ -399,12 +421,16 @@ async function add(team: Team): Promise<void> {
               <span v-if="sportName(team.sport)" class="muted team__note">
                 {{ sportName(team.sport) }}
               </span>
+              <span v-if="branchName(team.branch)" class="muted team__note">
+                {{ branchName(team.branch) }}
+              </span>
               <span v-if="formatDate(team.foundation_date)" class="muted team__note">
                 Fundado el {{ formatDate(team.foundation_date) }}
               </span>
             </span>
             <span v-if="isListed(team.id)" class="muted">En el torneo</span>
             <span v-else-if="!playsItsSport(team)" class="muted">Juega otro deporte</span>
+            <span v-else-if="!isOfItsBranch(team)" class="muted">Es de otra rama</span>
             <AppButton v-else :aria-label="`Agregar a ${team.team_name}`" @click="add(team)">
               Agregar
             </AppButton>

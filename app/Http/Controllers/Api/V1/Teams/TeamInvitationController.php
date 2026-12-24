@@ -150,7 +150,7 @@ class TeamInvitationController extends Controller
                 'id' => $invitation->id,
                 'team_id' => $invitation->team_id,
                 'created_at' => $invitation->created_at,
-                'team' => $invitation->team->only(['id', 'team_name', 'sport', 'team_logo', 'foundation_date']),
+                'team' => $invitation->team->only(['id', 'team_name', 'sport', 'branch', 'team_logo', 'foundation_date']),
                 // Names only, as teammates see each other.
                 'captain' => $invitation->team->captain?->toPublicArray(),
             ]);

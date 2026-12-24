@@ -10,10 +10,12 @@ import {
   teamRex,
   torneoApertura,
 } from '@/__tests__/api'
-import { mountApp } from '@/__tests__/app'
+import { deferred, mountApp } from '@/__tests__/app'
 import { failingFetch, jsonResponse, setDeviceOnline, settle } from '@/__tests__/helpers'
 import type { Tournament } from '@/api/leagues'
+import type { Team } from '@/api/teams'
 import { readCache, writeCache } from '@/lib/cache'
+import { reportNetworkFailure } from '@/lib/connectivity'
 import { flush, pendingCount } from '@/lib/outbox'
 
 const PATH = '/leagues/3/tournaments/11'
@@ -178,7 +180,11 @@ describe('TournamentView, adding teams', () => {
     expect(JSON.parse(String(init?.body))).toEqual({ team_id: 8 })
     expect(init?.headers).toMatchObject({ 'Idempotency-Key': expect.any(String) })
     await vi.waitFor(async () =>
-      expect((await readCache('tournament-teams:11'))?.data).toEqual([halcones, teamRex]),
+      expect((await readCache('tournament-teams:11'))?.data).toEqual([
+        // It got in without a group.
+        { ...halcones, group_number: null },
+        teamRex,
+      ]),
     )
   })
 
@@ -800,5 +806,441 @@ describe('TournamentView, public link', () => {
       ).toBeNull(),
     )
     await vi.waitFor(() => expect(card(wrapper).text()).not.toContain('Por enviar'))
+  })
+})
+
+describe('TournamentView, branches', () => {
+  const femenil = { ...halcones, id: 9, team_name: 'Gacelas', branch: 2 }
+  const sinRama = { ...halcones, id: 10, team_name: 'Veteranos', branch: null }
+
+  it('shows the tournament’s branch, and none for one that never chose it', async () => {
+    apertura()
+    const wrapper = await open()
+    await vi.waitFor(() => expect(wrapper.get('.intro').text()).toContain('Rama varonil'))
+
+    apertura({ '/leagues/3/tournaments': () => ok([{ ...torneoApertura, branch: null }]) })
+    const old = await open()
+    await vi.waitFor(() => expect(old.get('.intro').text()).toContain('Fútbol soccer'))
+    expect(old.text()).not.toContain('Rama')
+  })
+
+  it('only offers to add the teams of its branch, and the ones that never chose theirs', async () => {
+    const fetchMock = anaManages({ '/teams/lookup': () => ok([femenil, halcones, sinRama]) })
+    const wrapper = await open()
+
+    await searchFor(wrapper, 'beto@example.com')
+
+    const found = () => wrapper.get('[aria-label="Equipos encontrados"]')
+    await vi.waitFor(() => expect(found().text()).toContain('Gacelas'))
+    expect(found().text()).toContain('Rama femenil')
+    expect(found().text()).toContain('Es de otra rama')
+    expect(findButton(wrapper, 'Agregar a Gacelas')).toBeUndefined()
+    expect(findButton(wrapper, 'Agregar a Halcones')).toBeDefined()
+    expect(findButton(wrapper, 'Agregar a Veteranos')).toBeDefined()
+    expect(calls(fetchMock, 'POST', '/tournaments/11/teams')).toHaveLength(0)
+  })
+
+  it('offers every team of its sport while it has no branch', async () => {
+    anaManages({
+      '/leagues/3/tournaments': () => ok([{ ...torneoApertura, branch: null }]),
+      '/teams/lookup': () => ok([femenil, halcones]),
+    })
+    const wrapper = await open()
+
+    await searchFor(wrapper, 'beto@example.com')
+
+    await vi.waitFor(() => expect(findButton(wrapper, 'Agregar a Gacelas')).toBeDefined())
+    expect(findButton(wrapper, 'Agregar a Halcones')).toBeDefined()
+    expect(wrapper.text()).not.toContain('Es de otra rama')
+  })
+})
+
+describe('TournamentView, groups', () => {
+  const enGrupos = { ...torneoApertura, group_count: 2 }
+  const lobos = { ...halcones, id: 9, team_name: 'Lobos' }
+  const osos = { ...halcones, id: 10, team_name: 'Osos' }
+  const DRAWN = 'Grupos sorteados. Puedes mover equipos si hace falta.'
+  const WAITING = 'Hay cambios por enviar. Podrás sortear en cuanto se envíen.'
+
+  const inGroups = (...groups: (number | null)[]): Team[] =>
+    [halcones, lobos, osos, teamRex].map((team, index) => ({
+      ...team,
+      group_number: groups[index] ?? null,
+    }))
+
+  /**
+   * A tournament of two groups, as Ana, responsible for its league, sees
+   * it: the API draws the teams in turn, A, B, A, B, and moves the one asked.
+   */
+  function twoGroups(initial: Team[], answers: Answers = {}) {
+    let teams = initial
+    const move = (teamId: number) => (init: RequestInit) => {
+      const { group_number: group } = JSON.parse(String(init.body))
+      teams = teams.map((team) => (team.id === teamId ? { ...team, group_number: group } : team))
+
+      return jsonResponse(200, {
+        success: true,
+        message: 'Equipo cambiado de grupo correctamente.',
+      })
+    }
+
+    return anaManages({
+      '/leagues/3/tournaments': () => ok([enGrupos]),
+      '/tournaments/11/teams': () => ok(teams),
+      '/tournaments/11/groups': () => {
+        teams = teams.map((team, index) => ({ ...team, group_number: (index % 2) + 1 }))
+
+        return jsonResponse(200, {
+          success: true,
+          message: 'Grupos sorteados correctamente.',
+          data: teams,
+        })
+      },
+      '/tournaments/11/teams/7/group': move(7),
+      '/tournaments/11/teams/8/group': move(8),
+      ...answers,
+    })
+  }
+
+  const card = (wrapper: VueWrapper) => wrapper.find('[aria-labelledby="groups-title"]')
+
+  /** Each group on screen, as "Grupo A 2 equipos", with its teams. */
+  function shownGroups(wrapper: VueWrapper) {
+    return card(wrapper)
+      .findAll('section.group')
+      .map((group) => [
+        group.get('h3').text().replace(/\s+/g, ' '),
+        group.findAll('.team__who > span:first-child').map((name) => name.text()),
+      ])
+  }
+
+  const groupOf = (wrapper: VueWrapper, team: string) =>
+    card(wrapper).find(`select[aria-label="Grupo de ${team}"]`)
+
+  async function cardShown(wrapper: VueWrapper, groups = 2) {
+    await vi.waitFor(() => expect(shownGroups(wrapper).length).toBeGreaterThanOrEqual(groups))
+  }
+
+  it('has none to show in a tournament of one group', async () => {
+    anaManages()
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(teamNames(wrapper)).toEqual(['Team Rex']))
+    await settle()
+    expect(card(wrapper).exists()).toBe(false)
+    expect(wrapper.get('.intro').text()).not.toContain('grupo')
+  })
+
+  it('shows each group’s teams to anyone, with nothing to change', async () => {
+    twoGroups(inGroups(1, 2, 2, 1), { '/leagues': () => ok([ligaNorte]) })
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(shownGroups(wrapper)).toEqual([
+        ['Grupo A 2 equipos', ['Halcones', 'Team Rex']],
+        ['Grupo B 2 equipos', ['Lobos', 'Osos']],
+      ]),
+    )
+    expect(wrapper.get('.intro').text()).toContain('2 grupos')
+    expect(card(wrapper).text()).toContain('Cada equipo juega contra los de su grupo.')
+    await settle()
+    expect(card(wrapper).find('select').exists()).toBe(false)
+    expect(card(wrapper).find('button').exists()).toBe(false)
+  })
+
+  it('draws the teams into the groups for the responsible user', async () => {
+    const fetchMock = twoGroups(inGroups())
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(shownGroups(wrapper)).toEqual([
+        ['Grupo A 0 equipos', []],
+        ['Grupo B 0 equipos', []],
+        ['Sin grupo 4 equipos', ['Halcones', 'Lobos', 'Osos', 'Team Rex']],
+      ]),
+    )
+    expect(card(wrapper).text()).toContain(
+      'Al crear los partidos, Montana sortea a los equipos sin grupo entre los grupos con menos equipos.',
+    )
+
+    await press(wrapper, 'Sortear grupos')
+
+    await vi.waitFor(() => expect(card(wrapper).text()).toContain(DRAWN))
+    expect(shownGroups(wrapper)).toEqual([
+      ['Grupo A 2 equipos', ['Halcones', 'Osos']],
+      ['Grupo B 2 equipos', ['Lobos', 'Team Rex']],
+    ])
+    expect(calls(fetchMock, 'PUT', '/tournaments/11/groups')).toHaveLength(1)
+    expect(pendingCount.value).toBe(0)
+    // It is what the device keeps, for when there is no signal.
+    expect(
+      (await readCache<Team[]>('tournament-teams:11'))?.data.map((team) => team.group_number),
+    ).toEqual([1, 2, 1, 2])
+    expect(findButton(wrapper, 'Sortear de nuevo')).toBeDefined()
+    expect(findButton(wrapper, 'Sortear grupos')).toBeUndefined()
+  })
+
+  it('asks before drawing again, and can be called off', async () => {
+    const fetchMock = twoGroups(inGroups(1, 1, 1, 2))
+    const wrapper = await open()
+    await cardShown(wrapper)
+
+    await press(wrapper, 'Sortear de nuevo')
+    expect(card(wrapper).text()).toContain(
+      '¿Sortear de nuevo? Todos los equipos se reparten otra vez al azar.',
+    )
+    await press(wrapper, 'Cancelar')
+
+    expect(card(wrapper).text()).not.toContain('¿Sortear de nuevo?')
+    expect(calls(fetchMock, 'PUT', '/tournaments/11/groups')).toHaveLength(0)
+
+    await press(wrapper, 'Sortear de nuevo')
+    await press(wrapper, 'Sí, sortear')
+
+    await vi.waitFor(() => expect(card(wrapper).text()).toContain(DRAWN))
+    expect(shownGroups(wrapper)).toEqual([
+      ['Grupo A 2 equipos', ['Halcones', 'Osos']],
+      ['Grupo B 2 equipos', ['Lobos', 'Team Rex']],
+    ])
+    expect(calls(fetchMock, 'PUT', '/tournaments/11/groups')).toHaveLength(1)
+    expect(card(wrapper).text()).not.toContain('¿Sortear de nuevo?')
+  })
+
+  it('moves a team to another group', async () => {
+    const fetchMock = twoGroups(inGroups(1, 1, 2, 1))
+    const wrapper = await open()
+    await cardShown(wrapper)
+    await vi.waitFor(() => expect(groupOf(wrapper, 'Team Rex').exists()).toBe(true))
+    expect((groupOf(wrapper, 'Team Rex').element as HTMLSelectElement).value).toBe('1')
+    expect(
+      groupOf(wrapper, 'Team Rex')
+        .findAll('option')
+        .map((option) => option.text()),
+    ).toEqual(['Grupo A', 'Grupo B'])
+
+    await groupOf(wrapper, 'Team Rex').setValue('2')
+
+    await vi.waitFor(() =>
+      expect(shownGroups(wrapper)).toEqual([
+        ['Grupo A 2 equipos', ['Halcones', 'Lobos']],
+        ['Grupo B 2 equipos', ['Osos', 'Team Rex']],
+      ]),
+    )
+    await vi.waitFor(() =>
+      expect(calls(fetchMock, 'PUT', '/tournaments/11/teams/7/group')).toHaveLength(1),
+    )
+    expect(
+      JSON.parse(String(calls(fetchMock, 'PUT', '/tournaments/11/teams/7/group')[0]![1]?.body)),
+    ).toEqual({ group_number: 2 })
+    await vi.waitFor(() => expect(card(wrapper).text()).not.toContain('Por enviar'))
+    expect((groupOf(wrapper, 'Team Rex').element as HTMLSelectElement).value).toBe('2')
+  })
+
+  it('sends nothing when the team is left in its group', async () => {
+    const fetchMock = twoGroups(inGroups(1, 1, 2, 1))
+    const wrapper = await open()
+    await cardShown(wrapper)
+    await vi.waitFor(() => expect(groupOf(wrapper, 'Team Rex').exists()).toBe(true))
+
+    await groupOf(wrapper, 'Team Rex').setValue('1')
+    await settle()
+
+    expect(pendingCount.value).toBe(0)
+    expect(calls(fetchMock, 'PUT', '/tournaments/11/teams/7/group')).toHaveLength(0)
+  })
+
+  it('draws once, however many times it is asked', async () => {
+    const late = deferred<Response>()
+    const fetchMock = twoGroups(inGroups(), { '/tournaments/11/groups': () => late.promise })
+    const wrapper = await open()
+    await cardShown(wrapper, 3)
+    await vi.waitFor(() => expect(findButton(wrapper, 'Sortear grupos')).toBeDefined())
+
+    const button = findButton(wrapper, 'Sortear grupos')!
+    void button.trigger('click')
+    void button.trigger('click')
+    await settle()
+
+    expect(calls(fetchMock, 'PUT', '/tournaments/11/groups')).toHaveLength(1)
+    late.resolve(jsonResponse(200, { success: true, data: inGroups(1, 2, 1, 2) }))
+    await vi.waitFor(() => expect(card(wrapper).text()).toContain(DRAWN))
+  })
+
+  it('puts a team without a group in the one chosen', async () => {
+    const fetchMock = twoGroups(inGroups(null, 1, 2, 2))
+    const wrapper = await open()
+    await cardShown(wrapper, 3)
+    await vi.waitFor(() => expect(groupOf(wrapper, 'Halcones').exists()).toBe(true))
+    expect(
+      groupOf(wrapper, 'Halcones')
+        .findAll('option')
+        .map((option) => option.text()),
+    ).toEqual(['Sin grupo', 'Grupo A', 'Grupo B'])
+
+    await groupOf(wrapper, 'Halcones').setValue('1')
+
+    await vi.waitFor(() =>
+      expect(shownGroups(wrapper)).toEqual([
+        ['Grupo A 2 equipos', ['Halcones', 'Lobos']],
+        ['Grupo B 2 equipos', ['Osos', 'Team Rex']],
+      ]),
+    )
+    await vi.waitFor(() =>
+      expect(calls(fetchMock, 'PUT', '/tournaments/11/teams/8/group')).toHaveLength(1),
+    )
+  })
+
+  it('holds the draw while a move is on its way, so it is not undone', async () => {
+    const late = deferred<Response>()
+    const fetchMock = twoGroups(inGroups(1, 1, 2, 1), {
+      '/tournaments/11/teams/7/group': () => late.promise,
+    })
+    const wrapper = await open()
+    await cardShown(wrapper)
+    await vi.waitFor(() => expect(groupOf(wrapper, 'Team Rex').exists()).toBe(true))
+    expect(card(wrapper).text()).not.toContain(WAITING)
+
+    await groupOf(wrapper, 'Team Rex').setValue('2')
+
+    await vi.waitFor(() => expect(card(wrapper).text()).toContain(WAITING))
+    expect(card(wrapper).text()).toContain('Por enviar')
+    expect(findButton(wrapper, 'Sortear de nuevo')!.attributes('disabled')).toBeDefined()
+    await press(wrapper, 'Sortear de nuevo')
+    expect(card(wrapper).text()).not.toContain('¿Sortear de nuevo?')
+
+    late.resolve(jsonResponse(200, { success: true }))
+
+    await vi.waitFor(() => expect(card(wrapper).text()).not.toContain(WAITING))
+    expect(card(wrapper).text()).not.toContain('Por enviar')
+    expect(findButton(wrapper, 'Sortear de nuevo')!.attributes('disabled')).toBeUndefined()
+    expect(calls(fetchMock, 'PUT', '/tournaments/11/groups')).toHaveLength(0)
+  })
+
+  it('moves a team without signal, and sends it once there is some', async () => {
+    twoGroups(inGroups(1, 1, 2, 1))
+    const wrapper = await open()
+    await cardShown(wrapper)
+    await vi.waitFor(() => expect(groupOf(wrapper, 'Team Rex').exists()).toBe(true))
+    failingFetch()
+
+    await groupOf(wrapper, 'Team Rex').setValue('2')
+
+    await vi.waitFor(() =>
+      expect(shownGroups(wrapper)[1]).toEqual(['Grupo B 2 equipos', ['Osos', 'Team Rex']]),
+    )
+    await vi.waitFor(() => expect(card(wrapper).text()).toContain('Por enviar'))
+    expect(pendingCount.value).toBe(1)
+
+    const fetchMock = twoGroups(inGroups(1, 1, 2, 1))
+    await flush()
+
+    expect(calls(fetchMock, 'PUT', '/tournaments/11/teams/7/group')).toHaveLength(1)
+    await vi.waitFor(() => expect(card(wrapper).text()).not.toContain('Por enviar'))
+    expect(shownGroups(wrapper)[1]).toEqual(['Grupo B 2 equipos', ['Osos', 'Team Rex']])
+  })
+
+  it('puts the team back and explains why when the API refuses the move', async () => {
+    const message = 'El torneo ya tiene partidos. Elimínalos para poder cambiar los grupos.'
+    twoGroups(inGroups(1, 1, 2, 1), {
+      '/tournaments/11/teams/7/group': () => jsonResponse(409, { success: false, message }),
+    })
+    const wrapper = await open()
+    await cardShown(wrapper)
+    await vi.waitFor(() => expect(groupOf(wrapper, 'Team Rex').exists()).toBe(true))
+
+    await groupOf(wrapper, 'Team Rex').setValue('2')
+
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(
+        `No se pudo guardar «Pasar a Team Rex al Grupo B del torneo Apertura 2027»: ${message}`,
+      ),
+    )
+    expect(shownGroups(wrapper)).toEqual([
+      ['Grupo A 3 equipos', ['Halcones', 'Lobos', 'Team Rex']],
+      ['Grupo B 1 equipo', ['Osos']],
+    ])
+  })
+
+  it('needs a connection to draw, and leaves nothing waiting without one', async () => {
+    twoGroups(inGroups())
+    const wrapper = await open()
+    await cardShown(wrapper, 3)
+    await vi.waitFor(() => expect(findButton(wrapper, 'Sortear grupos')).toBeDefined())
+    setDeviceOnline(false)
+    const fetchMock = failingFetch()
+    reportNetworkFailure()
+
+    await vi.waitFor(() =>
+      expect(card(wrapper).text()).toContain('Necesitas conexión para sortear los grupos.'),
+    )
+    expect(findButton(wrapper, 'Sortear grupos')!.attributes('disabled')).toBeDefined()
+    await press(wrapper, 'Sortear grupos')
+    await settle()
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(pendingCount.value).toBe(0)
+    expect(card(wrapper).find('.alert--error').exists()).toBe(false)
+  })
+
+  it('explains why when the API refuses to draw, and offers it again', async () => {
+    const message = 'El torneo ya tiene partidos. Elimínalos para poder cambiar los grupos.'
+    const fetchMock = twoGroups(inGroups(), {
+      '/tournaments/11/groups': () => jsonResponse(409, { success: false, message }),
+    })
+    const wrapper = await open()
+    await cardShown(wrapper, 3)
+
+    await press(wrapper, 'Sortear grupos')
+
+    await vi.waitFor(() => expect(card(wrapper).get('.alert--error').text()).toBe(message))
+    expect(shownGroups(wrapper)[2]![0]).toBe('Sin grupo 4 equipos')
+    expect(findButton(wrapper, 'Sortear grupos')!.attributes('disabled')).toBeUndefined()
+    expect(calls(fetchMock, 'PUT', '/tournaments/11/groups')).toHaveLength(1)
+  })
+
+  it('asks to sign in again when the session ended', async () => {
+    twoGroups(inGroups(), { '/tournaments/11/groups': () => jsonResponse(401, {}) })
+    const { wrapper, auth } = await mountApp(PATH, { token: '1|abc' })
+    await cardShown(wrapper, 3)
+
+    await press(wrapper, 'Sortear grupos')
+
+    await vi.waitFor(() => expect(auth.sessionExpired).toBe(true))
+  })
+
+  it('asks for teams first while the tournament has none', async () => {
+    twoGroups([])
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(card(wrapper).text()).toContain(
+        'Agrega equipos al torneo para repartirlos en sus 2 grupos.',
+      ),
+    )
+    await settle()
+    expect(findButton(wrapper, 'Sortear grupos')).toBeUndefined()
+    expect(shownGroups(wrapper)).toEqual([
+      ['Grupo A 0 equipos', []],
+      ['Grupo B 0 equipos', []],
+    ])
+  })
+
+  it('leaves the groups as they are once the tournament has matches', async () => {
+    twoGroups(inGroups(1, 2, 2, 1), {
+      '/tournaments/11/fixtures': () => ok([{ ...rexHalcones, group_number: 1 }]),
+    })
+    const wrapper = await open()
+
+    await cardShown(wrapper)
+    await vi.waitFor(() =>
+      expect(wrapper.find('[aria-labelledby="fixtures-title"] a').exists()).toBe(true),
+    )
+    await settle()
+    expect(card(wrapper).find('select').exists()).toBe(false)
+    expect(findButton(wrapper, 'Sortear de nuevo')).toBeUndefined()
+    expect(shownGroups(wrapper)).toEqual([
+      ['Grupo A 2 equipos', ['Halcones', 'Team Rex']],
+      ['Grupo B 2 equipos', ['Lobos', 'Osos']],
+    ])
   })
 })

@@ -74,6 +74,7 @@ describe('HomeView', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('Team Rex'))
     const teams = card(wrapper, 'Equipos que capitaneas')
     expect(teams.text()).toContain('Fútbol soccer')
+    expect(teams.text()).toContain('Rama varonil')
     expect(teams.text()).toContain('Fundado el 19 de agosto de 2023')
     expect(teams.get('a').attributes('href')).toBe('/teams/7')
 

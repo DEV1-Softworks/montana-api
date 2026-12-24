@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Fixture;
 use App\Models\League;
 use App\Models\Team;
+use App\Models\Tournament;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 
@@ -143,7 +144,8 @@ final class TeamCalendar
             default => '',
         };
 
-        $lines = [$fixture->stage->matchName($fixture->round).$leg.' · '.$fixture->tournament->tournament_name];
+        $group = null === $fixture->group_number ? '' : ' · '.Tournament::groupName($fixture->group_number);
+        $lines = [$fixture->stage->matchName($fixture->round).$leg.$group.' · '.$fixture->tournament->tournament_name];
 
         if (null === $fixture->home_score && $fixture->isPostponed()) {
             $lines[] = 'Este partido se pospuso y todavía no tiene nuevo día.';

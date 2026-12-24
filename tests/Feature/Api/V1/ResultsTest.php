@@ -214,6 +214,7 @@ class ResultsTest extends TestCase
                 ['played', 'won', 'drawn', 'lost', 'score_for', 'score_against', 'score_difference', 'points'],
                 $numbers,
             ),
+            'group_number' => null,
         ];
     }
 

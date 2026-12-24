@@ -35,12 +35,24 @@ export interface Tournament {
   tournament_name: string
   /** A code from sports. Missing from copies saved before the API sent it, when all were soccer. */
   sport?: number
+  /**
+   * A code from branches, or null in a tournament that never said its own:
+   * the ones made before there were branches. Missing from copies saved
+   * before the API sent it.
+   */
+  branch?: number | null
   description: string
   rules_url: string
   /** A calendar date, "2027-01-16". Null in tournaments made before it was asked for. */
   start_date: string | null
   /** A code from tournamentFormats. Null in tournaments made before it was asked for. */
   format: number | null
+  /**
+   * How many groups its teams are shared out in (see groups): one when
+   * every team plays every other. Missing from copies saved before the
+   * API sent it, when all had one.
+   */
+  group_count?: number
   /**
    * What its public link ends in (see publicTournament), or null while it
    * isn't shared. Missing from copies saved before tournaments could be.

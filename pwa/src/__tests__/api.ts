@@ -26,6 +26,8 @@ export const teamRex: Team = {
   id: 7,
   team_name: 'Team Rex',
   sport: 1,
+  // Male.
+  branch: 1,
   team_logo: null,
   foundation_date: '2023-08-19 00:00:00',
   brochure: null,
@@ -60,11 +62,14 @@ export const torneoApertura: Tournament = {
   league_id: 3,
   tournament_name: 'Apertura 2027',
   sport: 1,
+  // Male.
+  branch: 1,
   description: 'Torneo de 8 jornadas.',
   rules_url: 'https://example.com/reglamento.pdf',
   start_date: '2027-01-16',
-  // Every team plays every other once.
+  // Every team plays every other once, in one group.
   format: 1,
+  group_count: 1,
   // A player misses a match at every fifth yellow card.
   yellow_card_limit: 5,
 }

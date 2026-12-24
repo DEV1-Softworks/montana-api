@@ -380,6 +380,58 @@ describe('rounds', () => {
     expect(rounds([listed(rexHalcones)])[0]!.resting).toEqual([])
     expect(rounds([])).toEqual([])
   })
+
+  it('names a match’s group after its round', () => {
+    expect(matchName({ ...rexHalcones, group_number: 1 })).toBe('Jornada 1 · Grupo A')
+    expect(matchName({ ...halconesToros, group_number: 2 })).toBe('Jornada 2 · Grupo B')
+    expect(matchName({ ...rexHalcones, group_number: null })).toBe('Jornada 1')
+  })
+
+  it('has each group’s teams rest only while their group still plays', () => {
+    // Group A has three teams, so three rounds and one resting in each;
+    // group B has two, so it is done after the first.
+    const inA = (fixture: Fixture) => listed({ ...fixture, group_number: 1 })
+    const lobos = { id: 10, team_name: 'Lobos' }
+    const osos = { id: 11, team_name: 'Osos' }
+    const lobosOsos = listed({
+      ...rexHalcones,
+      id: 30,
+      group_number: 2,
+      home_team: lobos,
+      away_team: osos,
+    })
+
+    const listedRounds = rounds([inA(rexHalcones), lobosOsos, inA(halconesToros), inA(torosRex)])
+
+    expect(
+      listedRounds.map(({ number, fixtures, resting }) => [number, fixtures.length, resting]),
+    ).toEqual([
+      [1, 2, [toros]],
+      [2, 1, [rexHalcones.home_team]],
+      [3, 1, [rexHalcones.away_team]],
+    ])
+  })
+
+  it('lists the resting teams group by group', () => {
+    const lobos = { id: 10, team_name: 'Lobos' }
+    const osos = { id: 11, team_name: 'Osos' }
+    const pumas = { id: 12, team_name: 'Pumas' }
+    const inB = (id: number, round: number, home: typeof lobos, away: typeof lobos) =>
+      listed({ ...rexHalcones, id, round, group_number: 2, home_team: home, away_team: away })
+    const inA = (fixture: Fixture) => listed({ ...fixture, group_number: 1 })
+
+    const [first] = rounds([
+      // Group B's match comes first in the list: the resting ones still go by group.
+      inB(30, 1, lobos, osos),
+      inA(rexHalcones),
+      inA(halconesToros),
+      inA(torosRex),
+      inB(31, 2, osos, pumas),
+      inB(32, 3, pumas, lobos),
+    ])
+
+    expect(first!.resting).toEqual([toros, pumas])
+  })
 })
 
 describe('the saved fixtures once the API accepts a change', () => {

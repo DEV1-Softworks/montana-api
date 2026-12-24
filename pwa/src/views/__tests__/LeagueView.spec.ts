@@ -25,6 +25,9 @@ describe('LeagueView', () => {
     expect(wrapper.text()).toContain('Zona horaria: Centro')
     expect(wrapper.text()).toContain('Torneo de 8 jornadas.')
     expect(wrapper.text()).toContain('Fútbol soccer')
+    expect(wrapper.text()).toContain('Rama varonil')
+    // Nothing is said of the groups of a tournament of one.
+    expect(wrapper.text()).not.toContain('grupo')
     expect(wrapper.text()).toContain('Inicio: 16 de enero de 2027')
     expect(wrapper.text()).toContain('Todos contra todos, una vuelta')
 

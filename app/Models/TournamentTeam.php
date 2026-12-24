@@ -13,6 +13,7 @@ class TournamentTeam extends Model
     protected $fillable = [
         'tournament_id',
         'team_id',
+        'group_number',
     ];
 
     protected function casts(): array
@@ -20,6 +21,7 @@ class TournamentTeam extends Model
         return [
             'tournament_id' => 'integer',
             'team_id' => 'integer',
+            'group_number' => 'integer',
         ];
     }
 

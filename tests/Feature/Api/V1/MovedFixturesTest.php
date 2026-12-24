@@ -281,6 +281,7 @@ class MovedFixturesTest extends TestCase
             'id' => $this->fixture->id,
             'tournament_id' => $this->tournament->id,
             'round' => 1,
+            'group_number' => null,
             'stage' => 1,
             'bracket_position' => null,
             'leg' => 0,

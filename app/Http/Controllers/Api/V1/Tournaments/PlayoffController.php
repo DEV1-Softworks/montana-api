@@ -7,6 +7,7 @@ use App\Models\Team;
 use App\Models\Tournament;
 use App\Models\User;
 use App\Support\Playoffs;
+use App\Support\Qualifiers;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -43,8 +44,8 @@ class PlayoffController extends Controller
     private const NO_PLAYOFFS = ['playoff_legs' => 1, 'playoff_final_legs' => 1, 'playoff_third_place' => false];
 
     /**
-     * Makes the playoffs between the first teams in the standings, and
-     * answers with the whole schedule. Each tie is one match unless the
+     * Makes the playoffs between the first teams in the standings, or of
+     * each group's (see Qualifiers), and answers with the whole schedule. Each tie is one match unless the
      * request asks for two, before the final (legs), in it (final_legs) or
      * both; with third_place, the losers of the semifinals play one more.
      * As with the fixtures, a tournament that has playoffs keeps them.
@@ -147,22 +148,16 @@ class PlayoffController extends Controller
         $standings = collect($tournament->standings());
         $existing = Team::whereIn('id', $standings->pluck('team.id'))->pluck('id');
 
-        // Nothing tells apart the teams that share a position: their order,
-        // and so which of them go on, is drawn. Deleted teams can't go on.
-        $teams = $standings
-            ->groupBy('position')
-            ->flatMap(fn ($level) => $level->pluck('team.id')->shuffle())
-            ->intersect($existing)
-            ->take($size)
-            ->values();
+        // Deleted teams can't go on: the next ones of their groups do.
+        $teams = Qualifiers::order($standings->whereIn('team.id', $existing)->values()->all(), $size);
 
-        if ($teams->count() < $size) {
+        if (count($teams) < $size) {
             return self::TOO_FEW_TEAMS_MESSAGE;
         }
 
         // Kept for the stages that are made later.
         $tournament->forceFill($played)->save();
-        Playoffs::start($tournament, $teams->all());
+        Playoffs::start($tournament, $teams);
 
         return null;
     }
