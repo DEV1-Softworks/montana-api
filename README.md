@@ -51,7 +51,7 @@ Authorization: Bearer <access_token>
 | A 6th sign-in attempt in a minute, same email and address  | `429`, with `Retry-After` and a Spanish `message`   |
 
 - The minimum (`User::MIN_PASSWORD_LENGTH`) counts characters, so an emoji is one. Registering and resetting a password check it, and signing in doesn't: accounts created with a shorter password before it existed still sign in. The web app checks it too, before sending.
-- The sign-in limit (`AppServiceProvider::LOGIN_ATTEMPTS_PER_MINUTE`) counts every attempt, right password or not, and ignores upper and lower case in the email. Someone guessing one account's password from one address gets 5 tries a minute; that email from other addresses, and other emails from that address, are not held back. On top of it, every API route allows 60 requests a minute per user or IP address.
+- The sign-in limit (`AppServiceProvider::LOGIN_ATTEMPTS_PER_MINUTE`) counts every attempt, right password or not, and ignores upper and lower case in the email. Someone guessing one account's password from one address gets 5 tries a minute; that email from other addresses, and other emails from that address, are not held back. On top of it come the API's [request limits](#request-limits).
 
 ### Forgotten passwords
 
@@ -143,6 +143,31 @@ Every response Laravel sends carries these (`App\Http\Middleware\SecurityHeaders
 HTML pages get only `frame-ancestors` because Laravel's error pages have inline styles, and the web app brings its own policy: a `<meta>` tag added to its `index.html` when it is built (`pwa/build/contentSecurityPolicy.ts`). Being in the page, it applies however the page arrives: from Laravel, from the web server, or from the service worker without signal. It lets the page load only the app's own files and connect only to the API, so injected HTML can't run a script or send data to another site. The inline style that shows "Cargando Montana…" is allowed by its hash, worked out from the built page, and the build fails if an inline script appears. If `VITE_API_BASE_URL` points to another domain, the build adds that domain to the policy.
 
 The `local` disk doesn't serve files (`'serve' => false` in `config/filesystems.php`), so there are no `/storage/{path}` routes for reading or uploading with signed links.
+
+### Request limits
+
+Every API route counts against one limit, by who is calling (the `api` limiter in `AppServiceProvider`):
+
+| Who calls                      | Requests a minute | Counted by                             | Constant                        |
+|--------------------------------|-------------------|----------------------------------------|---------------------------------|
+| A signed-in user               | 300               | The user, across devices and addresses | `API_REQUESTS_PER_MINUTE`       |
+| Anyone else                    | 60                | The IP address                         | `GUEST_API_REQUESTS_PER_MINUTE` |
+
+The next request in that minute gets `429`, with `Retry-After` in seconds:
+
+```json
+{
+  "success": false,
+  "message": "Hiciste demasiadas solicitudes. Espera un minuto e inténtalo de nuevo."
+}
+```
+
+- Answers say where the caller stands, in `X-RateLimit-Limit` and `X-RateLimit-Remaining`. On a route with a smaller limit of its own, they describe that one.
+- The two don't mix: people signed in are not held back by others at their address, such as a venue's Wi-Fi.
+- A signed-in user gets more because the web app asks for up to 7 things to draw a screen, and sends in a row the changes it saved without signal. At 60, a captain moving fast between screens could run out through no fault of theirs.
+- Signing in, password links, checking the current password, looking someone up by email and inviting players have smaller limits of their own, described with each. A request counts against both.
+- A request that needs a session and has none, or has a token that is no longer good, gets `401` and is not counted.
+- The web app treats `429` as a temporary problem: a change waits in its queue for at least `Retry-After` and is sent again ([details](#how-it-handles-a-bad-connection)).
 
 ### Validation errors
 
@@ -1103,7 +1128,7 @@ For the web server:
 - Files in `/app/assets/` have hashed names and can be cached for a year (`Cache-Control: public, max-age=31536000, immutable`).
 - Enable gzip or Brotli for `.js`, `.css`, `.html` and `.svg`.
 - Send `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` with the files the web server answers itself, such as `/app/`. Laravel adds them only to what it answers (see [Security headers](#security-headers)). The web app's own policy is inside `index.html`, so it needs nothing here.
-- If a proxy or load balancer handles HTTPS in front of Laravel, list it as a trusted proxy (`$middleware->trustProxies(...)` in `bootstrap/app.php`). Otherwise Laravel sees plain HTTP and leaves out `Strict-Transport-Security`.
+- If a proxy or load balancer handles HTTPS in front of Laravel, list it as a trusted proxy (`$middleware->trustProxies(...)` in `bootstrap/app.php`). Otherwise Laravel sees plain HTTP and leaves out `Strict-Transport-Security`, and it takes the proxy's address for everyone's, so all callers without a session share one allowance of the [request limits](#request-limits) and of sign-in attempts per email.
 
 ## Continuous integration
 
