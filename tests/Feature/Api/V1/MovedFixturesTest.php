@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\LeagueTimezone;
 use App\Enums\Sport;
 use App\Enums\TournamentFormat;
 use App\Models\Fixture;
@@ -303,6 +304,7 @@ class MovedFixturesTest extends TestCase
                 'league_id' => $this->tournament->league_id,
                 'tournament_name' => 'Apertura 2027',
                 'sport' => Sport::Soccer->value,
+                'timezone' => 'America/Mexico_City',
             ],
         ]]]);
     }
@@ -353,12 +355,92 @@ class MovedFixturesTest extends TestCase
     {
         $this->setMatch('2027-01-17', '18:30', 'Cancha 2');
 
-        // The day of the match and the one after are sent: the device knows which day it is at the field.
-        $this->travelTo('2027-01-18T23:00:00Z');
+        // Its league is in the centre, six hours behind UTC: the 17th ends there at 06:00 UTC on the 18th.
+        $this->travelTo('2027-01-18T05:59:00Z');
         $this->assertSame([$this->fixture->id], $this->mine($this->ana));
 
-        $this->travelTo('2027-01-19T00:30:00Z');
+        $this->travelTo('2027-01-18T06:00:00Z');
         $this->assertSame([], $this->mine($this->ana));
+    }
+
+    /**
+     * Which day it is depends on where the field is: the one on the clock
+     * of the match's league.
+     */
+    #[DataProvider('lastMinutes')]
+    public function test_the_day_passes_when_it_does_at_the_field(LeagueTimezone $timezone, string $lastMinute): void
+    {
+        $this->tournament->league->update(['timezone' => $timezone]);
+        $this->setMatch('2027-01-17', '18:30', 'Cancha 2');
+
+        $this->travelTo($lastMinute);
+        $this->assertSame([$this->fixture->id], $this->mine($this->ana));
+
+        $this->travel(1)->minutes();
+        $this->assertSame([], $this->mine($this->ana));
+    }
+
+    /**
+     * @return array<string, array{LeagueTimezone, string}>
+     */
+    public static function lastMinutes(): array
+    {
+        return [
+            'Cancún, five hours behind UTC' => [LeagueTimezone::Southeast, '2027-01-18T04:59:00Z'],
+            'the centre, six' => [LeagueTimezone::Central, '2027-01-18T05:59:00Z'],
+            'Matamoros, six in winter' => [LeagueTimezone::BorderCentral, '2027-01-18T05:59:00Z'],
+            'Mazatlán, seven' => [LeagueTimezone::Pacific, '2027-01-18T06:59:00Z'],
+            'Ciudad Juárez, seven in winter' => [LeagueTimezone::BorderMountain, '2027-01-18T06:59:00Z'],
+            'Tijuana, eight in winter' => [LeagueTimezone::Northwest, '2027-01-18T07:59:00Z'],
+        ];
+    }
+
+    public function test_summer_time_on_the_border_ends_the_day_an_hour_sooner(): void
+    {
+        $this->tournament->league->update(['timezone' => LeagueTimezone::Northwest]);
+        $this->moved($this->halcones, $this->rex, ['round' => 2, 'match_date' => '2027-07-17']);
+
+        $this->travelTo('2027-07-18T06:59:00Z');
+        $this->assertCount(1, $this->mine($this->ana));
+
+        $this->travelTo('2027-07-18T07:00:00Z');
+        $this->assertSame([], $this->mine($this->ana));
+    }
+
+    public function test_each_match_goes_by_the_day_at_its_own_field(): void
+    {
+        $west = Tournament::factory()->for(League::factory()->state(['timezone' => LeagueTimezone::Northwest]))->create();
+        $east = Tournament::factory()->for(League::factory()->state(['timezone' => LeagueTimezone::Southeast]))->create();
+        $inTijuana = $this->moved($this->rex, $this->halcones, [], $west);
+        $inCancun = $this->moved($this->rex, $this->halcones, [], $east);
+        $inTheCentre = $this->moved($this->halcones, $this->rex, ['round' => 2]);
+        $ids = fn (): array => collect($this->mine($this->ana))->sort()->values()->all();
+
+        // The 17th everywhere.
+        $this->travelTo('2027-01-18T04:00:00Z');
+        $this->assertSame([$inTijuana->id, $inCancun->id, $inTheCentre->id], $ids());
+
+        // Already the 18th in Cancún, and nowhere else.
+        $this->travelTo('2027-01-18T05:30:00Z');
+        $this->assertSame([$inTijuana->id, $inTheCentre->id], $ids());
+
+        // And in the centre.
+        $this->travelTo('2027-01-18T06:30:00Z');
+        $this->assertSame([$inTijuana->id], $ids());
+
+        $this->travelTo('2027-01-18T08:00:00Z');
+        $this->assertSame([], $ids());
+    }
+
+    public function test_each_says_the_time_zone_of_its_league(): void
+    {
+        $west = Tournament::factory()->for(League::factory()->state(['timezone' => LeagueTimezone::Northwest]))->create();
+        $this->moved($this->rex, $this->halcones, [], $west);
+        $this->travel(1)->minutes();
+        $this->setMatch('2027-01-17', '18:30', 'Cancha 2');
+        Sanctum::actingAs($this->ana);
+
+        $this->getJson(self::MINE)->assertOk()->assertJsonPath('data.*.tournament.timezone', ['America/Mexico_City', 'America/Tijuana']);
     }
 
     public function test_someone_dropped_from_the_team_is_no_longer_told(): void

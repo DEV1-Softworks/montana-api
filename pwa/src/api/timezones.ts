@@ -1,3 +1,5 @@
+import { calendarDate } from '@/lib/format'
+
 /**
  * The time zones a league can play in. A match's time is the one on the
  * clock at its field, and its league's time zone says which clock that is:
@@ -53,6 +55,15 @@ export const TIMEZONES: readonly TimezoneOption[] = [
  */
 export function timezoneName(value: string | undefined): string | null {
   return TIMEZONES.find((each) => each.value === (value ?? DEFAULT_TIMEZONE))?.name ?? null
+}
+
+/**
+ * The day it is at a league's fields, "2027-01-16", whatever day it is on
+ * this phone: a match's day passes when it does there. A league saved
+ * before the API sent its time zone is in the centre's, like all then.
+ */
+export function leagueDay(timezone: string | undefined, now: Date = new Date()): string {
+  return calendarDate(now, timezone ?? DEFAULT_TIMEZONE)
 }
 
 /**

@@ -137,7 +137,7 @@ class Team extends Model
         return Fixture::query()
             ->where(fn (Builder $query) => $query->where('home_team_id', $this->id)->orWhere('away_team_id', $this->id))
             ->whereHas('tournament.league')
-            ->with(['homeTeam:id,team_name', 'awayTeam:id,team_name', 'tournament:id,league_id,tournament_name,sport'])
+            ->withTournament()
             ->asPlayed();
     }
 

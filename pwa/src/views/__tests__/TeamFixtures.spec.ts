@@ -2,7 +2,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { fakeApi, members, ok, rexHalcones, teamRex } from '@/__tests__/api'
 import { mountApp } from '@/__tests__/app'
-import { failingFetch, jsonResponse } from '@/__tests__/helpers'
+import { clockAt, failingFetch, jsonResponse } from '@/__tests__/helpers'
 import { recordResult } from '@/api/fixtures'
 import type { TeamFixture } from '@/api/teamFixtures'
 import { writeCache } from '@/lib/cache'
@@ -356,5 +356,71 @@ describe('TeamView, matches that moved', () => {
 
     await vi.waitFor(() => expect(listed(wrapper, 'Anteriores')).toHaveLength(2))
     expect(notes(wrapper)).toEqual([])
+  })
+})
+
+describe('TeamView, the day at the field', () => {
+  const inLeague = (id: number, name: string, timezone?: string): TeamFixture => ({
+    ...rexHalcones,
+    id,
+    match_date: '2027-01-20',
+    tournament: { ...apertura, id, tournament_name: name, ...(timezone ? { timezone } : {}) },
+  })
+  const names = (matches: string[][]) => matches.map((lines) => lines.at(-1))
+
+  it('goes by the day in each match’s league, not by this phone’s', async () => {
+    // Half past midnight in Cancún: the 21st there, still the 20th further west.
+    clockAt('2027-01-21T05:30:00Z')
+    rex([
+      inLeague(1, 'Copa Caribe', 'America/Cancun'),
+      inLeague(2, 'Copa Centro', 'America/Mexico_City'),
+      inLeague(3, 'Copa Baja', 'America/Tijuana'),
+    ])
+    const wrapper = await open()
+
+    await vi.waitFor(() =>
+      expect(names(listed(wrapper, 'Próximo partido'))).toEqual(['Jornada 1 · Copa Centro']),
+    )
+    expect(names(listed(wrapper, 'Después'))).toEqual(['Jornada 1 · Copa Baja'])
+    expect(names(listed(wrapper, 'Anteriores'))).toEqual(['Jornada 1 · Copa Caribe'])
+  })
+
+  it('counts a match saved before the API told its time zone by the centre’s day', async () => {
+    clockAt('2027-01-21T05:30:00Z')
+    rex([inLeague(1, 'Copa Centro')])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(listed(wrapper, 'Próximo partido')).toHaveLength(1))
+
+    wrapper.unmount()
+    clockAt('2027-01-21T06:00:00Z')
+    const later = await open()
+
+    await vi.waitFor(() => expect(listed(later, 'Anteriores')).toHaveLength(1))
+    expect(listed(later, 'Próximo partido')).toEqual([])
+  })
+
+  it('tells of a move until the match’s day passes at its field', async () => {
+    const moved = (id: number, name: string, timezone: string): TeamFixture => ({
+      ...inLeague(id, name, timezone),
+      moved_at: '2027-01-10T15:00:00.000000Z',
+      moved_from: { match_date: '2027-01-19', match_time: null, field_name: null },
+    })
+
+    // Half past eleven at night in Tijuana, on the 20th.
+    clockAt('2027-01-21T07:30:00Z')
+    rex([moved(1, 'Copa Caribe', 'America/Cancun'), moved(3, 'Copa Baja', 'America/Tijuana')])
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(listed(wrapper, 'Próximo partido')).toHaveLength(1))
+    expect(listed(wrapper, 'Próximo partido')[0]).toEqual([
+      'Team Rex vs. Halcones',
+      'miércoles, 20 de enero',
+      'Cambió de día. Antes: martes, 19 de enero',
+      'Jornada 1 · Copa Baja',
+    ])
+    expect(listed(wrapper, 'Anteriores').flat()).not.toContain(
+      'Cambió de día. Antes: martes, 19 de enero',
+    )
   })
 })

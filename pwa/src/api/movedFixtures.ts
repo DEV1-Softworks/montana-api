@@ -1,8 +1,7 @@
 import { readCache, writeCache } from '@/lib/cache'
-import { calendarDate } from '@/lib/format'
 import { request } from '@/lib/http'
 import { moveOf, type Move } from './fixtures'
-import type { TeamFixture } from './teamFixtures'
+import { dayAtField, type TeamFixture } from './teamFixtures'
 
 /** Where the moved matches of the user's teams are saved on the device. */
 export const MOVED_FIXTURES_KEY = 'moved-fixtures'
@@ -39,15 +38,17 @@ export interface MoveNotice {
 
 /**
  * What the user has to be told: the moves and postponements they haven't
- * seen, of matches that are still to be played.
+ * seen, of matches that are still to be played. The API leaves out the
+ * ones whose day passed, and so does this: a copy saved on the device
+ * yesterday still has them.
  */
 export function moveNotices(
   fixtures: TeamFixture[],
   seen: string[],
-  today = calendarDate(),
+  now: Date = new Date(),
 ): MoveNotice[] {
   return fixtures.flatMap((fixture) => {
-    const move = moveOf(fixture, today)
+    const move = moveOf(fixture, dayAtField(fixture, now))
     const key = moveKey(fixture)
 
     return move && !seen.includes(key) ? [{ key, fixture, move }] : []

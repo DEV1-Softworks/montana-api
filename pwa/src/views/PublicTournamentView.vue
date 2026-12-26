@@ -15,6 +15,7 @@ import { groupLabel } from '@/api/groups'
 import { fetchPublicTournament, publicTournamentKey } from '@/api/publicTournament'
 import { sportRules } from '@/api/sports'
 import { suspensionRule } from '@/api/suspensions'
+import { leagueDay } from '@/api/timezones'
 import AppAlert from '@/components/AppAlert.vue'
 import AppButton from '@/components/AppButton.vue'
 import DataFreshness from '@/components/DataFreshness.vue'
@@ -57,6 +58,8 @@ const isGone = computed(
 )
 const tournament = computed(() => shared.data.value?.tournament)
 const rulesUrl = computed(() => tournament.value && safeExternalUrl(tournament.value.rules_url))
+/** The day it is at the league's fields: a match that moved is told of until its day passes there. */
+const today = computed(() => leagueDay(tournament.value?.timezone))
 // Nobody changes anything from here, so none waits to be sent.
 const fixtures = computed(() =>
   (shared.data.value?.fixtures ?? []).map((fixture) => ({ ...fixture, pending: false })),
@@ -159,7 +162,9 @@ const rule = computed(() => (tournament.value ? suspensionRule(tournament.value)
                     .join(' · ')
                 }}
               </p>
-              <p v-if="moveNotice(fixture)" class="moved-note">{{ moveNotice(fixture) }}</p>
+              <p v-if="moveNotice(fixture, today)" class="moved-note">
+                {{ moveNotice(fixture, today) }}
+              </p>
             </li>
           </ul>
           <p v-for="team in round.resting" :key="team.id" class="muted">

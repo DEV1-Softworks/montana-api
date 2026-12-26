@@ -44,6 +44,36 @@ describe('calendarDate', () => {
   it('is today by default', () => {
     expect(calendarDate()).toBe(calendarDate(new Date()))
   })
+
+  it.each([
+    ['America/Cancun', '2027-01-17'],
+    ['America/Mexico_City', '2027-01-16'],
+    ['America/Tijuana', '2027-01-16'],
+    ['UTC', '2027-01-17'],
+    ['Asia/Tokyo', '2027-01-17'],
+  ])('gives the day it is in %s when asked for that time zone', (timeZone, day) => {
+    // 23:30 in Mexico City, half past midnight in Cancún.
+    expect(calendarDate(new Date('2027-01-17T05:30:00Z'), timeZone)).toBe(day)
+  })
+
+  it('follows summer time where there is any', () => {
+    // Tijuana is seven hours behind UTC in July, and eight in January.
+    expect(calendarDate(new Date('2027-07-18T07:00:00Z'), 'America/Tijuana')).toBe('2027-07-18')
+    expect(calendarDate(new Date('2027-01-18T07:00:00Z'), 'America/Tijuana')).toBe('2027-01-17')
+  })
+
+  it('pads the month and the day, and keeps the year, at the turn of one', () => {
+    expect(calendarDate(new Date('2027-01-01T05:59:00Z'), 'America/Mexico_City')).toBe('2026-12-31')
+    expect(calendarDate(new Date('2027-01-01T06:00:00Z'), 'America/Mexico_City')).toBe('2027-01-01')
+  })
+
+  it('gives the phone’s day for a time zone the phone doesn’t know', () => {
+    const moment = new Date(2026, 11, 5, 23, 59)
+
+    expect(calendarDate(moment, 'America/Nowhere')).toBe('2026-12-05')
+    // Asked once, remembered: the second time is the same.
+    expect(calendarDate(moment, 'America/Nowhere')).toBe('2026-12-05')
+  })
 })
 
 describe('formatDateTime', () => {

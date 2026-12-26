@@ -9,7 +9,14 @@ import { SOCCER } from '@/api/sports'
 import type { MySuspension } from '@/api/suspensions'
 import type { TeamFixture } from '@/api/teamFixtures'
 import { createTeam, leaveTeam } from '@/api/teams'
-import { failingFetch, jsonResponse, mockFetch, sentHeaders, settle } from '@/__tests__/helpers'
+import {
+  clockAt,
+  failingFetch,
+  jsonResponse,
+  mockFetch,
+  sentHeaders,
+  settle,
+} from '@/__tests__/helpers'
 import { readCache, writeCache } from '@/lib/cache'
 import { enqueue, flush, pendingCount } from '@/lib/outbox'
 
@@ -355,6 +362,36 @@ describe('HomeView, notices', () => {
     expect(notices(wrapper).get('a').attributes('href')).toBe('/leagues/3/tournaments/11/fixtures')
     // The first thing on the screen after the greeting.
     expect(wrapper.findAll('section.card')[0]?.get('h2').text()).toBe('Avisos')
+  })
+
+  it('tells of a move until the match’s day passes at its field, wherever this phone is', async () => {
+    const inLeague = (id: number, timezone?: string) =>
+      moved(id, {
+        match_date: '2027-01-17',
+        moved_at: '2027-01-10T15:00:00.000000Z',
+        moved_from: { ...was, match_date: '2027-01-16' },
+        tournament: {
+          id,
+          league_id: 3,
+          tournament_name: `Copa ${id}`,
+          sport: 1,
+          ...(timezone ? { timezone } : {}),
+        },
+      })
+
+    // Half past midnight in the centre, on the 18th: the 17th only further west.
+    clockAt('2027-01-18T06:30:00Z')
+    // A copy the device saved the day before: the API leaves these out by now.
+    tells([
+      inLeague(21, 'America/Cancun'),
+      inLeague(22, 'America/Mexico_City'),
+      inLeague(23, 'America/Tijuana'),
+      inLeague(24),
+    ])
+    const { wrapper } = await mountApp('/', { token: '1|abc' })
+
+    await vi.waitFor(() => expect(notices(wrapper).exists()).toBe(true))
+    expect(lines(wrapper).map((notice) => notice.at(-2))).toEqual(['Jornada 1 · Copa 23'])
   })
 
   it('tells the user of a match of their teams that was postponed', async () => {

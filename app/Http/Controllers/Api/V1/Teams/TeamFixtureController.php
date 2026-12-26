@@ -52,17 +52,13 @@ class TeamFixtureController extends Controller
         $fixtures = Fixture::query()
             ->whereNull('home_score')
             // A postponed match is news until it is played, whenever its
-            // day was. A moved one, until its day passes: which day it is
-            // depends on where the field is, so yesterday's are sent too,
-            // and the device leaves out the ones whose day passed.
+            // day was. A moved one, until its day passes at its field.
             ->where(fn (Builder $query) => $query
                 ->whereNotNull('postponed_at')
-                ->orWhere(fn (Builder $moved) => $moved
-                    ->whereNotNull('moved_at')
-                    ->whereDate('match_date', '>=', now()->subDay()->toDateString())))
+                ->orWhere(fn (Builder $moved) => $moved->whereNotNull('moved_at')->dayNotPassed()))
             ->where(fn (Builder $query) => $query->whereIn('home_team_id', $teams)->orWhereIn('away_team_id', $teams))
             ->whereHas('tournament.league')
-            ->with(['homeTeam:id,team_name', 'awayTeam:id,team_name', 'tournament:id,league_id,tournament_name,sport'])
+            ->withTournament()
             // A match is postponed after any move it had: giving it a day
             // again is what ends the postponement.
             ->orderByRaw('coalesce(postponed_at, moved_at) desc')

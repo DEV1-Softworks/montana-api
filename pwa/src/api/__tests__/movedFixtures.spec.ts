@@ -13,7 +13,8 @@ import {
 } from '../movedFixtures'
 import type { TeamFixture } from '../teamFixtures'
 
-const TODAY = '2027-01-10'
+/** Midday on January 10, in every time zone a league can be in. */
+const NOW = new Date('2027-01-10T18:00:00Z')
 const was = { match_date: '2027-01-16', match_time: '18:30', field_name: 'Cancha 2' }
 
 /** A match of Apertura 2027 moved one day on, from Saturday the 16th. */
@@ -42,7 +43,7 @@ describe('the moved matches of the user’s teams', () => {
   })
 
   it('are told once each, with what changed', () => {
-    expect(moveNotices([moved(21), moved(22)], [], TODAY)).toEqual([
+    expect(moveNotices([moved(21), moved(22)], [], NOW)).toEqual([
       {
         key: '21:2027-01-10T15:00:00.000000Z',
         fixture: moved(21),
@@ -55,16 +56,16 @@ describe('the moved matches of the user’s teams', () => {
   it('leave out the ones the user saw', () => {
     const seen = [moveKey(moved(21))]
 
-    expect(
-      moveNotices([moved(21), moved(22)], seen, TODAY).map(({ fixture }) => fixture.id),
-    ).toEqual([22])
+    expect(moveNotices([moved(21), moved(22)], seen, NOW).map(({ fixture }) => fixture.id)).toEqual(
+      [22],
+    )
   })
 
   it('are news again when the match moves again', () => {
     const seen = [moveKey(moved(21))]
     const again = moved(21, { match_date: '2027-01-18', moved_at: '2027-01-11T09:00:00.000000Z' })
 
-    expect(moveNotices([again], seen, TODAY)).toHaveLength(1)
+    expect(moveNotices([again], seen, NOW)).toHaveLength(1)
   })
 
   it('leave out matches that were played, or whose day passed', () => {
@@ -74,7 +75,7 @@ describe('the moved matches of the user’s teams', () => {
       moved(23, { moved_at: null, moved_from: null }),
     ]
 
-    expect(moveNotices(fixtures, [], TODAY)).toEqual([])
+    expect(moveNotices(fixtures, [], NOW)).toEqual([])
     expect(moveKey(fixtures[2]!)).toBe('23:')
   })
 
@@ -86,14 +87,14 @@ describe('the moved matches of the user’s teams', () => {
       postponed_at: '2027-01-10T15:00:00.000000Z',
     })
 
-    expect(moveNotices([postponed], [], TODAY)).toEqual([
+    expect(moveNotices([postponed], [], NOW)).toEqual([
       {
         key: '21:p2027-01-10T15:00:00.000000Z',
         fixture: postponed,
         move: { summary: 'Pospuesto', before: 'sábado, 9 de enero · 18:30 · Cancha 2' },
       },
     ])
-    expect(moveNotices([{ ...postponed, home_score: 2, away_score: 1 }], [], TODAY)).toEqual([])
+    expect(moveNotices([{ ...postponed, home_score: 2, away_score: 1 }], [], NOW)).toEqual([])
   })
 
   it('are news again when a moved match is postponed, and when it gets a day after that', () => {
@@ -104,12 +105,33 @@ describe('the moved matches of the user’s teams', () => {
 
     // Postponed at the very moment it had moved: still another notice.
     expect(moveKey(postponed)).not.toBe(moveKey(first))
-    expect(moveNotices([postponed], [moveKey(first)], TODAY)).toHaveLength(1)
-    expect(moveNotices([back], [moveKey(first), moveKey(postponed)], TODAY)).toHaveLength(1)
-    expect(moveNotices([postponed], [moveKey(postponed)], TODAY)).toEqual([])
+    expect(moveNotices([postponed], [moveKey(first)], NOW)).toHaveLength(1)
+    expect(moveNotices([back], [moveKey(first), moveKey(postponed)], NOW)).toHaveLength(1)
+    expect(moveNotices([postponed], [moveKey(postponed)], NOW)).toEqual([])
   })
 
-  it('go by today when no day is given', () => {
+  it('go by the day at each match’s field, not by this phone’s', () => {
+    const inLeague = (id: number, timezone: string) =>
+      moved(id, { tournament: { ...moved(id).tournament, timezone } })
+    const fixtures = [
+      inLeague(21, 'America/Cancun'),
+      inLeague(22, 'America/Mexico_City'),
+      inLeague(23, 'America/Tijuana'),
+      // Saved before the API told its time zone: in the centre's.
+      moved(24),
+    ]
+    const told = (at: string) =>
+      moveNotices(fixtures, [], new Date(at)).map(({ fixture }) => fixture.id)
+
+    // The 17th, the day of the match, everywhere.
+    expect(told('2027-01-18T04:59:00Z')).toEqual([21, 22, 23, 24])
+    // Midnight in Cancún: its day passed there, and nowhere else.
+    expect(told('2027-01-18T05:00:00Z')).toEqual([22, 23, 24])
+    expect(told('2027-01-18T06:00:00Z')).toEqual([23])
+    expect(told('2027-01-18T08:00:00Z')).toEqual([])
+  })
+
+  it('go by now when no moment is given', () => {
     expect(moveNotices([moved(21, { match_date: '2099-01-17' })], [])).toHaveLength(1)
     expect(moveNotices([moved(21, { match_date: '2020-01-17' })], [])).toEqual([])
   })
