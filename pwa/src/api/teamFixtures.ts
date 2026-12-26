@@ -1,6 +1,6 @@
-import { calendarDate } from '@/lib/format'
 import { request } from '@/lib/http'
 import { hasResult, isPostponed, winnerOf, type Fixture, type FixtureTeam } from './fixtures'
+import { leagueDay } from './timezones'
 
 /** A team's match, with the tournament it is played in. */
 export interface TeamFixture extends Fixture {
@@ -10,7 +10,22 @@ export interface TeamFixture extends Fixture {
     tournament_name: string
     /** A code from sports. */
     sport: number
+    /**
+     * The time zone of its league: a value from timezones. It says which
+     * day it is at the field. Missing from a copy saved before the API
+     * sent it.
+     */
+    timezone?: string
   }
+}
+
+/**
+ * The day it is at the field of a team's match, "2027-01-16": its league's
+ * clock tells, not this phone's. A team can play in leagues of two time
+ * zones, so each match has its own.
+ */
+export function dayAtField(fixture: TeamFixture, now: Date = new Date()): string {
+  return leagueDay(fixture.tournament.timezone, now)
 }
 
 /** Where a team's matches are saved on the device. */
@@ -48,10 +63,11 @@ function moment(fixture: TeamFixture): string {
 /**
  * Sorts a team's matches into the ones to come and the ones behind it,
  * each by when it is played. A match is still to come while it has no
- * result and its day hasn't passed. A postponed one is neither: nobody
- * knows when it will be played, and the day it keeps says nothing.
+ * result and its day hasn't passed at its field. A postponed one is
+ * neither: nobody knows when it will be played, and the day it keeps says
+ * nothing.
  */
-export function teamMatches(fixtures: TeamFixture[], today = calendarDate()): TeamMatches {
+export function teamMatches(fixtures: TeamFixture[], now: Date = new Date()): TeamMatches {
   // Compared as text, character by character: "~" then follows every digit.
   const inOrder = [...fixtures].sort((a, b) => {
     const [first, second] = [moment(a), moment(b)]
@@ -60,7 +76,7 @@ export function teamMatches(fixtures: TeamFixture[], today = calendarDate()): Te
   })
   const isWaiting = (fixture: TeamFixture) => !hasResult(fixture) && isPostponed(fixture)
   const isToCome = (fixture: TeamFixture) =>
-    !hasResult(fixture) && !isPostponed(fixture) && fixture.match_date >= today
+    !hasResult(fixture) && !isPostponed(fixture) && fixture.match_date >= dayAtField(fixture, now)
   const [next, ...upcoming] = inOrder.filter(isToCome)
 
   return {

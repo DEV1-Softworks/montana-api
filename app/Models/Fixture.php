@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\LeagueTimezone;
 use App\Enums\Stage;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
@@ -216,6 +217,45 @@ class Fixture extends Model
             ->orderByRaw('match_time is null')
             ->orderBy('match_time')
             ->orderBy('id');
+    }
+
+    /**
+     * With its teams' names and its tournament, as a match comes when it is
+     * listed outside its tournament: what names the tournament, its sport,
+     * and the time zone of its league, which says which day it is at the
+     * field. Only for matches whose league still exists.
+     *
+     * @param  Builder<Fixture>  $query
+     */
+    #[Scope]
+    protected function withTournament(Builder $query): void
+    {
+        $query->with([
+            'homeTeam:id,team_name',
+            'awayTeam:id,team_name',
+            'tournament' => fn (BelongsTo $tournament) => $tournament
+                ->select(['id', 'league_id', 'tournament_name', 'sport'])
+                ->addSelect(['timezone' => League::query()->select('timezone')->whereColumn('leagues.id', 'tournaments.league_id')]),
+        ]);
+    }
+
+    /**
+     * The ones whose day hasn't passed: today's and later, by the clock at
+     * the field, which is its league's. At one moment it can be the 17th
+     * in Cancún and still the 16th in Tijuana.
+     *
+     * @param  Builder<Fixture>  $query
+     */
+    #[Scope]
+    protected function dayNotPassed(Builder $query): void
+    {
+        $query->where(function (Builder $days): void {
+            foreach (LeagueTimezone::days() as $today => $timezones) {
+                $days->orWhere(fn (Builder $there) => $there
+                    ->whereDate('match_date', '>=', $today)
+                    ->whereHas('tournament.league', fn (Builder $leagues) => $leagues->whereIn('timezone', $timezones)));
+            }
+        });
     }
 
     public function isPlayoff(): bool

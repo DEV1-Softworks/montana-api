@@ -26,6 +26,11 @@ export interface PublicTournament {
     /** A code from sports. */
     sport: number
     league_name: string
+    /**
+     * The time zone of its league: a value from timezones. Missing from a
+     * copy saved before the API sent it.
+     */
+    timezone?: string
   }
   fixtures: Fixture[]
   /** Empty until the tournament has fixtures. */

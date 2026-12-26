@@ -10,7 +10,7 @@ import {
   pendingFixtureChanges,
   whenAndWhere,
 } from '@/api/fixtures'
-import { outcome, teamMatches, type TeamFixture } from '@/api/teamFixtures'
+import { dayAtField, outcome, teamMatches, type TeamFixture } from '@/api/teamFixtures'
 import type { CachedResource } from '@/lib/cache'
 import { pendingEntries } from '@/lib/outbox'
 import AppAlert from './AppAlert.vue'
@@ -28,6 +28,8 @@ const props = defineProps<{ teamId: number; fixtures: CachedResource<TeamFixture
 const SHOWN = 3
 
 const matches = computed(() => teamMatches(props.fixtures.data.value ?? []))
+/** What to tell of a match that moved, while its day hasn't passed at its field. */
+const moved = (fixture: TeamFixture) => moveNotice(fixture, dayAtField(fixture))
 const allUpcoming = ref(false)
 const allPast = ref(false)
 const upcoming = computed(() =>
@@ -75,8 +77,8 @@ function schedule(fixture: TeamFixture) {
         <div v-if="matches.next" class="match match--next">
           <strong class="match__teams">{{ fixtureName(matches.next) }}</strong>
           <span>{{ whenAndWhere(matches.next) }}</span>
-          <span v-if="moveNotice(matches.next)" class="moved-note">
-            {{ moveNotice(matches.next) }}
+          <span v-if="moved(matches.next)" class="moved-note">
+            {{ moved(matches.next) }}
           </span>
           <RouterLink :to="schedule(matches.next)">
             {{ matchName(matches.next) }} · {{ matches.next.tournament.tournament_name }}
@@ -94,7 +96,7 @@ function schedule(fixture: TeamFixture) {
           <li v-for="fixture in upcoming" :key="fixture.id" class="list__item match">
             <strong class="match__teams">{{ fixtureName(fixture) }}</strong>
             <span class="muted">{{ whenAndWhere(fixture) }}</span>
-            <span v-if="moveNotice(fixture)" class="moved-note">{{ moveNotice(fixture) }}</span>
+            <span v-if="moved(fixture)" class="moved-note">{{ moved(fixture) }}</span>
             <RouterLink :to="schedule(fixture)">
               {{ matchName(fixture) }} · {{ fixture.tournament.tournament_name }}
             </RouterLink>
@@ -115,7 +117,7 @@ function schedule(fixture: TeamFixture) {
         <ul class="list">
           <li v-for="fixture in matches.postponed" :key="fixture.id" class="list__item match">
             <strong class="match__teams">{{ fixtureName(fixture) }}</strong>
-            <span class="moved-note">{{ moveNotice(fixture) }}</span>
+            <span class="moved-note">{{ moved(fixture) }}</span>
             <RouterLink :to="schedule(fixture)">
               {{ matchName(fixture) }} · {{ fixture.tournament.tournament_name }}
             </RouterLink>

@@ -2,7 +2,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { ana, fakeApi, ligaNorte, ok, rexHalcones, teamRex, torneoApertura } from '@/__tests__/api'
 import { mountApp } from '@/__tests__/app'
-import { failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
+import { clockAt, failingFetch, jsonResponse, settle } from '@/__tests__/helpers'
 import type { Fixture } from '@/api/fixtures'
 import { CURRENT_USER_KEY } from '@/api/profile'
 import { readCache, writeCache } from '@/lib/cache'
@@ -318,6 +318,49 @@ describe('FixturesView, matches that moved', () => {
     await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(1))
     await settle()
     expect(notes(wrapper)).toEqual([])
+  })
+})
+
+describe('FixturesView, the day at the league’s fields', () => {
+  const was = { match_date: '2027-01-16', match_time: '18:30', field_name: 'Cancha 2' }
+  const movedMatch: Fixture = {
+    ...rexHalcones,
+    ...was,
+    match_date: '2027-01-17',
+    moved_at: '2027-01-10T15:00:00.000000Z',
+    moved_from: was,
+  }
+  const NOTE = 'Cambió de día. Antes: sábado, 16 de enero · 18:30 · Cancha 2'
+  const notes = (wrapper: VueWrapper) => wrapper.findAll('.moved-note').map((note) => note.text())
+  const inZone = (timezone?: string) =>
+    apertura([movedMatch], {
+      '/leagues': () => ok([{ ...ligaNorte, ...(timezone ? { timezone } : {}) }]),
+    })
+
+  // Half past midnight in the centre, on the 18th: the day after the match.
+  it.each<[string, string | undefined, string[]]>([
+    ['is over in Cancún', 'America/Cancun', []],
+    ['is over in the centre', 'America/Mexico_City', []],
+    ['is over for a league saved before the API told its time zone', undefined, []],
+    ['goes on in Mazatlán', 'America/Mazatlan', [NOTE]],
+    ['goes on in Tijuana', 'America/Tijuana', [NOTE]],
+  ])('tells of a move while the match’s day %s', async (_case, timezone, shown) => {
+    clockAt('2027-01-18T06:30:00Z')
+    inZone(timezone)
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(shownRounds(wrapper)).toHaveLength(1))
+    await settle()
+    expect(notes(wrapper)).toEqual(shown)
+  })
+
+  it('goes by the league’s clock when this phone is a day ahead of it', async () => {
+    // Midday on the 18th in Tokyo is the evening of the 17th in Tijuana.
+    clockAt('2027-01-18T03:00:00Z')
+    inZone('America/Tijuana')
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(notes(wrapper)).toEqual([NOTE]))
   })
 })
 

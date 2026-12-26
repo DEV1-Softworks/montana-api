@@ -32,6 +32,7 @@ import {
 import { groupCount, groupLabel, groupsProblem } from '@/api/groups'
 import { CURRENT_USER_KEY, fetchCurrentUser } from '@/api/profile'
 import { sportRules } from '@/api/sports'
+import { leagueDay } from '@/api/timezones'
 import { tournamentsWithPendingChanges } from '@/api/tournaments'
 import {
   fetchTournamentTeams,
@@ -101,6 +102,8 @@ const schedule = computed(() =>
   scheduleWithPendingChanges(fixtures.data.value ?? [], pendingEntries.value, tournamentId),
 )
 const listedRounds = computed(() => rounds(schedule.value.fixtures))
+/** The day it is at the league's fields: a match that moved is told of until its day passes there. */
+const today = computed(() => leagueDay(league.value?.timezone))
 const winner = computed(() => champion(schedule.value.fixtures))
 
 /** The day the first round is played, when the tournament has all a schedule takes. */
@@ -221,7 +224,9 @@ async function remove(): Promise<void> {
                   .join(' · ')
               }}
             </p>
-            <p v-if="moveNotice(fixture)" class="moved-note">{{ moveNotice(fixture) }}</p>
+            <p v-if="moveNotice(fixture, today)" class="moved-note">
+              {{ moveNotice(fixture, today) }}
+            </p>
             <p v-if="fixture.pending" class="muted">Por enviar</p>
             <RouterLink
               v-if="!canManage && fixture.has_stats && wasPlayed(fixture)"

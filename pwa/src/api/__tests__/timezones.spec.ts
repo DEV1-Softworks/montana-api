@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_TIMEZONE, deviceTimezone, timezoneName, TIMEZONES } from '../timezones'
+import { DEFAULT_TIMEZONE, deviceTimezone, leagueDay, timezoneName, TIMEZONES } from '../timezones'
 
 /** Has the device say it is in a time zone, or fail to say. */
 function deviceIn(timeZone: string | Error) {
@@ -82,5 +82,31 @@ describe('time zones', () => {
 
     deviceIn(new RangeError('No time zone'))
     expect(deviceTimezone()).toBe('America/Mexico_City')
+  })
+})
+
+describe('leagueDay', () => {
+  // The same last minutes of the 17th the API goes by (MovedFixturesTest).
+  it.each([
+    ['America/Cancun', '2027-01-18T04:59:00Z'],
+    ['America/Mexico_City', '2027-01-18T05:59:00Z'],
+    ['America/Matamoros', '2027-01-18T05:59:00Z'],
+    ['America/Mazatlan', '2027-01-18T06:59:00Z'],
+    ['America/Ciudad_Juarez', '2027-01-18T06:59:00Z'],
+    ['America/Tijuana', '2027-01-18T07:59:00Z'],
+  ])('is the day on the clock of a league in %s', (timezone, lastMinute) => {
+    const moment = new Date(lastMinute)
+
+    expect(leagueDay(timezone, moment)).toBe('2027-01-17')
+    expect(leagueDay(timezone, new Date(moment.getTime() + 60_000))).toBe('2027-01-18')
+  })
+
+  it('is the centre’s for a league saved before the API told its time zone', () => {
+    expect(leagueDay(undefined, new Date('2027-01-18T05:59:00Z'))).toBe('2027-01-17')
+    expect(leagueDay(undefined, new Date('2027-01-18T06:00:00Z'))).toBe('2027-01-18')
+  })
+
+  it('is today’s by default', () => {
+    expect(leagueDay('America/Tijuana')).toBe(leagueDay('America/Tijuana', new Date()))
   })
 })

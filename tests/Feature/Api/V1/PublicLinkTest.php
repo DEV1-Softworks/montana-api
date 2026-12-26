@@ -302,6 +302,7 @@ class PublicLinkTest extends TestCase
                         'yellow_card_limit' => 5,
                         'public_suspensions' => true,
                         'league_name' => 'Liga Norte',
+                        'timezone' => 'America/Mexico_City',
                     ],
                     'fixtures' => [[
                         'id' => $match->id,

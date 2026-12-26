@@ -49,9 +49,45 @@ export function isCalendarDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && formatDate(value) !== null
 }
 
-/** The calendar day of a moment in the phone's time zone, "2026-12-05", as date fields use. */
-export function calendarDate(moment: Date = new Date()): string {
+/** What tells the day in each time zone asked for; null for one the phone doesn't know. */
+const zoneFormats = new Map<string, Intl.DateTimeFormat | null>()
+
+function zoneFormat(timeZone: string): Intl.DateTimeFormat | null {
+  if (!zoneFormats.has(timeZone)) {
+    let format: Intl.DateTimeFormat | null = null
+
+    try {
+      format = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+    } catch {
+      // A phone too old to know the time zone by that name.
+    }
+
+    zoneFormats.set(timeZone, format)
+  }
+
+  return zoneFormats.get(timeZone) ?? null
+}
+
+/**
+ * The calendar day of a moment, "2026-12-05", as date fields use: the one
+ * it is in a time zone ("America/Tijuana"), or in the phone's when none is
+ * given, or the phone doesn't know the one that is.
+ */
+export function calendarDate(moment: Date = new Date(), timeZone?: string): string {
   const pad = (part: number) => String(part).padStart(2, '0')
+  const format = timeZone === undefined ? null : zoneFormat(timeZone)
+
+  if (format) {
+    const parts = format.formatToParts(moment)
+    const part = (type: string) => parts.find((each) => each.type === type)?.value
+
+    return `${part('year')}-${part('month')}-${part('day')}`
+  }
 
   return `${moment.getFullYear()}-${pad(moment.getMonth() + 1)}-${pad(moment.getDate())}`
 }

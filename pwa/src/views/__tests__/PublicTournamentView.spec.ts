@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fakeApi, ok, rexHalcones } from '@/__tests__/api'
 import { mountApp } from '@/__tests__/app'
-import { failingFetch, jsonResponse, sentHeaders, settle } from '@/__tests__/helpers'
+import { clockAt, failingFetch, jsonResponse, sentHeaders, settle } from '@/__tests__/helpers'
 import type { Fixture } from '@/api/fixtures'
 import type { PublicTournament } from '@/api/publicTournament'
 import type { Standing } from '@/api/standings'
@@ -190,6 +190,37 @@ describe('PublicTournamentView', () => {
     expect(wrapper.findAll('.moved-note').map((note) => note.text())).toEqual([
       'Cambió de cancha. Antes: viernes, 16 de enero · 18:30 · Cancha 2',
     ])
+  })
+
+  // Half past midnight in the centre, on the 18th: the day after the match.
+  it.each<[string, string | undefined, number]>([
+    ['is over in Cancún', 'America/Cancun', 0],
+    ['is over in the centre', 'America/Mexico_City', 0],
+    ['is over for a copy saved before the API told the time zone', undefined, 0],
+    ['goes on in Tijuana', 'America/Tijuana', 1],
+  ])('tells of a move while the match’s day %s', async (_case, timezone, notes) => {
+    const was = { match_date: '2027-01-16', match_time: '18:30', field_name: 'Cancha 2' }
+
+    clockAt('2027-01-18T06:30:00Z')
+    shares({
+      ...apertura,
+      tournament: { ...apertura.tournament, ...(timezone ? { timezone } : {}) },
+      fixtures: [
+        played,
+        {
+          ...next,
+          ...was,
+          match_date: '2027-01-17',
+          moved_at: '2027-01-10T15:00:00.000000Z',
+          moved_from: was,
+        },
+      ],
+    })
+    const wrapper = await open()
+
+    await vi.waitFor(() => expect(roundsOf(wrapper)).toHaveLength(2))
+    await settle()
+    expect(wrapper.findAll('.moved-note')).toHaveLength(notes)
   })
 
   it('says that a match is postponed, instead of the day it had', async () => {

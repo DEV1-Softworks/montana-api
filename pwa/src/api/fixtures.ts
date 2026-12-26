@@ -1,5 +1,5 @@
 import { updateCache } from '@/lib/cache'
-import { calendarDate, formatDay } from '@/lib/format'
+import { formatDay } from '@/lib/format'
 import type { OutboxEntry } from '@/lib/db'
 import { request } from '@/lib/http'
 import type { NewChange } from '@/lib/outbox'
@@ -472,8 +472,11 @@ function listed(parts: string[]): string {
  *
  * A postponed match is told of until it is played, whenever its day was:
  * what it had is where it was going to be played.
+ *
+ * Today is the day at the field, which its league's time zone tells (see
+ * leagueDay): the phone looking may be somewhere it is already tomorrow.
  */
-export function moveOf(fixture: Fixture, today = calendarDate()): Move | null {
+export function moveOf(fixture: Fixture, today: string): Move | null {
   if (hasResult(fixture)) {
     return null
   }
@@ -500,7 +503,7 @@ export function moveOf(fixture: Fixture, today = calendarDate()): Move | null {
 }
 
 /** The same in one line: "Cambió de día. Antes: sábado, 16 de enero · 18:30", or "Pospuesto. Antes: …". */
-export function moveNotice(fixture: Fixture, today = calendarDate()): string | null {
+export function moveNotice(fixture: Fixture, today: string): string | null {
   const move = moveOf(fixture, today)
 
   return move && `${move.summary}. Antes: ${move.before}`

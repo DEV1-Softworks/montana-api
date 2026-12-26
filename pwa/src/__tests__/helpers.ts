@@ -62,3 +62,12 @@ export async function settle(rounds = 10): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 0))
   }
 }
+
+/**
+ * Sets the moment it is ("2027-01-18T05:30:00Z") for the rest of the test,
+ * without stopping timers: only the date stands still.
+ */
+export function clockAt(moment: string): void {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(moment))
+}

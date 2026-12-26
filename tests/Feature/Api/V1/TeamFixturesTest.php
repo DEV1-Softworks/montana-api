@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Enums\LeagueTimezone;
 use App\Enums\Sport;
 use App\Enums\Stage;
 use App\Models\Fixture;
+use App\Models\League;
 use App\Models\Team;
 use App\Models\Tournament;
 use App\Models\User;
@@ -86,8 +88,33 @@ class TeamFixturesTest extends TestCase
                 'league_id' => $this->tournament->league_id,
                 'tournament_name' => 'Apertura 2027',
                 'sport' => Sport::Soccer->value,
+                'timezone' => 'America/Mexico_City',
             ],
         ]]]);
+    }
+
+    public function test_each_match_says_the_time_zone_of_its_league(): void
+    {
+        $other = Tournament::factory()
+            ->for(League::factory()->state(['timezone' => LeagueTimezone::Northwest]))
+            ->create();
+        $this->fixture($this->team, $this->rival, '2027-01-16');
+        $this->fixture($this->rival, $this->team, '2027-01-23', ['tournament_id' => $other->id]);
+        $this->fixture($this->rival, $this->team, '2027-01-30', ['round' => 2]);
+
+        $this->getJson($this->url())->assertOk()->assertJsonPath('data.*.tournament.timezone', [
+            'America/Mexico_City',
+            'America/Tijuana',
+            'America/Mexico_City',
+        ]);
+    }
+
+    public function test_a_league_that_changes_its_time_zone_changes_its_matches(): void
+    {
+        $this->fixture($this->team, $this->rival, '2027-01-16');
+        $this->tournament->league->update(['timezone' => LeagueTimezone::Southeast]);
+
+        $this->getJson($this->url())->assertOk()->assertJsonPath('data.0.tournament.timezone', 'America/Cancun');
     }
 
     public function test_it_lists_the_teams_matches_at_home_and_away_and_nobody_elses(): void

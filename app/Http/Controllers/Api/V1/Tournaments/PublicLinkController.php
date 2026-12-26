@@ -153,6 +153,8 @@ class PublicLinkController extends Controller
                 'tournament' => [
                     ...Arr::only($tournament->toArray(), self::PUBLIC_FIELDS),
                     'league_name' => $tournament->league->league_name,
+                    // Which day it is at the field: a match that moved is news until its day passes there.
+                    'timezone' => $tournament->league->timezone,
                 ],
                 // Without whether its players were noted: that isn't public.
                 'fixtures' => $tournament->schedule()->get()->makeHidden('has_stats'),

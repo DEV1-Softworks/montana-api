@@ -33,4 +33,28 @@ enum LeagueTimezone: string
 
     /** The one a league has until it says otherwise: where most leagues are. */
     public const DEFAULT = self::Central;
+
+    /** The day it is on its clock right now, "2027-01-16": a match's day is over when this one passes it. */
+    public function today(): string
+    {
+        return now($this->value)->toDateString();
+    }
+
+    /**
+     * The days it is right now across them all, each with the time zones
+     * where it is that day: one day most of the time, and two in the hours
+     * when the east is already in tomorrow.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function days(): array
+    {
+        $days = [];
+
+        foreach (self::cases() as $timezone) {
+            $days[$timezone->today()][] = $timezone->value;
+        }
+
+        return $days;
+    }
 }

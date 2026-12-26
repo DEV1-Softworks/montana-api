@@ -621,11 +621,6 @@ describe('a match that was moved', () => {
     expect(moveOf(movedTo({ match_date: '2027-01-17' }), '2027-01-17')).not.toBeNull()
     expect(moveOf(movedTo({ match_date: '2027-01-17' }), '2027-01-18')).toBeNull()
   })
-
-  it('goes by today when no day is given', () => {
-    expect(moveOf(movedTo({ match_date: '2099-01-17' }))).not.toBeNull()
-    expect(moveNotice(movedTo({ match_date: '2020-01-17' }))).toBeNull()
-  })
 })
 
 describe('a match that was postponed', () => {

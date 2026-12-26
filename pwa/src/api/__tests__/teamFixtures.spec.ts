@@ -12,6 +12,7 @@ import {
   winnerOf,
 } from '../fixtures'
 import {
+  dayAtField,
   fetchTeamFixtures,
   outcome,
   teamFixturesKey,
@@ -21,6 +22,8 @@ import {
 import { addTeamToTournament } from '../tournamentTeams'
 
 const TODAY = '2027-01-20'
+/** Midday on that day, in every time zone a league can be in. */
+const NOW = new Date('2027-01-20T18:00:00Z')
 const apertura = { id: 11, league_id: 3, tournament_name: 'Apertura 2027', sport: 1 }
 
 /** A match of Team Rex (id 7) on a day, numbered by it. */
@@ -58,6 +61,23 @@ describe('a team’s matches', () => {
   })
 })
 
+describe('dayAtField', () => {
+  it('is the day on the clock of the match’s league', () => {
+    const at = new Date('2027-01-21T05:30:00Z')
+    const inLeague = (timezone?: string) =>
+      match(TODAY, { tournament: { ...apertura, ...(timezone ? { timezone } : {}) } })
+
+    expect(dayAtField(inLeague('America/Cancun'), at)).toBe('2027-01-21')
+    expect(dayAtField(inLeague('America/Tijuana'), at)).toBe('2027-01-20')
+    // Saved before the API told: in the centre's, like every league then.
+    expect(dayAtField(inLeague(), at)).toBe('2027-01-20')
+  })
+
+  it('is today’s by default', () => {
+    expect(dayAtField(match(TODAY))).toBe(dayAtField(match(TODAY), new Date()))
+  })
+})
+
 describe('teamMatches', () => {
   it('puts the next one first, then the rest to come, then the ones behind, latest first', () => {
     const played = { home_score: 2, away_score: 1 }
@@ -69,7 +89,7 @@ describe('teamMatches', () => {
         match('2027-01-30'),
         match('2027-02-06'),
       ],
-      TODAY,
+      NOW,
     )
 
     expect(matches.next?.match_date).toBe('2027-01-23')
@@ -86,7 +106,7 @@ describe('teamMatches', () => {
         { ...match('2027-01-23', { match_time: '09:00' }), id: 4 },
         { ...match('2027-01-23'), id: 1 },
       ],
-      TODAY,
+      NOW,
     )
 
     expect([matches.next, ...matches.upcoming].map((fixture) => fixture?.id)).toEqual([
@@ -95,22 +115,56 @@ describe('teamMatches', () => {
   })
 
   it('counts today’s match as still to come', () => {
-    expect(teamMatches([match(TODAY)], TODAY).next?.match_date).toBe(TODAY)
+    expect(teamMatches([match(TODAY)], NOW).next?.match_date).toBe(TODAY)
   })
 
   it('leaves a match whose day passed behind, though it has no result yet', () => {
-    const matches = teamMatches([match('2027-01-19'), match('2027-01-23')], TODAY)
+    const matches = teamMatches([match('2027-01-19'), match('2027-01-23')], NOW)
 
     expect(matches.next?.match_date).toBe('2027-01-23')
     expect(days(matches.past)).toEqual(['2027-01-19'])
   })
 
   it('leaves a match with a result behind, even one recorded ahead of its day', () => {
-    const matches = teamMatches([match('2027-01-23', { home_score: 0, away_score: 0 })], TODAY)
+    const matches = teamMatches([match('2027-01-23', { home_score: 0, away_score: 0 })], NOW)
 
     expect(matches.next).toBeUndefined()
     expect(matches.upcoming).toEqual([])
     expect(days(matches.past)).toEqual(['2027-01-23'])
+  })
+
+  it('goes by the day at each match’s field, not by this phone’s', () => {
+    const inLeague = (id: number, timezone: string) =>
+      match(TODAY, { id, tournament: { ...apertura, timezone } })
+    const fixtures = [
+      inLeague(1, 'America/Cancun'),
+      inLeague(2, 'America/Mexico_City'),
+      inLeague(3, 'America/Tijuana'),
+    ]
+    const toCome = (at: string) => {
+      const matches = teamMatches(fixtures, new Date(at))
+
+      return [matches.next, ...matches.upcoming].flatMap((fixture) => fixture?.id ?? [])
+    }
+
+    // The 20th everywhere.
+    expect(toCome('2027-01-21T04:59:00Z')).toEqual([1, 2, 3])
+    // Midnight in Cancún: the 21st there, and nowhere else.
+    expect(toCome('2027-01-21T05:00:00Z')).toEqual([2, 3])
+    expect(toCome('2027-01-21T06:00:00Z')).toEqual([3])
+    expect(toCome('2027-01-21T07:59:00Z')).toEqual([3])
+    expect(toCome('2027-01-21T08:00:00Z')).toEqual([])
+    expect(days(teamMatches(fixtures, new Date('2027-01-21T08:00:00Z')).past)).toHaveLength(3)
+  })
+
+  it('goes by the centre’s day for a match saved before the API told its time zone', () => {
+    expect(teamMatches([match(TODAY)], new Date('2027-01-21T05:59:00Z')).next?.id).toBe(20270120)
+    expect(teamMatches([match(TODAY)], new Date('2027-01-21T06:00:00Z')).next).toBeUndefined()
+  })
+
+  it('goes by now when no moment is given', () => {
+    expect(teamMatches([match('2099-01-17')]).next?.match_date).toBe('2099-01-17')
+    expect(days(teamMatches([match('2020-01-17')]).past)).toEqual(['2020-01-17'])
   })
 
   it('has nothing for a team without matches', () => {
@@ -128,7 +182,7 @@ describe('teamMatches', () => {
         match('2027-01-30', { id: 34 }),
         match('2027-01-16', { id: 35, home_score: 1, away_score: 0 }),
       ],
-      TODAY,
+      NOW,
     )
 
     expect(matches.next?.id).toBe(33)
@@ -144,7 +198,7 @@ describe('teamMatches', () => {
       postponed_at: '2027-01-10T15:00:00.000000Z',
     })
 
-    expect(teamMatches([played], TODAY)).toEqual({
+    expect(teamMatches([played], NOW)).toEqual({
       next: undefined,
       upcoming: [],
       postponed: [],
