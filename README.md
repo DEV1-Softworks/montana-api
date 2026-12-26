@@ -483,7 +483,7 @@ To invite a player, a captain needs their user id. `POST /api/v1/users/lookup` w
 
 Creating and updating take `league_name` and `address` (up to 255 characters each), `latitude` and `longitude`. `POST` answers with the new league under `data`, as the list returns it, so clients learn its id. The API sets `responsible_user_id` itself and ignores it in requests: a league can't be created in someone else's name or handed to someone else. Anyone else gets `403` ("Solo el responsable de la liga puede modificarla." or "… eliminarla."), before their input is checked. An unknown or deleted league gets `404`.
 
-A league also has a `timezone`: the one its matches' times are in. A match's time is the one on the clock at its field, and this says which clock that is, so a team's [calendar](#a-teams-calendar) shows the match at the right hour on every phone. It is one of Mexico's, by the name the world's time zone database gives it:
+A league also has a `timezone`: the one its matches' times are in. A match's time is the one on the clock at its field, and this says which clock that is, so a team's [calendar](#a-teams-calendar) shows the match at the right hour on every phone. It also says [which day it is](#today-at-the-field) there. It is one of Mexico's, by the name the world's time zone database gives it:
 
 | `timezone`              | Where                                                          | Hours from UTC             |
 |-------------------------|----------------------------------------------------------------|----------------------------|
@@ -496,7 +496,24 @@ A league also has a `timezone`: the one its matches' times are in. A match's tim
 
 - It is optional. A new league that doesn't say gets `America/Mexico_City`, and so did the leagues there were before it existed. A league changed without saying keeps the one it has.
 - Anything else gets `400` under `error.timezone` ("El valor del campo zona horaria no es válido."), other names for the same clocks included, such as `America/Monterrey`.
-- Changing it moves the hour of the league's matches in its teams' calendars. Nothing else goes by it yet.
+- Changing it moves the hour of the league's matches in its teams' calendars, and the moment each of their days ends.
+
+### Today at the field
+
+A match's day is over when it ends on the clock at its field, which is its league's: not when it ends in UTC, and not when it ends on the phone looking at it. At 05:30 UTC on January 18 it is already the 18th in Cancún, and still the 17th in Mexico City and Tijuana.
+
+| A match of the 17th, in a league in | Is today's or later until (UTC, in January) |
+|-------------------------------------|---------------------------------------------|
+| `America/Cancun`                    | `2027-01-18T05:00:00Z`                      |
+| `America/Mexico_City`, `America/Matamoros` | `2027-01-18T06:00:00Z`               |
+| `America/Mazatlan`, `America/Ciudad_Juarez` | `2027-01-18T07:00:00Z`              |
+| `America/Tijuana`                   | `2027-01-18T08:00:00Z`                      |
+
+In summer the two on the border that change their clocks, and Tijuana, end theirs an hour sooner.
+
+- The API goes by it in [`GET /user/moved-fixtures`](#moved-matches), which leaves out a moved match once its day passed at its field (the `dayNotPassed` scope of `App\Models\Fixture`).
+- Clients go by it wherever a match is "still to come": so [a team's matches](#a-teams-matches) and the moved ones come with the `timezone` of their league in their `tournament`, and the [public link](#public-link) with it in its `tournament`. A tournament's own [fixtures](#fixtures) don't repeat it: its league has it.
+- Nothing else depends on the day: a result can be recorded, and a match moved or postponed, on any day. A birth date has no league: it is checked against the day in UTC.
 
 ### Tournaments
 
@@ -578,7 +595,8 @@ Whether the link names the suspended players is the tournament's `public_suspens
     "format": 1,
     "yellow_card_limit": 5,
     "public_suspensions": true,
-    "league_name": "Liga Norte"
+    "league_name": "Liga Norte",
+    "timezone": "America/Mexico_City"
   },
   "fixtures": [],
   "standings": [],
@@ -974,7 +992,8 @@ Every match has two fields for it, `null` while it is where it always was:
 
 `GET /api/v1/user/moved-fixtures` lists the moved and the [postponed](#postponed-matches) matches of the teams the signed-in user captains or plays on, the latest change first, each as [a team's matches](#a-teams-matches) come, with its tournament:
 
-- Only the ones still to be played: a match with a result is left out, and so is a moved one whose day passed. A postponed match stays whenever its day was, until it is played. Which day it is depends on where the field is, so yesterday's are still sent, and the device leaves out the ones whose day passed there.
+- Only the ones still to be played: a match with a result is left out, and so is a moved one whose day passed. A postponed match stays whenever its day was, until it is played.
+- Which day it is depends on where the field is: a moved match is listed until its day ends [on the clock of its league](#today-at-the-field), to the minute. Each comes with that `timezone` in its `tournament`, because a copy a device saved the day before still has the ones that have passed since, and the device leaves those out by the same clock.
 - Teams the user was dropped from, deleted teams, and matches of deleted tournaments or leagues are left out. At most 50 are listed.
 - Whoever moved or postponed the match is not told, unless they play in it.
 - The API doesn't keep who has seen which: the web app remembers it on the device. Nothing is sent by email or as a push notification.
@@ -1037,9 +1056,11 @@ Every match of a team, at home and away, in all the tournaments it is in: so its
   "no_show_team_id": null,
   "home_team": { "id": 7, "team_name": "Team Rex" },
   "away_team": { "id": 8, "team_name": "Halcones" },
-  "tournament": { "id": 11, "league_id": 3, "tournament_name": "Apertura 2027", "sport": 1 }
+  "tournament": { "id": 11, "league_id": 3, "tournament_name": "Apertura 2027", "sport": 1, "timezone": "America/Mexico_City" }
 }
 ```
+
+- `tournament.timezone` is the [time zone of its league](#leagues), which says [which day it is at the field](#today-at-the-field): a team can play in leagues of two time zones, so each match says its own.
 
 - They come in the order they are played, whatever their tournament: by day, then by time, with the ones without a time last in their day.
 - Regular and [playoff](#playoffs) matches are listed alike; a playoff match appears once both its teams are known. In a tie of two matches, each is listed on its own.
@@ -1154,6 +1175,8 @@ After `npm run build`, `php artisan serve` also serves the built app at `http://
 | `/app/leagues/{id}/tournaments/{tournamentId}/edit` | The league's responsible user | Change a tournament (`PUT /tournaments/{id}`) or delete it, after confirming (`DELETE /tournaments/{id}`), with or without signal. Its sport can't change while it has teams, nor its start date, format and groups while it has fixtures; a soccer tournament's "Amarillas para suspender" can change at any time. Its branch can only be one that the teams already in it are of; with teams of several branches there is none to choose until some are removed. A tournament made before there were branches is asked for one when it is edited. Anyone else is told that only the responsible user can |
 
 The screens of a tournament word things as its [sport](#sports) does: goals or points, "liguilla" or "postemporada", and penalties and cards only in soccer. Flag football reads as American football does. Teams and tournaments show their sport wherever they are listed, and their [branch](#branches) once they have one ("Rama varonil").
+
+Which matches are still to come, and until when a moved one is told of, goes by [the day at the field](#today-at-the-field): the one on the clock of the match's league, wherever the phone is. So a team's next match, the notices in "Avisos", a tournament's matches and its public page say the same to someone in Tijuana and to someone in Cancún. A copy saved before the API sent a league's time zone goes by the centre's.
 
 A visitor who opens a signed-in screen from a link, such as `/app/leagues/3`, is asked to sign in and then taken there. Signed-in users who open a visitor screen go home. A tournament's public link opens for both.
 
